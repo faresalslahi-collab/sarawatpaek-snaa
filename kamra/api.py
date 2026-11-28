@@ -1874,7 +1874,8 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
                           supervisor_pin: str | None = None,
                           ledger: str | None = None,
                           refund_of: str | None = None,
-                          idempotency_key: str | None = None):
+                          idempotency_key: str | None = None,
+                          original_folio: str | None = None):
 	"""The one refund writer (folio row, till, ledger). Not whitelisted:
 	ledger lets a security-deposit refund release the Deposit ledger -
 	callers that pass it have already checked the deposit's balance.
@@ -1894,10 +1895,20 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	reason_text = require_reason(
 		"Refund", reason_code, reason or "",
 		supervisor_pin=supervisor_pin, property=doc.property)
-	received = sum(float(p.amount or 0) for p in doc.payments
-	               if float(p.amount or 0) > 0)
-	refunded = -sum(float(p.amount or 0) for p in doc.payments
-	                if float(p.amount or 0) < 0)
+	payment_rows = doc.payments
+	if original_folio:
+		original = frappe.get_doc("Folio", original_folio)
+		if (original.status != "Closed" or original.property != doc.property
+				or original.reservation != doc.reservation or original.guest != doc.guest):
+			frappe.throw("An adjustment folio for the original closed stay is required.")
+		source = next((p for p in original.payments if p.name == refund_of and p.mode == mode), None)
+		if not source or float(source.amount or 0) <= 0:
+			frappe.throw("Original matching receipt is required.")
+		payment_rows = [source, *frappe.get_all("Folio Payment", filters={
+			"parenttype": "Folio", "refund_of": source.name,
+		}, fields=["amount"])]
+	received = sum(float(p.amount or 0) for p in payment_rows if float(p.amount or 0) > 0)
+	refunded = -sum(float(p.amount or 0) for p in payment_rows if float(p.amount or 0) < 0)
 	if float(amount) > received - refunded:
 		from kamra.localization import money_text
 		frappe.throw(f"Only {money_text(doc.property, received - refunded)} was collected on "
