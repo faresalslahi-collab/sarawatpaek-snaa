@@ -323,8 +323,13 @@ def refund_deposit(reservation: str, amount: float | None = None,
 	if (note or "").strip():
 		text += f": {note.strip()}"
 	from kamra.api import _refund_folio_payment
-	_refund_folio_payment(folio, amt, mode, text[:140], pin=pin,
-	                      ledger="Deposit")
+	previous_refund = getattr(frappe.flags, "kamra_security_refund_source", None)
+	frappe.flags.kamra_security_refund_source = dep.name
+	try:
+		_refund_folio_payment(folio, amt, mode, text[:140], pin=pin,
+		                      ledger="Deposit")
+	finally:
+		frappe.flags.kamra_security_refund_source = previous_refund
 
 	dep.refunded_amount = flt(dep.refunded_amount) + amt
 	dep.refund_reference = text[:140]
