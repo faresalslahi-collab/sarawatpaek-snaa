@@ -58,6 +58,15 @@ class POSOrder(Document):
 		from kamra.authz import ADMIN
 		from kamra.pos import POS_ROLES
 		user = frappe.session.user
+		# Cash settlement sets this request-local context only after checking access.
+		cash_context = getattr(frappe.flags, "kamra_cash_settlement", None)
+		if (cash_context and cash_context[:2] == (self.name, user)
+				and user != "Guest" and self.paid):
+			from kamra.cashier import CASH_MODES, _require_outlet_session
+			if self.payment_mode in CASH_MODES:
+				_require_outlet_session(self.property, self.outlet, cash_context[2])
+				self.settled_by = user
+				return
 		if user not in ("Guest", "Administrator") and \
 				set(POS_ROLES + ADMIN) & set(frappe.get_roles(user)):
 			self.settled_by = user
