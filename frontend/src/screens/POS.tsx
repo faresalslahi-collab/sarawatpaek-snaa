@@ -4,7 +4,7 @@ import {
   Maximize2, Minimize2, Wallet, Printer, Receipt, XCircle, Ban,
   Scissors, Users, PauseCircle, Tag, Gift, Menu, LogOut, Focus,
   Keyboard, LayoutGrid, BedDouble, ListOrdered, UserRound, MoreVertical, History,
-  SlidersHorizontal,
+  SlidersHorizontal, ShoppingBasket, Ticket, Flame, Shirt, Armchair, PartyPopper,
 } from "lucide-react"
 import PosSidePanel from "./pos/PosSidePanel"
 import SettleSheet from "./pos/SettleSheet"
@@ -219,6 +219,17 @@ function ago(ts?: string) {
 
 const OUTLET_KEY = "kamra_pos_outlet"
 
+const activityIcons = new Map([
+  ["البقالة", ShoppingBasket],
+  ["المجالس العامة والتذاكر", Ticket],
+  ["الشيش", Flame],
+  ["المغسلة", Shirt],
+  ["المجالس الخاصة", Armchair],
+  ["قاعة الأفراح", PartyPopper],
+])
+
+type OutletShift = { required: boolean; session?: string; terminal?: string; business_date?: string }
+
 export default function POS() {
   const { t, tn } = useT()
   const { ensureUnlocked } = useCashierAuth()
@@ -322,6 +333,24 @@ export default function POS() {
       .catch((e) => setError(serverError(e)))
     loadRooms()
   }, [])
+
+  const [shift, setShift] = useState<OutletShift | null>(null)
+  useEffect(() => {
+    setShift(null)
+    if (!outlet) return
+    let active = true
+    const refresh = () => {
+      call<OutletShift>("kamra.pos.outlet_shift", { property: getCurrentProperty(), outlet })
+        .then(value => { if (active) setShift(value) })
+        .catch(() => { if (active) setShift(null) })
+    }
+    refresh()
+    window.addEventListener("focus", refresh)
+    return () => {
+      active = false
+      window.removeEventListener("focus", refresh)
+    }
+  }, [outlet])
 
   /** Only rooms with a checked-in guest can take a room charge. */
   function loadRooms() {
@@ -1194,6 +1223,32 @@ export default function POS() {
 
   return (
     <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-3", floorOn && "bg-zinc-50 p-3")}>
+      {outlets.length > 1 && (
+        <nav className="flex shrink-0 flex-wrap gap-2" aria-label={t("Point of Sale")}>
+          {outlets.map(activity => {
+            const Icon = activityIcons.get(activity.outlet_name) ?? Receipt
+            return (
+              <Button key={activity.name} variant={outlet === activity.name ? "default" : "outline"}
+                aria-pressed={outlet === activity.name} onClick={() => {
+                  if (outlet === activity.name) return
+                  setOutlet(activity.name)
+                  newOrder()
+                  try { localStorage.setItem(OUTLET_KEY, activity.name) } catch { /* private mode */ }
+                }}>
+                <Icon className="size-4" />
+                {activity.outlet_name}
+              </Button>
+            )
+          })}
+        </nav>
+      )}
+      {shift?.required && (
+        <p className="shrink-0 text-sm text-zinc-700" role="status">
+          {outletName} · {shift.session
+            ? [shift.terminal, shift.session, shift.business_date].filter(Boolean).join(" · ")
+            : t("No authorised activity till is open")}
+        </p>
+      )}
       {/* header - outlet, order type, New Bill; secondary tools in overflow */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-zinc-800">

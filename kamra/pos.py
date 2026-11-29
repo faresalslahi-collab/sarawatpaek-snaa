@@ -60,6 +60,28 @@ def outlets(property: str):
 	return rows
 
 
+@frappe.whitelist()
+@require_perm("POS Order", "take_orders")
+def outlet_shift(outlet: str, property: str):
+	"""Show the caller's dedicated till without exposing its transactions."""
+	if frappe.db.get_value("POS Outlet", outlet, "property") != property:
+		frappe.throw(_("This outlet does not belong to the selected property."))
+	if not strict_pos_property(property):
+		return {"required": False}
+	from kamra.cashier import _require_outlet_session
+	try:
+		name = _require_outlet_session(property, outlet)
+	except frappe.PermissionError:
+		raise
+	except frappe.ValidationError:
+		frappe.clear_messages()
+		return {"required": True}
+	row = frappe.db.get_value(
+		"Cashier Session", name, ["terminal", "business_date"], as_dict=True)
+	return {"required": True, "session": name, "terminal": row.terminal,
+	        "business_date": str(row.business_date)}
+
+
 def _auto_kot(property: str, kot_mode: str | None) -> bool:
 	"""Does sending an order accept and print the KOT? The outlet's own
 	choice wins; "Use F&B setting" (or blank) falls back to the property."""
