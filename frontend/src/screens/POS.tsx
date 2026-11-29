@@ -45,6 +45,7 @@ interface Outlet {
   outlet_name: string
   gst_rate: number
   auto_kot?: 0 | 1
+  kot_mode?: string
   /** the outlet's levy (a service charge), added to every bill after discount */
   levy_label?: string | null
   levy_percent?: number | null
@@ -528,6 +529,7 @@ export default function POS() {
   const outletDoc = outlets.find((o) => o.name === outlet)
   const outletName = outletDoc?.outlet_name || outlet
   // Outlet setting wins over the till's own printer switch: punch, print, KDS.
+  const usesKitchen = outletDoc?.kot_mode !== "No kitchen"
   const autoKot = Number(outletDoc?.auto_kot) === 1
   const willPrintKot = autoKot || printKot
   const gstRate = Number(outletDoc?.gst_rate ?? 5)
@@ -656,6 +658,7 @@ export default function POS() {
   }
 
   async function kotAction() { // F6 - fire the kitchen ticket
+    if (!usesKitchen) return
     if (selected) {
       if (cart.length === 0) return
       await act(async () => {
@@ -1106,7 +1109,7 @@ export default function POS() {
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-zinc-500">{t("Open bills")}</h3>
                 {runningBills.length > 0 && (
                   <div className="mb-2">
-                    <p className="mb-1 text-[10px] font-semibold uppercase text-amber-700">{t("Open, not sent to kitchen")}</p>
+                    <p className="mb-1 text-[10px] font-semibold uppercase text-amber-700">{usesKitchen ? t("Open, not sent to kitchen") : t("Open bills")}</p>
                     <ul className="space-y-1">
                       {runningBills.map((o) => (
                         <li key={o.name}>
@@ -1195,7 +1198,7 @@ export default function POS() {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-zinc-800">
           <UtensilsCrossed className="size-5 text-brand-600" />
-          <span className="hidden sm:inline">{t("Restaurant POS")}</span>
+          <span className="hidden sm:inline">{t("Point of Sale")}</span>
           <select className={inputCls + " !w-auto font-normal"} value={outlet} onChange={(e) => {
             setOutlet(e.target.value); newOrder()
             try { localStorage.setItem(OUTLET_KEY, e.target.value) } catch { /* private mode */ }
@@ -1301,7 +1304,7 @@ export default function POS() {
                   </button>
 
                   <div className="my-1 border-t border-zinc-100" />
-                  {autoKot ? (
+                  {usesKitchen && (autoKot ? (
                     <div className="flex items-center gap-2.5 px-3 py-2 text-sm text-brand-800">
                       <Printer className="size-4" />
                       {t("KOT prints on send")}
@@ -1312,7 +1315,7 @@ export default function POS() {
                       <Printer className="size-4 text-zinc-500" />
                       {printKot ? t("KOT printer on") : t("KOT printer off")}
                     </button>
-                  )}
+                  ))}
 
                   <div className="my-1 border-t border-zinc-100" />
                   <button type="button" onClick={() => { toggleFocus(); setMoreOpen(false) }}
@@ -1870,11 +1873,11 @@ export default function POS() {
                       className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-40">
                       <PauseCircle className="size-4 text-zinc-500" />{t("Hold bill")}
                     </button>
-                    <button type="button" disabled={busy || !selected || !detail?.kot_no}
+                    {usesKitchen && <button type="button" disabled={busy || !selected || !detail?.kot_no}
                       onClick={() => { setBillMenuOpen(false); reprintKot() }}
                       className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-40">
                       <Printer className="size-4 text-zinc-500" />{t("Reprint KOT")}
-                    </button>
+                    </button>}
                     <button type="button"
                       disabled={busy || !selected || !detail || detail.status === "Delivered" || detail.status === "Cancelled"}
                       onClick={() => { setBillMenuOpen(false); setCancelling(true); setVoiding(null); setSettling(false) }}
@@ -1884,13 +1887,13 @@ export default function POS() {
                   </div>
                 </>
               )}
-              <Button variant="outline"
+              {usesKitchen && <Button variant="outline"
                 className="h-11 flex-1 border-brand-300 bg-brand-50 text-sm font-semibold text-brand-800 hover:bg-brand-100"
                 disabled={busy || cart.length === 0}
                 onClick={kotAction}>
                 <Send className="size-4" />
                 {selected ? t("KOT") : autoKot ? t("Send & print") : t("KOT")}
-              </Button>
+              </Button>}
               <Button className="h-11 flex-[1.35] text-sm font-semibold"
                 disabled={busy || (selected ? !detail : cart.length === 0)}
                 onClick={proceedToPay}>

@@ -18,7 +18,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
-from kamra.authz import assert_record_access, require_perm
+from kamra.authz import allowed_pos_records, assert_record_access, require_perm, strict_pos_property
 
 POS_ROLES = ("Front Desk", "Finance", "F&B Manager", "Kamra Agent")
 # Menus written before coursing existed have no course; they behave as mains.
@@ -52,6 +52,9 @@ def outlets(property: str):
 		        "logo", "receipt_design", "levy_label", "levy_percent",
 		        "levy_taxable"],
 		order_by="outlet_name")
+	allowed = allowed_pos_records("POS Outlet", property)
+	if allowed is not None:
+		rows = [row for row in rows if row.name in allowed]
 	for r in rows:
 		r["auto_kot"] = 1 if _auto_kot(property, r.kot_mode) else 0
 	return rows
@@ -62,10 +65,14 @@ def _auto_kot(property: str, kot_mode: str | None) -> bool:
 	choice wins; "Use F&B setting" (or blank) falls back to the property."""
 	if kot_mode == "Auto-accept and print":
 		return True
-	if kot_mode == "Kitchen presses Start":
+	if kot_mode in ("Kitchen presses Start", "No kitchen"):
 		return False
 	from kamra.settings import get_setting
 	return bool(get_setting(property, "pos_auto_kot"))
+
+
+def _uses_kitchen(outlet: str) -> bool:
+	return frappe.db.get_value("POS Outlet", outlet, "kot_mode") != "No kitchen"
 
 
 def outlet_auto_kot(outlet: str) -> bool:
@@ -823,6 +830,8 @@ def fire_kot(order: str, course: str | None = None):
 def _fire(doc, course: str | None = None) -> dict:
 	"""fire_kot on a loaded order. Saves the order once, so a caller that
 	has just changed it (send_round) pays for one write, not two."""
+	if not _uses_kitchen(doc.outlet):
+		frappe.throw(_("This outlet does not send kitchen tickets."))
 	from kamra.menu_modifiers import names_of, option_ids_of
 	courses = _courses_of(doc) if course else {}
 	now = frappe.utils.now()
@@ -941,6 +950,9 @@ def send_order(outlet: str, items, property: str | None = None,
 		doc.discount_amount = float(discount)
 		doc.discount_reason = discount_reason or None
 	doc.insert(ignore_permissions=True)
+	if not _uses_kitchen(doc.outlet):
+		return {"order": doc.name, "order_total": doc.order_total,
+		        "kot_no": None, "fired_items": []}
 	# Reload the just-inserted order in this transaction before the second
 	# save: insert hooks and database timestamp precision can differ from
 	# the in-memory document. Keep Frappe's normal stale-write check intact.
@@ -999,6 +1011,12 @@ def kitchen_queue(property: str, outlet: str | None = None,
 	filters = {"property": property, "status": "Preparing", "kot_fired": 1}
 	if outlet:
 		filters["outlet"] = outlet
+	else:
+		allowed = allowed_pos_records("POS Outlet", property)
+		if allowed is not None:
+			if not allowed:
+				return []
+			filters["outlet"] = ["in", sorted(allowed)]
 	fields = ["name", "outlet", "room", "table_no", "creation", "notes",
 	          "kot_no", "order_type", "guests", "captain", "waiter", "allergy_note",
 	          "order_total", "accepted_at", "status"]
@@ -1310,8 +1328,8 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	try:
 		sess = require_open_session(prop, doc.outlet)
 	except Exception:
-		if "Kamra Agent" not in frappe.get_roles() and \
-		   frappe.session.user != "Administrator":
+		if strict_pos_property(prop) or ("Kamra Agent" not in frappe.get_roles() and
+		                               frappe.session.user != "Administrator"):
 			raise
 	from kamra.card_network import clean as clean_card
 	card_network, card_last4 = clean_card(mode, card_network, card_last4)

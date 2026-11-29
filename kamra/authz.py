@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from functools import wraps
 
 import frappe
+from frappe import _
 from frappe.utils import add_to_date, cint, now_datetime
 
 ADMIN = ("System Manager", "Administrator", "Hotel Admin")
@@ -323,17 +324,62 @@ def _values(value) -> list[str]:
 	return [value] if isinstance(value, str) else []
 
 
+def strict_pos_property(property: str | None) -> bool:
+	"""Explicit opt-in for one property; existing sites keep their behavior."""
+	return bool(property and property == frappe.conf.get("kamra_strict_pos_property"))
+
+
+def allowed_pos_records(doctype: str, property: str | None) -> set[str] | None:
+	if not strict_pos_property(property) or frappe.session.user == "Administrator":
+		return None
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+	grants = get_user_permissions(frappe.session.user).get(doctype, [])
+	return {row["doc"] for row in grants if row.get("doc") and not row.get("applicable_for")}
+
+
+def assert_pos_access(doctype: str, name: str, property: str | None) -> None:
+	allowed = allowed_pos_records(doctype, property)
+	if allowed is not None and name not in allowed:
+		frappe.throw(_("Not permitted for this activity or till."), frappe.PermissionError)
+
+
+def _enforce_pos_scope(bound) -> None:
+	for arg, doctype in {
+		"outlet": "POS Outlet", "order": "POS Order", "menu_item": "Menu Item",
+		"session": "Cashier Session", "cashier_terminal": "Cashier Terminal",
+		"to_terminal": "Cashier Terminal", "cash_office": "Cashier Terminal",
+	}.items():
+		for name in _values(bound.get(arg)):
+			if doctype == "POS Outlet":
+				prop = frappe.db.get_value(doctype, name, "property")
+				assert_pos_access(doctype, name, prop)
+				continue
+			fields = ["property", "outlet"]
+			if doctype == "Cashier Session":
+				fields.append("cashier_terminal")
+			row = frappe.db.get_value(doctype, name, fields, as_dict=True)
+			if not row or not strict_pos_property(row.property):
+				continue
+			if row.outlet:
+				assert_pos_access("POS Outlet", row.outlet, row.property)
+			terminal = name if doctype == "Cashier Terminal" else row.get("cashier_terminal")
+			if terminal:
+				assert_pos_access("Cashier Terminal", terminal, row.property)
+
+
 def _enforce_property_scope(fn, args, kwargs, scope: dict):
 	"""Check every argument that names a property-scoped record. A no-op
 	for unrestricted users; unknown names are left for the endpoint's own
 	not-found handling."""
 	allowed = restricted_properties()
-	if allowed is None:
-		return
 	try:
 		bound = inspect.signature(fn).bind_partial(*args, **kwargs).arguments
 	except TypeError:
 		bound = kwargs
+	if frappe.conf.get("kamra_strict_pos_property"):
+		_enforce_pos_scope(bound)
+	if allowed is None:
+		return
 	for arg, value in bound.items():
 		if arg == "property":
 			assert_property_access(value if isinstance(value, str) else None)

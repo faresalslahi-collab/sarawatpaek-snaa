@@ -123,6 +123,25 @@ def till_state(property: str) -> dict[str, Any]:
 	}
 
 
+def _require_outlet_session(property: str, outlet: str, session: str | None = None) -> str:
+	from kamra.authz import assert_pos_access
+	assert_pos_access("POS Outlet", outlet, property)
+	filters = {"property": property, "outlet": outlet, "status": "Open",
+	           "user": frappe.session.user, "business_date": get_business_date(property)}
+	if session:
+		filters["name"] = session
+	names = frappe.get_all("Cashier Session", filters=filters, pluck="name", limit_page_length=2)
+	if len(names) != 1:
+		frappe.throw("Open exactly one authorised till for this activity and business date.")
+	terminal = frappe.db.get_value("Cashier Session", names[0], "cashier_terminal")
+	if not terminal or not frappe.db.exists("Cashier Terminal", {
+		"name": terminal, "property": property, "outlet": outlet, "disabled": 0,
+	}):
+		frappe.throw("The activity till is missing, disabled or assigned elsewhere.")
+	assert_pos_access("Cashier Terminal", terminal, property)
+	return names[0]
+
+
 def require_open_session(property: str, outlet: str | None = None,
                          till_only: bool = False) -> str | None:
 	"""Return open session name, or None when agents bypass. Throws otherwise.
@@ -132,6 +151,9 @@ def require_open_session(property: str, outlet: str | None = None,
 	payments without one: None comes back instead of a refusal, unless
 	`till_only` (a paid-out, drop, petty cash or exchange, which only make
 	sense against a till)."""
+	from kamra.authz import strict_pos_property
+	if outlet and strict_pos_property(property):
+		return _require_outlet_session(property, outlet)
 	if _agent_bypass():
 		names = frappe.get_all(
 			"Cashier Session", filters={"property": property, "status": "Open"},
@@ -240,6 +262,9 @@ def record_cashier_txn(
 	sess = session
 	if not outlet and pos_order:
 		outlet = frappe.db.get_value("POS Order", pos_order, "outlet")
+	from kamra.authz import strict_pos_property
+	if outlet and strict_pos_property(property):
+		sess = _require_outlet_session(property, outlet, session)
 	if not sess:
 		try:
 			sess = require_open_session(property, outlet)
