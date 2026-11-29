@@ -1440,6 +1440,8 @@ def change_payment_mode(order: str, mode: str, reason: str = "",
 		frappe.throw(_("This bill was posted to a room or made complimentary - "
 		              "there is no payment mode to change."))
 	old = doc.payment_mode
+	if old == "Mixed":
+		frappe.throw(_("A mixed settlement cannot be changed through the single-payment route."))
 	if _uat_transfer_review_active(doc.property) and "Bank Transfer" in (old, mode):
 		frappe.throw(_("An electronic tender must be corrected through its audited refund path."))
 	if old == mode:
