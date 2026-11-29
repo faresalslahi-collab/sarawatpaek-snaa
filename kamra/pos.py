@@ -1364,7 +1364,17 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	doc.card_network = card_network
 	doc.card_last4 = card_last4
 	doc.status = "Delivered"
-	doc.save(ignore_permissions=True)
+	if requires_cash_till:
+		previous_context = getattr(frappe.flags, "kamra_cash_settlement", None)
+		frappe.flags.kamra_cash_settlement = (doc.name, frappe.session.user, sess)
+		try:
+			doc.save(ignore_permissions=True)
+		finally:
+			frappe.flags.kamra_cash_settlement = previous_context
+		if doc.settled_by != frappe.session.user:
+			frappe.throw(_("The authenticated cashier could not be recorded."))
+	else:
+		doc.save(ignore_permissions=True)
 	_flag_cleaning_if_freed(doc)
 	# the till takes what the guest paid: the bill with its tax
 	recorded_session = record_cashier_txn(
