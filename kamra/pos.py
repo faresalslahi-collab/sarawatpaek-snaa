@@ -1345,14 +1345,18 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	prop = doc.property
 	from kamra.authz import require_cashier_pin
 	require_cashier_pin(prop, pin)
-	from kamra.cashier import record_cashier_txn, require_open_session
+	from kamra.cashier import CASH_MODES, _require_outlet_session, record_cashier_txn, require_open_session
+	requires_cash_till = mode in CASH_MODES
 	sess = None
-	try:
-		sess = require_open_session(prop, doc.outlet)
-	except Exception:
-		if strict_pos_property(prop) or ("Kamra Agent" not in frappe.get_roles() and
-		                               frappe.session.user != "Administrator"):
-			raise
+	if requires_cash_till:
+		sess = _require_outlet_session(prop, doc.outlet)
+	else:
+		try:
+			sess = require_open_session(prop, doc.outlet)
+		except Exception:
+			if strict_pos_property(prop) or ("Kamra Agent" not in frappe.get_roles() and
+			                               frappe.session.user != "Administrator"):
+				raise
 	from kamra.card_network import clean as clean_card
 	card_network, card_last4 = clean_card(mode, card_network, card_last4)
 	doc.paid = 1
@@ -1363,10 +1367,12 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	doc.save(ignore_permissions=True)
 	_flag_cleaning_if_freed(doc)
 	# the till takes what the guest paid: the bill with its tax
-	record_cashier_txn(
+	recorded_session = record_cashier_txn(
 		prop, "Payment", mode, round(float(doc.order_total or 0) + _bill_tax(doc)[1], 2),
 		pos_order=doc.name, reference=f"POS {doc.name}", session=sess,
 		card_network=card_network, card_last4=card_last4)
+	if requires_cash_till and recorded_session != sess:
+		frappe.throw(_("Cash settlement requires a recorded transaction in the activity till."))
 	# a paid outlet bill is a (simplified) tax invoice where the pack says so
 	from kamra import localization as loc
 	loc.on_pos_bill_paid(
