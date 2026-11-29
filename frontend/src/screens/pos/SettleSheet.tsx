@@ -161,6 +161,18 @@ export default function SettleSheet({
         " إذا انقطع الاتصال، أعد إرسال الدفعة المحفوظة بالمعرّف نفسه.")
     } finally { setMixedBusy(false) }
   }
+  async function postMixed() {
+    setMixedBusy(true)
+    setMixedError("")
+    try {
+      const { message } = await frappeFetch<{ message: NonNullable<typeof mixed> }>(
+        mixedApi + "post_ready_tenders",
+        { method: "POST", body: JSON.stringify({ order_id: order }) })
+      setMixed(message)
+    } catch (e) {
+      setMixedError(e instanceof Error ? e.message : "تعذر ترحيل الدفعات. حدّث الحالة قبل المتابعة.")
+    } finally { setMixedBusy(false) }
+  }
   const bankPicked = pendingMode === "Bank Transfer" && uat
   const cardIssue = pendingMode ? cardProblem(pendingMode, card.network, card.last4) : ""
   const roomNo = room?.split("-").pop() || ""
@@ -262,6 +274,8 @@ export default function SettleSheet({
                       <Button disabled={mixedBusy || (!mixedAmount && !localStorage.getItem(mixedKey))} onClick={() => void stageMixed()}>
                         {localStorage.getItem(mixedKey) ? "استئناف الدفعة المحفوظة" : "تسجيل دفعة للمراجعة"}
                       </Button>
+                      <Button variant="outline" disabled={mixedBusy || busy || !mixed.tenders.some(row => ["Staged", "Approved"].includes(row.status))}
+                        onClick={() => void postMixed()}>ترحيل الدفعات الجاهزة</Button>
                     </>
                   )}
                   {mixedError && <p role="alert">{mixedError}</p>}
