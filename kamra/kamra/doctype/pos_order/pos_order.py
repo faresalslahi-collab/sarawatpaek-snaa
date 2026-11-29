@@ -63,7 +63,7 @@ class POSOrder(Document):
 		if (cash_context and cash_context[:2] == (self.name, user)
 				and user != "Guest" and self.paid):
 			from kamra.cashier import CASH_MODES, _require_outlet_session
-			if self.payment_mode in CASH_MODES or self.payment_mode == "Bank Transfer":
+			if self.payment_mode in CASH_MODES or self.payment_mode in ("Bank Transfer", "Mixed"):
 				_require_outlet_session(self.property, self.outlet, cash_context[2])
 				self.settled_by = user
 				return
