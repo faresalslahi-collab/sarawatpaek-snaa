@@ -266,7 +266,7 @@
    "fieldname": "payment_mode",
    "fieldtype": "Select",
    "label": "Payment Mode",
-   "options": "\nCash\nCard\nUPI\nQRIS\nBank Transfer",
+   "options": "\nCash\nCard\nUPI\nQRIS\nBank Transfer\nMixed",
    "read_only": 1
   },
   {
