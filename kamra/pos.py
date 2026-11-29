@@ -1322,6 +1322,12 @@ def _assert_outlet_mode(property: str, mode: str) -> None:
 		frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(modes)))
 
 
+def _uat_transfer_review_active(property_id):
+	return (frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
+	        and frappe.conf.get("kamra_uat_transfer_reviews_enabled") == 1
+	        and property_id == frappe.conf.get("kamra_finance_property"))
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("POS Order", "take_orders")
 def pay_order(order: str, mode: str, pin: str | None = None,
@@ -1357,6 +1363,10 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 			if strict_pos_property(prop) or ("Kamra Agent" not in frappe.get_roles() and
 			                               frappe.session.user != "Administrator"):
 				raise
+	if _uat_transfer_review_active(prop):
+		from kamra_erpnext_integration.uat_transfer_review import require_approved_collection
+		require_approved_collection(doc, frappe.session.user,
+		                            round(float(doc.order_total or 0) + _bill_tax(doc)[1], 2), mode)
 	from kamra.card_network import clean as clean_card
 	card_network, card_last4 = clean_card(mode, card_network, card_last4)
 	doc.paid = 1
@@ -1415,6 +1425,8 @@ def change_payment_mode(order: str, mode: str, reason: str = "",
 		frappe.throw(_("This bill was posted to a room or made complimentary - "
 		              "there is no payment mode to change."))
 	old = doc.payment_mode
+	if _uat_transfer_review_active(doc.property) and "Bank Transfer" in (old, mode):
+		frappe.throw(_("An electronic tender must be corrected through its audited refund path."))
 	if old == mode:
 		frappe.throw(_("This bill is already marked {0}.").format(mode))
 	from kamra.authz import require_cashier_pin
