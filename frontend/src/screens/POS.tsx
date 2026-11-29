@@ -1984,6 +1984,8 @@ export default function POS() {
 
       {settling && selected && detail && (
         <SettleSheet
+          key={selected}
+          order={selected}
           subtitle={translate(orderLabel(detail))}
           grandLabel={`${cur()}${fmtAmount(grand)}`}
           zeroLabel={`${cur()}0`}
