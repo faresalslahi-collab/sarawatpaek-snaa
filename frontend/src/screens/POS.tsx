@@ -1228,7 +1228,7 @@ export default function POS() {
           {outlets.map(activity => {
             const Icon = activityIcons.get(activity.outlet_name) ?? Receipt
             return (
-              <Button key={activity.name} variant={outlet === activity.name ? "default" : "outline"}
+              <Button key={activity.name} variant={outlet === activity.name ? "primary" : "outline"}
                 aria-pressed={outlet === activity.name} onClick={() => {
                   if (outlet === activity.name) return
                   setOutlet(activity.name)
