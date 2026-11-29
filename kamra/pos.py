@@ -1328,6 +1328,21 @@ def _uat_transfer_review_active(property_id):
 	        and property_id == frappe.conf.get("kamra_finance_property"))
 
 
+@frappe.whitelist(methods=["GET"])
+@require_perm("POS Order", "take_orders")
+def transfer_review_status(order: str):
+	doc = frappe.get_doc("POS Order", order)
+	if not _uat_transfer_review_active(doc.property):
+		return {"enabled": False}
+	from kamra.authz import assert_pos_access
+	assert_pos_access("POS Outlet", doc.outlet, doc.property)
+	doc.check_permission("read")
+	review = frappe.db.get_value("Kamra Transfer Review", {"source_order": order, "property": doc.property},
+	                             ["status", "collector"], as_dict=True)
+	return {"enabled": True, "status": review.status if review else None,
+	        "owned": bool(review and review.collector == frappe.session.user)}
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("POS Order", "take_orders")
 def pay_order(order: str, mode: str, pin: str | None = None,
