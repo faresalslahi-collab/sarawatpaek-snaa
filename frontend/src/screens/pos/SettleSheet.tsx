@@ -118,6 +118,49 @@ export default function SettleSheet({
       setReviewError(e instanceof Error ? e.message : "تعذر إرسال التحويل.")
     } finally { setReviewBusy(false) }
   }
+  const [mixed, setMixed] = useState<{ total_minor: number; paid_minor: number; remaining_minor: number; reserved_minor: number; available_minor: number; tenders: Array<{ name: string; method: string; amount: number; status: string }> } | null>(null)
+  const [mixedMethod, setMixedMethod] = useState("Cash")
+  const [mixedAmount, setMixedAmount] = useState("")
+  const [mixedReference, setMixedReference] = useState("")
+  const [mixedBusy, setMixedBusy] = useState(false)
+  const [mixedError, setMixedError] = useState("")
+  const mixedApi = "/api/method/kamra_erpnext_integration.uat_pos_tenders."
+  const mixedKey = `kamra-uat-tender-pending:${order}`
+
+  async function loadMixed() {
+    setMixedBusy(true)
+    setMixedError("")
+    try {
+      const { message } = await frappeFetch<{ message: NonNullable<typeof mixed> }>(
+        mixedApi + `tender_state?order_id=${encodeURIComponent(order)}`)
+      setMixed(message)
+    } catch (e) {
+      setMixedError(e instanceof Error ? e.message : "تعذرت قراءة الدفعات.")
+    } finally { setMixedBusy(false) }
+  }
+
+  async function stageMixed() {
+    setMixedBusy(true)
+    setMixedError("")
+    try {
+      const previous = localStorage.getItem(mixedKey)
+      const payload = previous ? JSON.parse(previous) : {
+        order_id: order, request_id: crypto.randomUUID(), method: mixedMethod,
+        amount: mixedAmount, reference: mixedMethod === "Cash" ? "" : mixedReference,
+      }
+      if (payload.order_id !== order) throw new Error("الدفعة المحفوظة لا تخص هذا الطلب.")
+      localStorage.setItem(mixedKey, JSON.stringify(payload))
+      const { message } = await frappeFetch<{ message: NonNullable<typeof mixed> }>(
+        mixedApi + "stage_tender", { method: "POST", body: JSON.stringify(payload) })
+      setMixed(message)
+      localStorage.removeItem(mixedKey)
+      setMixedAmount("")
+      setMixedReference("")
+    } catch (e) {
+      setMixedError((e instanceof Error ? e.message : "تعذر حفظ الدفعة.") +
+        " إذا انقطع الاتصال، أعد إرسال الدفعة المحفوظة بالمعرّف نفسه.")
+    } finally { setMixedBusy(false) }
+  }
   const bankPicked = pendingMode === "Bank Transfer" && uat
   const cardIssue = pendingMode ? cardProblem(pendingMode, card.network, card.last4) : ""
   const roomNo = room?.split("-").pop() || ""
@@ -197,6 +240,33 @@ export default function SettleSheet({
             </div>
           ) : (
             <>
+              {uat && !room && (
+                <section className="space-y-2 rounded-lg border p-3" dir="rtl">
+                  <Button variant="outline" disabled={mixedBusy} onClick={() => void loadMixed()}>
+                    {mixed ? "تحديث الدفعات" : "تحميل الدفعات المتعددة التجريبية"}
+                  </Button>
+                  {mixed && (
+                    <>
+                      <p>الإجمالي {mixed.total_minor / 100} · المدفوع المرحّل {mixed.paid_minor / 100} · المتبقي {mixed.remaining_minor / 100}</p>
+                      <p>محجوز للدفعات {mixed.reserved_minor / 100} · متاح للإضافة {mixed.available_minor / 100}</p>
+                      <ul>{mixed.tenders.map(row => (
+                        <li key={row.name}>{row.method} · {row.amount} · {row.status}</li>
+                      ))}</ul>
+                      <select aria-label="طريقة الدفعة" className={inputCls} value={mixedMethod} onChange={e => setMixedMethod(e.target.value)}>
+                        <option value="Cash">نقد</option><option value="KURAIMI">الكريمي</option><option value="ONE_CASH">ون كاش</option>
+                      </select>
+                      <input aria-label="مبلغ الدفعة" className={inputCls} type="number" min="0.01" step="0.01"
+                        value={mixedAmount} onChange={e => setMixedAmount(e.target.value)} />
+                      {mixedMethod !== "Cash" && <input aria-label="مرجع الدفعة" className={inputCls} maxLength={140}
+                        value={mixedReference} onChange={e => setMixedReference(e.target.value)} />}
+                      <Button disabled={mixedBusy || (!mixedAmount && !localStorage.getItem(mixedKey))} onClick={() => void stageMixed()}>
+                        {localStorage.getItem(mixedKey) ? "استئناف الدفعة المحفوظة" : "تسجيل دفعة للمراجعة"}
+                      </Button>
+                    </>
+                  )}
+                  {mixedError && <p role="alert">{mixedError}</p>}
+                </section>
+              )}
               <div className={cn("grid gap-2", modes.length > 2 ? "grid-cols-3" : "grid-cols-2")}>
                 {modes.map((m) => (
                   <Button
@@ -241,7 +311,7 @@ export default function SettleSheet({
               )}
               {pendingMode && (
                 <Button className="h-14 w-full text-base"
-                  disabled={busy || !!cardIssue || (bankPicked && (reviewBusy || !!reviewError ||
+                  disabled={busy || !!mixed?.tenders.length || !!cardIssue || (bankPicked && (reviewBusy || !!reviewError ||
                     !transfer || (transfer.enabled && !(transfer.owned && transfer.status === "Approved"))))} onClick={() => onSettle(pendingMode, card)}>
                   {t("Confirm {mode} · {amount}", { mode: pendingMode, amount: grandLabel })}
                 </Button>
