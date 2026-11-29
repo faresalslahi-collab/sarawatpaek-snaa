@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/button"
 import { cn } from "../../lib/utils"
 import { useT, t as translate } from "../../lib/i18n"
 import { CardNetworkPicker } from "../../components/CardNetworkPicker"
+import { frappeFetch } from "../../lib/api"
 import { cardProblem, isCard } from "../../lib/cardNetwork"
 
 
@@ -25,6 +26,7 @@ const inputCls =
   "focus:outline-2 focus:outline-offset-1 focus:outline-brand-600"
 
 export default function SettleSheet({
+  order,
   subtitle,
   grandLabel,
   zeroLabel,
@@ -48,6 +50,7 @@ export default function SettleSheet({
   onSettleNc,
   onClose,
 }: {
+  order: string
   subtitle: string
   grandLabel: string
   zeroLabel: string
@@ -86,6 +89,36 @@ export default function SettleSheet({
 
   const [pendingMode, setPendingMode] = useState<string | null>(null) // tender picked, not yet confirmed
   const [card, setCard] = useState<{ network?: string; last4?: string }>({})
+  const [transfer, setTransfer] = useState<{ enabled: boolean; status: string | null; owned: boolean } | null>(null)
+  const [provider, setProvider] = useState("KURAIMI")
+  const [reference, setReference] = useState("")
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewError, setReviewError] = useState("")
+  const uat = window.location.hostname === "sarawatpark-test.nvi.frappe.cloud"
+  async function refreshTransfer() {
+    setReviewBusy(true)
+    setReviewError("")
+    try {
+      const { message } = await frappeFetch<{ message: NonNullable<typeof transfer> }>(
+        `/api/method/kamra.pos.transfer_review_status?order=${encodeURIComponent(order)}`)
+      setTransfer(message)
+    } catch {
+      setReviewError("تعذر قراءة حالة المراجعة. حدّث الحالة قبل المتابعة.")
+    } finally { setReviewBusy(false) }
+  }
+  async function sendTransfer() {
+    setReviewBusy(true)
+    setReviewError("")
+    try {
+      await frappeFetch("/api/method/kamra_erpnext_integration.uat_transfer_review.submit_transfer", {
+        method: "POST", body: JSON.stringify({ order_id: order, provider, reference }),
+      })
+      await refreshTransfer()
+    } catch (e) {
+      setReviewError(e instanceof Error ? e.message : "تعذر إرسال التحويل.")
+    } finally { setReviewBusy(false) }
+  }
+  const bankPicked = pendingMode === "Bank Transfer" && uat
   const cardIssue = pendingMode ? cardProblem(pendingMode, card.network, card.last4) : ""
   const roomNo = room?.split("-").pop() || ""
   const roomBlocked =
@@ -100,7 +133,7 @@ export default function SettleSheet({
       aria-labelledby="settle-title"
     >
       <div className="absolute inset-0 bg-black/40 animate-fade-in" onClick={onClose} aria-hidden />
-      <div className="relative z-10 flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl animate-sheet-in">
+      <div className="relative z-10 flex max-h-[95dvh] w-full max-w-md flex-col overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-2xl animate-sheet-in">
         <div className="flex items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">{t("Settle")}</p>
@@ -180,8 +213,36 @@ export default function SettleSheet({
               {pendingMode && isCard(pendingMode) && (
                 <CardNetworkPicker network={card.network} last4={card.last4} onChange={(patch) => setCard((c) => ({ ...c, ...patch }))} />
               )}
+              {bankPicked && (
+                <div className="space-y-2" dir="rtl">
+                  <Button variant="outline" disabled={reviewBusy} onClick={() => void refreshTransfer()}>
+                    تحديث حالة المراجعة
+                  </Button>
+                  {transfer?.enabled && !transfer.status && (
+                    <>
+                      <select aria-label="مزود التحويل" className={inputCls} value={provider}
+                        onChange={(e) => setProvider(e.target.value)}>
+                        <option value="KURAIMI">بنك الكريمي</option>
+                        <option value="ONE_CASH">ون كاش</option>
+                      </select>
+                      <input aria-label="مرجع التحويل" className={inputCls} maxLength={140}
+                        value={reference} onChange={(e) => setReference(e.target.value)} />
+                      <Button disabled={reviewBusy || busy || !reference.trim()} onClick={() => void sendTransfer()}>
+                        إرسال التحويل للمراجعة
+                      </Button>
+                    </>
+                  )}
+                  {transfer?.enabled && transfer.status && (
+                    <p role="status">{transfer.status === "Approved" ? "معتمد" :
+                      transfer.status === "Pending" ? "قيد المراجعة" : "مرفوض"}</p>
+                  )}
+                  {reviewError && <p role="alert">{reviewError}</p>}
+                </div>
+              )}
               {pendingMode && (
-                <Button className="h-14 w-full text-base" disabled={busy || !!cardIssue} onClick={() => onSettle(pendingMode, card)}>
+                <Button className="h-14 w-full text-base"
+                  disabled={busy || !!cardIssue || (bankPicked && (reviewBusy || !!reviewError ||
+                    !transfer || (transfer.enabled && !(transfer.owned && transfer.status === "Approved"))))} onClick={() => onSettle(pendingMode, card)}>
                   {t("Confirm {mode} · {amount}", { mode: pendingMode, amount: grandLabel })}
                 </Button>
               )}
