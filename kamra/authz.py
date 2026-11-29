@@ -117,19 +117,38 @@ def _strict_scope() -> bool:
 	return bool(cint(frappe.conf.get("kamra_strict_property_scope")))
 
 
+_POS_SCOPE_FIELD = {
+	"POS Outlet": ("name", "POS Outlet"),
+	"POS Order": ("outlet", "POS Outlet"),
+	"POS Table Reservation": ("outlet", "POS Outlet"),
+	"Menu Item": ("outlet", "POS Outlet"),
+	"Cashier Terminal": ("name", "Cashier Terminal"),
+	"Cashier Session": ("cashier_terminal", "Cashier Terminal"),
+}
+
+
 def property_query_conditions(user: str | None = None, doctype: str | None = None) -> str:
-	"""permission_query_conditions hook for property-linked doctypes. Only
-	under strict scope: a user without Property permissions then lists none,
-	not every hotel. Otherwise Frappe's own User Permissions apply as before."""
-	if not _strict_scope() or not doctype:
+	"""Restrict Desk and REST lists by the configured property and activity."""
+	if not doctype:
 		return ""
-	allowed = restricted_properties(user)
-	if allowed is None:
-		return ""
-	if not allowed:
-		return "1=0"
-	props = ", ".join(frappe.db.escape(p) for p in sorted(allowed))
-	return f"`tab{doctype}`.`property` IN ({props})"
+	conditions = []
+	allowed = restricted_properties(user) if _strict_scope() else None
+	if allowed is not None:
+		if not allowed:
+			return "1=0"
+		props = ", ".join(frappe.db.escape(p) for p in sorted(allowed))
+		conditions.append(f"`tab{doctype}`.`property` IN ({props})")
+	property = frappe.conf.get("kamra_strict_pos_property")
+	if property and doctype in _POS_SCOPE_FIELD:
+		field, grant_type = _POS_SCOPE_FIELD[doctype]
+		records = allowed_pos_records(grant_type, property, user)
+		if records is not None:
+			base = f"COALESCE(`tab{doctype}`.`property`, '') <> {frappe.db.escape(property)}"
+			if records:
+				values = ", ".join(frappe.db.escape(name) for name in sorted(records))
+				base += f" OR `tab{doctype}`.`{field}` IN ({values})"
+			conditions.append(f"({base})")
+	return " AND ".join(conditions)
 
 
 def copilot_query_conditions(user: str | None = None, doctype: str | None = None) -> str:
@@ -148,10 +167,16 @@ def property_has_permission(doc, ptype: str | None = None, user: str | None = No
                             debug: bool = False) -> bool:
 	"""has_permission hook matching property_query_conditions for single
 	records. Frappe treats a falsy return as a deny."""
-	if not _strict_scope():
-		return True
-	allowed = restricted_properties(user)
-	return allowed is None or doc.get("property") in allowed
+	allowed = restricted_properties(user) if _strict_scope() else None
+	property = doc.get("property")
+	if allowed is not None and property not in allowed:
+		return False
+	if doc.doctype in _POS_SCOPE_FIELD:
+		field, grant_type = _POS_SCOPE_FIELD[doc.doctype]
+		records = allowed_pos_records(grant_type, property, user)
+		if records is not None and doc.get(field) not in records:
+			return False
+	return True
 
 
 # A connection pushes and pulls one property's channel data; these doctypes
@@ -329,11 +354,12 @@ def strict_pos_property(property: str | None) -> bool:
 	return bool(property and property == frappe.conf.get("kamra_strict_pos_property"))
 
 
-def allowed_pos_records(doctype: str, property: str | None) -> set[str] | None:
-	if not strict_pos_property(property) or frappe.session.user == "Administrator":
+def allowed_pos_records(doctype: str, property: str | None, user: str | None = None) -> set[str] | None:
+	user = user or frappe.session.user
+	if not strict_pos_property(property) or user == "Administrator":
 		return None
 	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
-	grants = get_user_permissions(frappe.session.user).get(doctype, [])
+	grants = get_user_permissions(user).get(doctype, [])
 	return {row["doc"] for row in grants if row.get("doc") and not row.get("applicable_for")}
 
 
