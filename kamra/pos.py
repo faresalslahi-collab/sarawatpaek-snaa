@@ -1346,9 +1346,9 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	from kamra.authz import require_cashier_pin
 	require_cashier_pin(prop, pin)
 	from kamra.cashier import CASH_MODES, _require_outlet_session, record_cashier_txn, require_open_session
-	requires_cash_till = mode in CASH_MODES
+	requires_outlet_till = mode in CASH_MODES or mode == "Bank Transfer"
 	sess = None
-	if requires_cash_till:
+	if requires_outlet_till:
 		sess = _require_outlet_session(prop, doc.outlet)
 	else:
 		try:
@@ -1364,7 +1364,7 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	doc.card_network = card_network
 	doc.card_last4 = card_last4
 	doc.status = "Delivered"
-	if requires_cash_till:
+	if requires_outlet_till:
 		previous_context = getattr(frappe.flags, "kamra_cash_settlement", None)
 		frappe.flags.kamra_cash_settlement = (doc.name, frappe.session.user, sess)
 		try:
@@ -1381,8 +1381,8 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 		prop, "Payment", mode, round(float(doc.order_total or 0) + _bill_tax(doc)[1], 2),
 		pos_order=doc.name, reference=f"POS {doc.name}", session=sess,
 		card_network=card_network, card_last4=card_last4)
-	if requires_cash_till and recorded_session != sess:
-		frappe.throw(_("Cash settlement requires a recorded transaction in the activity till."))
+	if requires_outlet_till and recorded_session != sess:
+		frappe.throw(_("Settlement requires a recorded transaction in the activity till."))
 	# a paid outlet bill is a (simplified) tax invoice where the pack says so
 	from kamra import localization as loc
 	loc.on_pos_bill_paid(
