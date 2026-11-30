@@ -1771,9 +1771,69 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 MAX_SPLIT_LINES = 20
 
 
+def _prepare_native_checkout_collection(reservation, payments, pin) -> bool:
+	"""Post booked nights and their native receivables before checkout payment.
+
+	Called inside the batch savepoint, so neither room nights nor receipts
+	survive a rejected checkout collection. Ordinary payments are unchanged.
+	Return True only for a complete, already recorded replay.
+	"""
+	if (frappe.conf.get("kamra_native_pos_room_enabled") != 1
+			or not frappe.conf.get("kamra_native_folio_services")):
+		return False
+
+	from kamra.crs import assert_property_access
+	from kamra.folio import post_remaining_nights
+
+	stay = frappe.get_doc("Reservation", reservation, for_update=True)
+	assert_property_access(stay.property)
+	if stay.property != frappe.conf.get("kamra_finance_property"):
+		return False
+
+	bindings = frappe.conf.get("kamra_finance_approved_folios") or {}
+	company = frappe.conf.get("kamra_finance_company")
+	folios = {}
+	for name in sorted({row["folio"] for row in payments}):
+		folio = frappe.db.get_value("Folio", name,
+			["reservation", "property", "folio_type", "status"], as_dict=True, for_update=True)
+		binding = bindings.get(name) or {}
+		if (not company or not folio or folio.reservation != stay.name
+				or folio.property != stay.property or folio.folio_type != "Guest"
+				or binding.get("company") != company or binding.get("property") != stay.property
+				or not binding.get("customer")):
+			frappe.throw(_("Checkout collection requires an approved guest folio for this stay."))
+		_pin_guard(name, pin)
+		folios[name] = folio
+
+	keys = set()
+	replays = 0
+	for row in payments:
+		key = row.get("idempotency_key")
+		if (row.get("kind", "Payment") != "Payment" or not isinstance(key, str)
+				or not key.strip() or key != key.strip() or key in keys):
+			frappe.throw(_("Checkout requires uniquely identified bill payments."))
+		keys.add(key)
+		old = frappe.db.get_value("Folio Payment",
+			{"parent": row["folio"], "parenttype": "Folio", "idempotency_key": key},
+			["mode", "amount", "reference", "payment_kind"], as_dict=True, for_update=True)
+		if old:
+			if (old.payment_kind != "Payment" or old.mode != row["mode"]
+					or flt(old.amount, 2) != flt(row["amount"], 2)
+					or (old.reference or "") != (row.get("reference") or "").strip()):
+				frappe.throw(_("The checkout receipt does not match the original request."))
+			replays += 1
+	if replays == len(payments):
+		return True
+	if replays or stay.status != "Checked In" or any(f.status != "Open" for f in folios.values()):
+		frappe.throw(_("Refresh the checkout before collecting the remaining balance."))
+	post_remaining_nights(stay)
+	return False
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Folio", "bill")
-def add_folio_payments(payments, pin: str | None = None):
+def add_folio_payments(payments, pin: str | None = None,
+                     checkout_reservation: str | None = None):
 	"""Record several payments in one request: one guest settling a bill
 	part by cash, part by card, part by UPI.
 
@@ -1799,6 +1859,9 @@ def add_folio_payments(payments, pin: str | None = None):
 	# caller keeps the transaction open (a request would roll back anyway)
 	frappe.db.savepoint("split_payment")
 	try:
+		if checkout_reservation and _prepare_native_checkout_collection(checkout_reservation, payments, pin):
+			return {"posted": len(payments), "folios": list(dict.fromkeys(row["folio"] for row in payments)),
+			        "idempotent_replay": 1}
 		for row in payments:
 			add_folio_payment(
 				row["folio"], row["mode"], float(row["amount"]),
