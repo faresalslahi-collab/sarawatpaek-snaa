@@ -237,8 +237,14 @@ export default function POS() {
   const loc = useLocale()
   const posModes = loc.outlet_payment_modes
   const rootRef = useRef<HTMLDivElement>(null)
+  const currentOutlet = useRef("")
+  const detailRequest = useRef(0)
   const [outlets, setOutlets] = useState<Outlet[]>([])
   const [outlet, setOutlet] = useState("")
+  const outletDoc = outlets.find((o) => o.name === outlet)
+  const direct = outletDoc?.kot_mode === "No kitchen"
+  const usesKitchen = !!outletDoc && !direct
+  const DirectIcon = activityIcons.get(outletDoc?.outlet_name ?? "") ?? Receipt
   const [rooms, setRooms] = useState<InHouseRoom[]>([])
   const [cats, setCats] = useState<{ category: string; items: MenuItem[] }[]>([])
   const [cat, setCat] = useState("All")
@@ -257,7 +263,10 @@ export default function POS() {
   const [ncNote, setNcNote] = useState("")
   const [selected, setSelected] = useState<string | null>(null) // null = new bill
   const [detail, setDetail] = useState<Detail | null>(null)
-  const [orderType, setOrderType] = useState<OrderType>("Dine In")
+  const [restaurantOrderType, setOrderType] = useState<OrderType>("Dine In")
+  // "Takeaway" is the existing no-table transaction type. A direct bill can
+  // still be charged to a room from the same settlement dialog.
+  const orderType: OrderType = direct ? "Takeaway" : restaurantOrderType
   const [room, setRoom] = useState("")
   const [postRoom, setPostRoom] = useState("") // settle sheet: charge a running bill to a room
   const [table, setTable] = useState("")
@@ -363,19 +372,21 @@ export default function POS() {
 
   const loadMenu = useCallback(() => {
     if (!outlet) return
+    const requested = outlet
     call<{ categories: { category: string; items: MenuItem[] }[]; modifier_groups?: ModGroup[] }>("kamra.pos.pos_menu", { outlet })
       .then((m) => {
+        if (currentOutlet.current !== requested) return
         setCats(m.categories); setCat("All")
         setGroups(Object.fromEntries((m.modifier_groups ?? []).map((g) => [g.name, g])))
       })
       .catch((e) => setError(serverError(e)))
   }, [outlet])
-  useEffect(loadMenu, [loadMenu])
+  useEffect(() => { currentOutlet.current = outlet; loadMenu() }, [outlet, loadMenu])
   const loadWaiters = useCallback(() => {
-    if (!outlet) return
+    if (!outlet || !usesKitchen) return
     call<string[]>("kamra.pos.waiters", { outlet }).then(setWaiterNames).catch(() => {})
     call<OutletWaiterList>("kamra.pos.outlet_waiters", { outlet }).then(setStaffList).catch(() => {})
-  }, [outlet])
+  }, [outlet, usesKitchen])
   useEffect(loadWaiters, [loadWaiters])
   // a manager can put a typed name on the outlet's waiter list
   const canAddWaiter = !!staffList?.can_edit && !!waiter.trim() &&
@@ -389,12 +400,15 @@ export default function POS() {
 
   const loadOpen = useCallback(() => {
     if (!outlet) return
-    call<OpenOrder[]>("kamra.pos.open_orders", { outlet }).then(setOpen).catch(() => {})
-    call<{ tables: TableTile[] }>("kamra.pos.table_map", { outlet })
-      .then((d) => setTables(d.tables)).catch(() => {})
-    call<RecentOrder[]>("kamra.pos.recent_orders", { outlet }).then(setRecent).catch(() => {})
+    const requested = outlet
+    call<OpenOrder[]>("kamra.pos.open_orders", { outlet })
+      .then(rows => { if (currentOutlet.current === requested) setOpen(rows) }).catch(() => {})
+    if (usesKitchen) call<{ tables: TableTile[] }>("kamra.pos.table_map", { outlet })
+      .then(d => { if (currentOutlet.current === requested) setTables(d.tables) }).catch(() => {})
+    call<RecentOrder[]>("kamra.pos.recent_orders", { outlet })
+      .then(rows => { if (currentOutlet.current === requested) setRecent(rows) }).catch(() => {})
     setPanelKey((k) => k + 1)
-  }, [outlet])
+  }, [outlet, usesKitchen])
   useEffect(() => {
     loadOpen()
     // live tables + bills across captains; the front desk's traffic is ignored
@@ -414,6 +428,7 @@ export default function POS() {
     setResTile(null); setReserveOpen(false); setTablesOpen(false)
   }
   function newOrder(atTable?: string) {
+    detailRequest.current += 1
     setSelected(null); setDetail(null); setRoom(""); setPostRoom(""); resetPanel()
     setTable(atTable || ""); setCustomTable(false)
     setGuests(""); setCustName(""); setCustPhone(""); setCustAddr("")
@@ -423,6 +438,20 @@ export default function POS() {
     setTablesOpen(false)
     setMobilePane("menu") // a fresh bill starts at the menu on a phone
   }
+  function switchOutlet(name: string) {
+    if (busy || name === outlet || !outlets.some(o => o.name === name)) return
+    if (cart.length && !window.confirm(t("Discard unsaved items and switch outlet?"))) return
+    currentOutlet.current = name
+    setOutlet(name)
+    setShift(null)
+    setCats([]); setGroups({}); setCat("All"); setQuery("")
+    setOpen([]); setTables([]); setRecent([]); setWaiterNames([]); setStaffList(null)
+    setPanel(null); setMoreOpen(false); setHistoryOpen(false); setBillsPopupOpen(false)
+    setBillMenuOpen(false); setPrintTip(false); setPrintNote(null); setError(null)
+    newOrder()
+    try { localStorage.setItem(OUTLET_KEY, name) } catch { /* private mode */ }
+  }
+
   /** Cart / draft table pick - same rules as the Tables drawer. */
   function pickCartTable(value: string) {
     if (value === "__custom__") {
@@ -451,12 +480,13 @@ export default function POS() {
     setChooser(value)
   }
   async function openTab(name: string, opts?: { popup?: boolean }) {
-    setSelected(name); resetPanel()
+    const request = ++detailRequest.current
+    setSelected(name); setDetail(null); resetPanel()
     setTablesOpen(false)
     setMobilePane("bill") // an existing bill opens on the bill on a phone
     if (opts?.popup) setBillsPopupOpen(true)
     const d = await call<Detail>("kamra.pos.order_detail", { order: name })
-    setDetail(d)
+    if (detailRequest.current === request) setDetail(d)
   }
   // the waiter box follows the bill that is open
   useEffect(() => { setWaiter(detail?.waiter || "") }, [detail?.name]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -476,8 +506,9 @@ export default function POS() {
   }
   async function reloadDetail() {
     if (!selected) return
+    const request = detailRequest.current
     const d = await call<Detail>("kamra.pos.order_detail", { order: selected })
-    setDetail(d)
+    if (detailRequest.current === request) setDetail(d)
   }
   /** Cycle open bills (F3); from "new bill" it enters at the first tab. */
   function traverse(dir: 1 | -1) {
@@ -555,15 +586,13 @@ export default function POS() {
     finally { setBusy(false) }
   }
 
-  const outletDoc = outlets.find((o) => o.name === outlet)
   const outletName = outletDoc?.outlet_name || outlet
-  // Outlet setting wins over the till's own printer switch: punch, print, KDS.
-  const usesKitchen = outletDoc?.kot_mode !== "No kitchen"
   const autoKot = Number(outletDoc?.auto_kot) === 1
   const willPrintKot = autoKot || printKot
   const gstRate = Number(outletDoc?.gst_rate ?? 5)
   const orderLabel = (d: { table_no?: string | null; room?: string | null; order_type?: string | null; customer_name?: string | null; name?: string }) =>
-    d.table_no ? `Table ${d.table_no}`
+    direct && !d.room ? (d.customer_name || d.name || t("Direct sale"))
+      : d.table_no ? `Table ${d.table_no}`
       : d.room ? `Room ${d.room.split("-").pop()}`
         : d.order_type === "Takeaway" || d.order_type === "Delivery"
           ? `${d.order_type}${d.customer_name ? ` · ${d.customer_name.split(" ")[0]}` : ""}`
@@ -938,7 +967,7 @@ export default function POS() {
           .map((a) => [a, visibleTables.filter((t) => (t.area || "Other") === a)])
       : [[null, visibleTables]]
 
-  const isNewCustomerType = !selected && (orderType === "Takeaway" || orderType === "Delivery")
+  const isNewCustomerType = !direct && !selected && (orderType === "Takeaway" || orderType === "Delivery")
   const runningBills = open.filter((o) => !o.kot_fired)
   const kitchenBills = open.filter((o) => o.kot_fired && o.pending > 0)
   const billItemCount = (selected && detail ? detail.items.filter((i) => !i.voided).length : 0)
@@ -1229,12 +1258,7 @@ export default function POS() {
             const Icon = activityIcons.get(activity.outlet_name) ?? Receipt
             return (
               <Button key={activity.name} variant={outlet === activity.name ? "primary" : "outline"}
-                aria-pressed={outlet === activity.name} onClick={() => {
-                  if (outlet === activity.name) return
-                  setOutlet(activity.name)
-                  newOrder()
-                  try { localStorage.setItem(OUTLET_KEY, activity.name) } catch { /* private mode */ }
-                }}>
+                aria-pressed={outlet === activity.name} disabled={busy} onClick={() => switchOutlet(activity.name)}>
                 <Icon className="size-4" />
                 {activity.outlet_name}
               </Button>
@@ -1242,6 +1266,12 @@ export default function POS() {
           })}
         </nav>
       )}
+      {direct && <div data-testid="direct-sale-mode"
+        className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-brand-800">
+        <DirectIcon className="size-5" aria-hidden />
+        <strong>{outletName}</strong>
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold">{t("Direct sale · no kitchen")}</span>
+      </div>}
       {shift?.required && (
         <p className="shrink-0 text-sm text-zinc-700" role="status">
           {outletName} · {shift.session
@@ -1252,16 +1282,15 @@ export default function POS() {
       {/* header - outlet, order type, New Bill; secondary tools in overflow */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-zinc-800">
-          <UtensilsCrossed className="size-5 text-brand-600" />
+          {direct ? <Receipt className="size-5 text-brand-600" /> : <UtensilsCrossed className="size-5 text-brand-600" />}
           <span className="hidden sm:inline">{t("Point of Sale")}</span>
-          <select className={inputCls + " !w-auto font-normal"} value={outlet} onChange={(e) => {
-            setOutlet(e.target.value); newOrder()
-            try { localStorage.setItem(OUTLET_KEY, e.target.value) } catch { /* private mode */ }
-          }}>
+          {outlets.length > 1 && !direct && <select className={inputCls + " !w-auto font-normal"} value={outlet}
+            disabled={busy} onChange={(e) => switchOutlet(e.target.value)}>
             {outlets.map((o) => <option key={o.name} value={o.name}>{o.outlet_name}</option>)}
-          </select>
+          </select>}
+          {!direct && outlets.length === 1 && <span className="text-sm font-normal">{outletName}</span>}
         </h1>
-        <div className="flex rounded-xl border border-zinc-200 bg-white p-1 shadow-sm">
+        {!direct && <div className="flex rounded-xl border border-zinc-200 bg-white p-1 shadow-sm">
           {ORDER_TYPES.map((ot) => (
             <button key={ot} onClick={() => { setOrderType(ot); if (selected) newOrder(); }}
               className={"rounded-lg px-3 py-1.5 text-sm transition " +
@@ -1271,9 +1300,9 @@ export default function POS() {
               {t(ot)}
             </button>
           ))}
-        </div>
+        </div>}
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setTablesOpen(true)}
+          {!direct && <button type="button" onClick={() => setTablesOpen(true)}
             className="hidden items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs font-semibold text-zinc-600 hover:bg-zinc-50 md:inline-flex">
             <LayoutGrid className="size-4" />{t("Tables")}
             {tables.filter((x) => x.state !== "vacant" && x.state !== "cleaning").length > 0 && (
@@ -1281,7 +1310,7 @@ export default function POS() {
                 {tables.filter((x) => x.state !== "vacant" && x.state !== "cleaning").length}
               </span>
             )}
-          </button>
+          </button>}
           {floorOn && (
             <button type="button" onClick={exitFloor}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs font-semibold text-zinc-600 hover:bg-zinc-50"
@@ -1295,7 +1324,7 @@ export default function POS() {
             title={t("Today's orders, and the bills still open")}>
             <ListOrdered className="size-4" />
             {t("Orders")}
-            {open.some((o) => o.stale) && <span className="size-2 rounded-full bg-rose-600" aria-label={t("A bill was never sent")} />}
+            {open.some((o) => o.stale) && <span className="size-2 rounded-full bg-rose-600" aria-label={t(direct ? "Unpaid bill" : "A bill was never sent")} />}
           </button>
           <button type="button" onClick={() => setHistoryOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-400 bg-white px-3 py-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50"
@@ -1314,7 +1343,7 @@ export default function POS() {
               <MoreVertical className="size-4" />
               <span className="hidden lg:inline">{t("More")}</span>
               {open.some((o) => o.stale) && (
-                <span className="absolute right-1 top-1 size-2 rounded-full bg-rose-600" aria-label={t("A bill was never sent")} />
+                <span className="absolute right-1 top-1 size-2 rounded-full bg-rose-600" aria-label={t(direct ? "Unpaid bill" : "A bill was never sent")} />
               )}
             </button>
             {moreOpen && (
@@ -1328,7 +1357,7 @@ export default function POS() {
                     <p className="px-3 py-2 text-xs text-zinc-400">{t("No open bills")}</p>
                   ) : (
                     open.map((o) => {
-                      const hint = !o.kot_fired
+                      const hint = direct ? t("Unpaid bill") : !o.kot_fired
                         ? (o.stale ? t("Not sent") : t("Draft"))
                         : o.pending > 0 ? t("In kitchen") : t("Ready / unpaid")
                       return (
@@ -1399,7 +1428,8 @@ export default function POS() {
 
       {/* phone: pane switcher */}
       <div className="flex shrink-0 rounded-xl border border-zinc-200 bg-white p-1 shadow-sm md:hidden">
-        {([["tables", t("Tables")], ["menu", t("Menu")], ["bill", t("Bill")]] as const).map(([k, l]) => (
+        {([["tables", t("Tables")], ["menu", t(direct ? "Items" : "Menu")], ["bill", t("Bill")]] as const)
+          .filter(([key]) => !direct || key !== "tables").map(([k, l]) => (
           <button key={k} onClick={() => setMobilePane(k)}
             className={cn("flex-1 rounded-lg px-3 py-2 text-sm font-medium transition",
               mobilePane === k ? "bg-brand-600 text-white" : "text-zinc-600")}>
@@ -1409,7 +1439,7 @@ export default function POS() {
       </div>
 
       {error && <div className="shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{translate(error)}</div>}
-      {printTip && (
+      {usesKitchen && printTip && (
         <div className="flex shrink-0 items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>
             {t("Printing waited on the print dialog. Start Chrome with --kiosk-printing on this till to print KOTs instantly.")}{" "}
@@ -1429,6 +1459,7 @@ export default function POS() {
         <div className="shrink-0">
           <RunningStrip
             open={open}
+            direct={direct}
             selected={selected}
             onOpen={(name) => void openTab(name, { popup: true })}
             onSeeAll={() => setBillsPopupOpen(true)}
@@ -1438,20 +1469,20 @@ export default function POS() {
 
       <div className="flex min-h-0 flex-1 items-stretch gap-3">
         {/* tables: phone pane only - desktop uses the header drawer */}
-        <div className={cn("min-h-0 w-full flex-col gap-2 overflow-y-auto md:hidden",
+        {!direct && <div className={cn("min-h-0 w-full flex-col gap-2 overflow-y-auto md:hidden",
           mobilePane === "tables" ? "flex" : "hidden")}>
           {tablesPane}
-        </div>
+        </div>}
 
         {/* ── menu: category rail + item grid (the long add-items surface) ── */}
         <div className={cn(
           "flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm",
-          mobilePane === "menu" ? "flex" : "hidden md:flex",
+          mobilePane === "menu" || (direct && mobilePane === "tables") ? "flex" : "hidden md:flex",
         )}>
           {/* long side categories */}
           <nav className="hidden w-[9.5rem] shrink-0 flex-col overflow-y-auto border-e border-zinc-100 bg-zinc-50/80 sm:flex lg:w-44" aria-label={t("Categories")}>
             <p className="sticky top-0 z-10 border-b border-zinc-100 bg-zinc-50/95 px-3 py-2.5 text-[10px] font-bold uppercase tracking-wide text-zinc-400">
-              {t("Menu")}
+              {t(direct ? "Items" : "Menu")}
             </p>
             {(["All", ...cats.map((c) => c.category)] as string[]).map((c) => {
               const active = cat === c && !query.trim()
@@ -1477,7 +1508,7 @@ export default function POS() {
             <div className="shrink-0 space-y-2 border-b border-zinc-100 p-3">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" />
-                <input className={inputCls + " h-11 pl-9 text-base"} placeholder={t("Search menu items…")}
+                <input className={inputCls + " h-11 pl-9 text-base"} placeholder={t(direct ? "Search items…" : "Search menu items…")}
                   value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>
               {/* phone: horizontal chips when the side rail is hidden */}
@@ -1494,8 +1525,9 @@ export default function POS() {
               </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4 2xl:grid-cols-5">
-                {shownItems.map((it) => <MenuCard key={it.name} it={it} onAdd={() => tapItem(it)} />)}
+              <div className={cn("grid grid-cols-2 gap-2.5 sm:gap-3",
+                direct ? "xl:grid-cols-3 2xl:grid-cols-4" : "sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5")}>
+                {shownItems.map((it) => <MenuCard key={it.name} it={it} direct={direct} onAdd={() => tapItem(it)} />)}
                 {shownItems.length === 0 && (
                   <p className="col-span-full py-16 text-center text-sm text-zinc-400">{t("No matches.")}</p>
                 )}
@@ -1518,7 +1550,7 @@ export default function POS() {
                   <div className="flex min-w-0 items-baseline gap-1.5">
                     <h2 className="truncate text-sm font-bold text-zinc-900">{translate(orderLabel(detail))}</h2>
                     <span className="shrink-0 truncate text-[11px] text-zinc-500">
-                      {detail.kot_no ? translate("KOT #{v0} · ", { v0: String(detail.kot_no) }) : ""}{translate(detail.status)}
+                      {usesKitchen && detail.kot_no ? translate("KOT #{v0} · ", { v0: String(detail.kot_no) }) : ""}{translate(detail.status)}
                       {detail.guests ? ` · ${detail.guests}` : ""}
                     </span>
                   </div>
@@ -1528,7 +1560,7 @@ export default function POS() {
                     <MoveRoomBill order={detail.name} currentRoom={detail.room} rooms={rooms}
                       onMoved={() => { void reloadDetail(); loadRooms() }} />
                   )}
-                  {detail.table_no && detail.status !== "Delivered" && (
+                  {usesKitchen && detail.table_no && detail.status !== "Delivered" && (
                     <button type="button" title={t("New bill on this table")}
                       onClick={() => newOrder(detail.table_no!)}
                       className="rounded-md border border-dashed border-zinc-300 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:border-brand-500 hover:text-brand-700">
@@ -1648,7 +1680,7 @@ export default function POS() {
                 </button>
               )
             })()}
-            {(!detail || (detail.status !== "Delivered" && detail.status !== "Cancelled")) && (
+            {usesKitchen && (!detail || (detail.status !== "Delivered" && detail.status !== "Cancelled")) && (
               <>
                 <div className="flex items-center gap-1.5">
                 <input list="pos-waiters" className={inputCls + " !py-1 text-xs"} value={waiter}
@@ -1687,9 +1719,9 @@ export default function POS() {
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2">
               {cart.length === 0 && !(selected && detail?.items.length) ? (
                 <div className="flex h-full min-h-[18rem] flex-col items-center justify-center gap-2 px-4 text-center">
-                  <UtensilsCrossed className="size-12 text-zinc-300" />
+                  {direct ? <ShoppingBasket className="size-12 text-zinc-300" /> : <UtensilsCrossed className="size-12 text-zinc-300" />}
                   <p className="text-base font-semibold text-zinc-600">{t("No items yet")}</p>
-                  <p className="max-w-[14rem] text-xs text-zinc-400">{t("Select items from the menu")}</p>
+                  <p className="max-w-[14rem] text-xs text-zinc-400">{t(direct ? "Select items to start a sale" : "Select items from the menu")}</p>
                 </div>
               ) : (
                 <ul className="space-y-2 pb-3">
@@ -1778,13 +1810,13 @@ export default function POS() {
                               {!it.voided && (
                                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
                                   <span>
-                                    {it.kot_status === "New" ? t("not sent")
+                                    {!usesKitchen ? null : it.kot_status === "New" ? t("not sent")
                                       : it.kot_status === "Prepared"
                                         ? (it.picked_up_at ? t("Picked up {time}", { time: it.picked_up_at.slice(11, 16) }) : t("Ready at the pass"))
                                         : it.started_at ? t("Cooking") : t("In kitchen")}
-                                    {it.instructions ? ` · ${it.instructions}` : ""}
+                                    {it.instructions ? (usesKitchen ? ` · ${it.instructions}` : it.instructions) : ""}
                                   </span>
-                                  {!splitMode && it.kot_status === "Prepared" && !it.picked_up_at && detail.status !== "Cancelled" && (
+                                  {usesKitchen && !splitMode && it.kot_status === "Prepared" && !it.picked_up_at && detail.status !== "Cancelled" && (
                                     <button type="button" disabled={busy} onClick={() => { void pickedUp(it.row) }}
                                       className="rounded-full border border-brand-300 bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 hover:bg-brand-100">
                                       {t("Picked up")}
@@ -1798,7 +1830,7 @@ export default function POS() {
                             <span className="text-base font-bold tabular-nums text-zinc-900">{cur()}{fmtAmount(it.amount)}</span>
                             {!splitMode && !it.voided && detail.status !== "Delivered" && detail.status !== "Cancelled" && (
                               it.kot_status === "New" ? (
-                                <button type="button" title={t("Remove (not sent to the kitchen)")}
+                                <button type="button" title={t(direct ? "Remove item" : "Remove (not sent to the kitchen)")}
                                   disabled={busy} onClick={() => removeLine(it.row)}
                                   className="grid size-10 place-items-center rounded-lg text-zinc-400 hover:bg-rose-50 hover:text-rose-500">
                                   <Trash2 className="size-4" />
@@ -1953,7 +1985,7 @@ export default function POS() {
                 disabled={busy || (selected ? !detail : cart.length === 0)}
                 onClick={proceedToPay}>
                 <Wallet className="size-4" />
-                {t("Settle")}
+                {t(direct ? "Payment / charge to room" : "Settle")}
               </Button>
             </div>
           </div>
@@ -2030,7 +2062,7 @@ export default function POS() {
       )}
 
       {/* tables drawer - desktop/tablet; phones use the Tables pane */}
-      {tablesOpen && (
+      {usesKitchen && tablesOpen && (
         <div className="fixed inset-0 z-40 hidden md:block">
           <div className="absolute inset-0 bg-black/40 animate-fade-in" onClick={() => setTablesOpen(false)} />
           <div className="absolute inset-y-0 left-0 flex w-[22rem] flex-col gap-2 overflow-y-auto border-e border-zinc-200 bg-zinc-50 p-3 shadow-2xl animate-sheet-in xl:w-[24rem]">
@@ -2102,8 +2134,9 @@ function RoomPicker({ rooms, value, onChange, onOpen, placeholder }: {
 }
 
 function RunningStrip({
-  open, selected, onOpen, onSeeAll,
+  open, selected, onOpen, onSeeAll, direct,
 }: {
+  direct: boolean
   open: OpenOrder[]
   selected: string | null
   onOpen: (name: string) => void
@@ -2125,13 +2158,13 @@ function RunningStrip({
           : o.pending > 0
             ? "border-sky-400 bg-sky-50 text-sky-950"
             : "border-emerald-400 bg-emerald-50 text-emerald-950"
-        const tag = !o.kot_fired ? ago(o.creation)
+        const tag = direct || !o.kot_fired ? ago(o.creation)
           : o.pending > 0 ? t("In kitchen") : t("Ready / unpaid")
         return (
           <button key={o.name} type="button" onClick={() => onOpen(o.name)}
             className={"inline-flex h-9 max-w-[11rem] shrink-0 items-center gap-2 rounded-lg border px-2.5 text-left " + tone +
               (selected === o.name ? " ring-2 ring-brand-600 ring-offset-1" : "")}>
-            <span className="min-w-0 truncate text-xs font-bold">{translate(o.label)}</span>
+            <span className="min-w-0 truncate text-xs font-bold">{direct ? o.name : translate(o.label)}</span>
             <span className="shrink-0 text-[10px] font-semibold tabular-nums opacity-80">
               {cur()}{fmtAmount(o.order_total)}
             </span>
@@ -2160,14 +2193,14 @@ function VegMark({ veg }: { veg: number }) {
   )
 }
 
-function MenuCard({ it, onAdd }: { it: MenuItem; onAdd: () => void }) {
+function MenuCard({ it, onAdd, direct }: { it: MenuItem; onAdd: () => void; direct: boolean }) {
   return (
     <button type="button" onClick={onAdd}
-      className="group flex min-h-[5rem] flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white text-left shadow-sm transition hover:border-brand-500 hover:shadow-md active:scale-[0.98]">
+      className={cn("group flex min-h-[5rem] flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white text-start shadow-sm transition hover:border-brand-500 hover:shadow-md active:scale-[0.98]", direct && "min-h-24 min-w-0")}>
       {it.image && <img src={it.image} alt="" className="h-20 w-full object-cover" />}
       <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5">
         <div className="flex items-start gap-1.5">
-          <VegMark veg={it.is_veg} />
+          {!direct && <VegMark veg={it.is_veg} />}
           <span className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-900">{it.item_name}</span>
         </div>
         <div className="flex items-center justify-between gap-2">

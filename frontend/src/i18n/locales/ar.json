@@ -7104,5 +7104,13 @@
   "Uses {n}": "يستخدم {n}",
   "Uses stock": "يستخدم المخزون",
   "What one of these takes off the outlet's stock when the dish is fired, on top of the dish's own recipe.": "ما يخصمه أحدها من مخزون المنفذ عند إرسال الطبق للطبخ، إضافةً إلى وصفة الطبق نفسه.",
-  "What the captain is asked when a dish goes on the bill: milk, ice, extras. Each choice can add to the price.": "ما يُسأل عنه الكابتن عند إضافة طبق إلى الفاتورة: حليب، ثلج، إضافات. كل خيار يمكن أن يزيد السعر."
+  "What the captain is asked when a dish goes on the bill: milk, ice, extras. Each choice can add to the price.": "ما يُسأل عنه الكابتن عند إضافة طبق إلى الفاتورة: حليب، ثلج، إضافات. كل خيار يمكن أن يزيد السعر.",
+  "Direct sale": "بيع مباشر",
+  "Direct sale · no kitchen": "بيع مباشر بدون مطبخ",
+  "Discard unsaved items and switch outlet?": "هل تريد تجاهل الأصناف غير المحفوظة والانتقال إلى منفذ آخر؟",
+  "Search items…": "ابحث في أصناف المنفذ…",
+  "Select items to start a sale": "اختر صنفًا لبدء البيع",
+  "Remove item": "حذف الصنف",
+  "Payment / charge to room": "الدفع أو التحميل على الغرفة",
+  "Unpaid bill": "فاتورة غير مسددة"
 }
