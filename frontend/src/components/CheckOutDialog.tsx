@@ -516,6 +516,7 @@ export default function CheckOutDialog(props: {
       // every line is posted in one request: all of them or none
       await call("kamra.api.add_folio_payments", {
         payments: allocate(payLines, ctx?.collect ?? []),
+        checkout_reservation: props.reservation,
       })
       // a fresh single line for whatever is owed next
       setPayLines([])
