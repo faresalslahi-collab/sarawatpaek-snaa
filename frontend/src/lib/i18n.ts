@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 import { LANGS, getLang, offeredLangs, type LangDef } from "./dir"
 import { dictionaryFor } from "./locales"
+import { retailLabel } from "./sarawatRetail"
 
 export type Vars = Record<string, string | number>
 
@@ -18,6 +19,8 @@ function interpolate(template: string, vars?: Vars): string {
  * English word needs two translations; without a translation the sense
  * prefix is dropped. */
 function translated(source: string, language: string): string {
+  const label = retailLabel(source, language)
+  if (label !== undefined) return label
   const dictionary = dictionaryFor(language)
   return Object.hasOwn(dictionary, source) ? dictionary[source] : source.replace(/^[a-z]+\|/, "")
 }

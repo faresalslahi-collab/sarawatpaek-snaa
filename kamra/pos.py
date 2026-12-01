@@ -19,6 +19,7 @@ from frappe import _
 from frappe.utils import cint
 
 from kamra.authz import allowed_pos_records, assert_record_access, require_perm, strict_pos_property
+from kamra.sarawat_retail import retail_counters_only, is_retail_counter
 
 POS_ROLES = ("Front Desk", "Finance", "F&B Manager", "Kamra Agent")
 # Menus written before coursing existed have no course; they behave as mains.
@@ -55,6 +56,8 @@ def outlets(property: str):
 	allowed = allowed_pos_records("POS Outlet", property)
 	if allowed is not None:
 		rows = [row for row in rows if row.name in allowed]
+	if retail_counters_only(frappe.local.site):
+		rows = [row for row in rows if is_retail_counter(row.outlet_name, row.kot_mode)]
 	for r in rows:
 		r["auto_kot"] = 1 if _auto_kot(property, r.kot_mode) else 0
 	return rows
@@ -391,6 +394,15 @@ def _build_order(outlet, items, property=None, room=None, reservation=None,
                  waiter=None):
 	"""A new, unsaved POS Order with its lines priced from the menu."""
 	property = property or frappe.db.get_value("POS Outlet", outlet, "property")
+	if retail_counters_only(frappe.local.site):
+		counter = frappe.db.get_value("POS Outlet", outlet,
+			["property", "outlet_name", "kot_mode", "disabled"], as_dict=True)
+		if (not counter or counter.property != property or counter.disabled
+				or not is_retail_counter(counter.outlet_name, counter.kot_mode)):
+			frappe.throw(_("This outlet is not available for new sales."), frappe.PermissionError)
+		if table_no or order_type in ("Dine In", "Delivery"):
+			frappe.throw(_("Use direct sales or a guest room charge for this counter."))
+		order_type = order_type or ("Room Service" if room else "Takeaway")
 	room, reservation = _in_house_stay(property, room, reservation)
 	lines = _load_items(items)
 	if not lines:

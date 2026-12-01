@@ -6,6 +6,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useParams,
   useOutletContext,
 } from "react-router-dom"
 import AppShell, { type ShellContext } from "./AppShell"
@@ -97,11 +98,17 @@ const FolioHistory = lazy(() => import("./screens/FolioHistory"))
 const CurrencyDesk = lazy(() => import("./screens/CurrencyDesk"))
 import ConnectionBanner from "./components/ConnectionBanner"
 import ErrorBoundary from "./components/ErrorBoundary"
+import { sarawatRetail } from "./lib/sarawatRetail"
 
 
 function Splash() {
   const { t } = useT()
   return <p className="py-20 text-center text-sm text-zinc-400">{t("Loading…")}</p>
+}
+
+function SalesCounterRoute() {
+  const { activity } = useParams()
+  return <POS key={activity ?? "all"} activity={activity} />
 }
 
 /** Gate for the app shell: redirects to /login (remembering where you were)
@@ -372,15 +379,16 @@ export default function App() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="owner" element={<Owner />} />
           <Route path="crs" element={<CRS />} />
-          <Route path="pos" element={<POS />} />
-          <Route path="pos-dashboard" element={<PosDashboard />} />
-          <Route path="kitchen" element={<Kitchen />} />
-          <Route path="inventory" element={<Inventory />} />
+          <Route path="pos" element={<SalesCounterRoute />} />
+          {sarawatRetail && <Route path="pos/:activity" element={<SalesCounterRoute />} />}
+          <Route path="pos-dashboard" element={sarawatRetail ? <Navigate to="/pos" replace /> : <PosDashboard />} />
+          <Route path="kitchen" element={sarawatRetail ? <Navigate to="/pos" replace /> : <Kitchen />} />
+          <Route path="inventory" element={sarawatRetail ? <Navigate to="/pos" replace /> : <Inventory />} />
           <Route path="menu" element={<Navigate to="/menu-items" replace />} />
           <Route path="menu-items" element={<MenuItems />} />
-          <Route path="ingredients" element={<ConfiguredScreen config="ingredientsConfig" />} />
-          <Route path="printers" element={<KitchenPrinters />} />
-          <Route path="outlets" element={<ConfiguredScreen config="outletsConfig" />} />
+          <Route path="ingredients" element={sarawatRetail ? <Navigate to="/pos" replace /> : <ConfiguredScreen config="ingredientsConfig" />} />
+          <Route path="printers" element={sarawatRetail ? <Navigate to="/pos" replace /> : <KitchenPrinters />} />
+          <Route path="outlets" element={sarawatRetail ? <Navigate to="/pos" replace /> : <ConfiguredScreen config="outletsConfig" />} />
           <Route path="accounting-export" element={<AccountingExport />} />
           <Route path="payables" element={<Payables />} />
           <Route path="cash-forecast" element={<CashForecast />} />

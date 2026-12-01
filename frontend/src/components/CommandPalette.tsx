@@ -34,6 +34,7 @@ import { FEATURES } from "../lib/searchIndex"
 import { cn } from "../lib/utils"
 import { cur, moneyLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
+import { sarawatRetail } from "../lib/sarawatRetail"
 
 
 interface Result {
@@ -148,6 +149,7 @@ export function CommandPalette() {
       .then((sc) => {
         const out: typeof settingsIdx = []
         for (const m of sc.modules ?? []) {
+          if (sarawatRetail && m.id === "fnb") continue
           out.push({ id: `set:${m.id}`, label: m.title, where: "Settings", to: `/settings/${m.id}`, words: `${m.title} ${m.description ?? ""} settings` })
           for (const sec of m.sections) {
             for (const st of sec.settings) {

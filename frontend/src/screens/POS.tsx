@@ -28,6 +28,7 @@ import { addUp } from "../lib/addUp"
 import { useT, t as translate } from "../lib/i18n"
 import { docsUrl } from "../components/InfoTip"
 import { cardArgs } from "../lib/cardNetwork"
+import { counterHref, counterTitle, retailCounter, sarawatRetail } from "../lib/sarawatRetail"
 
 
 interface MenuItem {
@@ -230,7 +231,7 @@ const activityIcons = new Map([
 
 type OutletShift = { required: boolean; session?: string; terminal?: string; business_date?: string }
 
-export default function POS() {
+export default function POS({ activity }: { activity?: string }) {
   const { t, tn } = useT()
   const { ensureUnlocked } = useCashierAuth()
   // pay_order settles Cash, Card and the country's instant modes
@@ -240,6 +241,7 @@ export default function POS() {
   const currentOutlet = useRef("")
   const detailRequest = useRef(0)
   const [outlets, setOutlets] = useState<Outlet[]>([])
+  const [countersLoading, setCountersLoading] = useState(true)
   const [outlet, setOutlet] = useState("")
   const outletDoc = outlets.find((o) => o.name === outlet)
   const direct = outletDoc?.kot_mode === "No kitchen"
@@ -330,8 +332,15 @@ export default function POS() {
 
   useEffect(() => {
     call<Outlet[]>("kamra.pos.outlets", { property: getCurrentProperty() })
-      .then((o) => {
+      .then((rows) => {
+        const o = sarawatRetail ? rows.filter((row) => retailCounter(row.outlet_name, row.kot_mode)) : rows
         setOutlets(o)
+        if (activity) {
+          const matching = o.find((x) => x.outlet_name === counterTitle(activity))
+          setOutlet(matching?.name ?? "")
+          if (!matching) setError(t("This sales counter is not available to your account."))
+          return
+        }
         // a till belongs to one outlet: reopen on the one it used last, and
         // never override a choice made while the list was loading
         let saved = ""
@@ -340,8 +349,9 @@ export default function POS() {
           : o.some((x) => x.name === saved) ? saved : (o[0]?.name ?? ""))
       })
       .catch((e) => setError(serverError(e)))
+      .finally(() => setCountersLoading(false))
     loadRooms()
-  }, [])
+  }, [activity])
 
   const [shift, setShift] = useState<OutletShift | null>(null)
   useEffect(() => {
@@ -439,8 +449,12 @@ export default function POS() {
     setMobilePane("menu") // a fresh bill starts at the menu on a phone
   }
   function switchOutlet(name: string) {
-    if (busy || name === outlet || !outlets.some(o => o.name === name)) return
+    if (busy || (name === outlet && (!sarawatRetail || activity)) || !outlets.some(o => o.name === name)) return
     if (cart.length && !window.confirm(t("Discard unsaved items and switch outlet?"))) return
+    if (sarawatRetail) {
+      navigate(counterHref(outlets.find((o) => o.name === name)?.outlet_name ?? ""))
+      return
+    }
     currentOutlet.current = name
     setOutlet(name)
     setShift(null)
@@ -1250,9 +1264,15 @@ export default function POS() {
     </>
   )
 
+  if (sarawatRetail && !outletDoc) return (
+    <p className="py-10 text-center text-sm text-zinc-600" role="status">
+      {error || t(countersLoading ? "Loading…" : "No sales counters are assigned to you.")}
+    </p>
+  )
+
   return (
     <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-3", floorOn && "bg-zinc-50 p-3")}>
-      {outlets.length > 1 && (
+      {outlets.length > 1 && !activity && (
         <nav className="flex shrink-0 flex-wrap gap-2" aria-label={t("Point of Sale")}>
           {outlets.map(activity => {
             const Icon = activityIcons.get(activity.outlet_name) ?? Receipt
@@ -1270,7 +1290,7 @@ export default function POS() {
         className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-brand-800">
         <DirectIcon className="size-5" aria-hidden />
         <strong>{outletName}</strong>
-        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold">{t("Direct sale · no kitchen")}</span>
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold">{t(sarawatRetail ? "Direct sale" : "Direct sale · no kitchen")}</span>
       </div>}
       {shift?.required && (
         <p className="shrink-0 text-sm text-zinc-700" role="status">
@@ -1282,15 +1302,15 @@ export default function POS() {
       {/* header - outlet, order type, New Bill; secondary tools in overflow */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-zinc-800">
-          {direct ? <Receipt className="size-5 text-brand-600" /> : <UtensilsCrossed className="size-5 text-brand-600" />}
-          <span className="hidden sm:inline">{t("Point of Sale")}</span>
+          {direct || sarawatRetail ? <Receipt className="size-5 text-brand-600" /> : <UtensilsCrossed className="size-5 text-brand-600" />}
+          <span className="hidden sm:inline">{sarawatRetail && outletName ? outletName : t("Point of Sale")}</span>
           {outlets.length > 1 && !direct && <select className={inputCls + " !w-auto font-normal"} value={outlet}
             disabled={busy} onChange={(e) => switchOutlet(e.target.value)}>
             {outlets.map((o) => <option key={o.name} value={o.name}>{o.outlet_name}</option>)}
           </select>}
           {!direct && outlets.length === 1 && <span className="text-sm font-normal">{outletName}</span>}
         </h1>
-        {!direct && <div className="flex rounded-xl border border-zinc-200 bg-white p-1 shadow-sm">
+        {usesKitchen && <div className="flex rounded-xl border border-zinc-200 bg-white p-1 shadow-sm">
           {ORDER_TYPES.map((ot) => (
             <button key={ot} onClick={() => { setOrderType(ot); if (selected) newOrder(); }}
               className={"rounded-lg px-3 py-1.5 text-sm transition " +
@@ -1302,7 +1322,7 @@ export default function POS() {
           ))}
         </div>}
         <div className="flex flex-wrap items-center gap-2">
-          {!direct && <button type="button" onClick={() => setTablesOpen(true)}
+          {usesKitchen && <button type="button" onClick={() => setTablesOpen(true)}
             className="hidden items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-xs font-semibold text-zinc-600 hover:bg-zinc-50 md:inline-flex">
             <LayoutGrid className="size-4" />{t("Tables")}
             {tables.filter((x) => x.state !== "vacant" && x.state !== "cleaning").length > 0 && (
