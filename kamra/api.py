@@ -1709,13 +1709,30 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		# foreign notes are not home cash: their own mode on the folio and
 		# the till, so reports agree and the drawer count stays home cash
 		mode = "Foreign Cash"
+	# Native receivables settle through the Cashier Transaction after_insert hook.
+	# Its optional-till / administrator bypass cannot record a folio-only payment.
+	native_receipt = (
+		frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
+		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
+		and doc.property == frappe.conf.get("kamra_finance_property")
+		and any(row.get("source_pos_order") for row in doc.charges)
+	)
 	sess = None
-	try:
-		sess = require_open_session(doc.property)
-	except Exception:
-		if "Kamra Agent" not in frappe.get_roles() and \
-		   frappe.session.user != "Administrator":
-			raise
+	if native_receipt:
+		tills = frappe.get_all("Cashier Session", filters={
+			"property": doc.property, "user": frappe.session.user, "status": "Open",
+			"outlet": ["is", "not set"],
+		}, pluck="name", limit_page_length=2)
+		if len(tills) != 1:
+			frappe.throw(_("Open exactly one front desk till before recording a linked room payment."))
+		sess = tills[0]
+	else:
+		try:
+			sess = require_open_session(doc.property)
+		except Exception:
+			if "Kamra Agent" not in frappe.get_roles() and \
+			   frappe.session.user != "Administrator":
+				raise
 	doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": kind,
@@ -1734,10 +1751,12 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	pay = doc.payments[-1]
 	fx_note = (f"{fx['currency']} {fx['fx_amount']:,.2f} @ {fx['exchange_rate']}"
 	           if fx else None)
-	record_cashier_txn(
+	posted_session = record_cashier_txn(
 		doc.property, "Payment", mode, float(amount),
 		folio=doc.name, reference=reference, notes=fx_note, session=sess,
 		card_network=card_network, card_last4=card_last4)
+	if native_receipt and posted_session != sess:
+		frappe.throw(_("The linked room payment was not posted to the front desk till."))
 	try:
 		from kamra.ledger import record_payment_ledger
 		record_payment_ledger(doc, pay.as_dict(), session=sess)
