@@ -30,6 +30,7 @@ from frappe.utils import flt
 
 # a deposit can be taken on a booking that is still coming, or in-house
 COLLECT_STATUSES = ("Confirmed", "Pending Payment", "Held", "Checked In")
+APPLIED_TO_BILL_LEDGER_DESCRIPTION = "Deposit applied to the bill"
 REFUND_REASON = "Security deposit refund"
 WITHHOLD_PREFIX = "Damage / security deposit withheld"
 
@@ -276,7 +277,7 @@ def apply_held_to_bill(res) -> float:
 	folio = _guest_folio(res)
 	if not folio:
 		return 0.0
-	_transfer_to_guest(res, folio, dep, amt, "Deposit applied to the bill")
+	_transfer_to_guest(res, folio, dep, amt, APPLIED_TO_BILL_LEDGER_DESCRIPTION)
 	dep.withheld_amount = flt(dep.withheld_amount) + amt
 	dep.reason = "\n".join(filter(None, [  # nosemgrep: frappe-no-functional-code -- drops an empty previous reason
 		dep.reason, _("Applied to the bill at check-out")]))
@@ -350,6 +351,38 @@ def _last_mode(folio: str) -> str | None:
 		"mode", order_by="idx desc")
 
 
+def _deposit_applied_to_bill(res, folio, row) -> float:
+	"""Display the checkout application separately from damage withholding.
+
+	Keep the stored status and withheld total intact: both are used by
+	refunds and balance checks. The historical folio ledger is the evidence
+	for amounts applied to the bill, net of any entry reversals.
+	"""
+	if not folio or not row or flt(row.withheld_amount) <= 0:
+		return 0.0
+	scope = {"property": res.property, "folio": folio.name, "ledger": "Deposit"}
+	applied = frappe.get_all("Folio Ledger Entry", filters={
+		**scope,
+		"source_doctype": "Security Deposit",
+		"source_name": row.name,
+		"description": APPLIED_TO_BILL_LEDGER_DESCRIPTION,
+		"debit": (">", 0),
+	}, fields=["name", "debit"])
+	if not applied:
+		return 0.0
+	reversed_by_name = {}
+	for reversal in frappe.get_all("Folio Ledger Entry", filters={
+		**scope,
+		"reversal_of": ("in", [entry.name for entry in applied]),
+		"credit": (">", 0),
+	}, fields=["reversal_of", "credit"]):
+		name = reversal.reversal_of
+		reversed_by_name[name] = reversed_by_name.get(name, 0.0) + flt(reversal.credit)
+	amount = sum(max(0.0, flt(entry.debit) - reversed_by_name.get(entry.name, 0.0))
+		for entry in applied)
+	return flt(min(flt(row.withheld_amount), amount), 2)
+
+
 def deposit_state(res) -> dict:
 	"""What the deposit panel shows: the policy, what is held, what came
 	out, and which actions are open right now."""
@@ -400,6 +433,7 @@ def deposit_state(res) -> dict:
 		"required": required,
 		"collected": collected,
 		"withheld": flt(row.withheld_amount) if row else 0.0,
+		"applied_to_bill": _deposit_applied_to_bill(res, folio, row),
 		"refunded": flt(row.refunded_amount) if row else 0.0,
 		"held": held,
 		"due": max(0.0, round(required - collected, 2))
