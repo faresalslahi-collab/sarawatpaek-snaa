@@ -1,8 +1,10 @@
-// The test site operates counters, not a restaurant. Keep the normal Kamra
-// profile on every other site until the production release is selected.
+// Switch the final site only when the server supplies its exact-site opt-in.
 const testHosts = new Set(["sarawatpark-test.nvi.frappe.cloud"])
 const host = typeof window === "undefined" ? "" : window.location.hostname
+const finalRetail = host === "sarawatpark-final.frappe.cloud" &&
+  (window as Window & { kamra_sarawat_retail?: boolean }).kamra_sarawat_retail === true
 export const sarawatRetail = testHosts.has(host) ||
+  finalRetail ||
   (import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(host))
 
 export const retailActivities = {

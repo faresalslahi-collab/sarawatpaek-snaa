@@ -36,7 +36,10 @@ def get_context(context):
 	# The socket.io namespace is the site name, which is not the hostname on
 	# a custom domain - without it live updates silently never arrive.
 	site = json.dumps(frappe.local.site).replace("<", "\\u003c")
-	boot = f'<script>window.csrf_token = "{csrf}"; window.kamra_site = {site};</script>'
+	from kamra.sarawat_retail import retail_counters_only
+	retail = json.dumps(retail_counters_only(frappe.local.site))
+	boot = (f'<script>window.csrf_token = "{csrf}"; window.kamra_site = {site};'
+	        f'window.kamra_sarawat_retail = {retail};</script>')
 	# Inject before the module script so the token is set before the app boots.
 	html = html.replace("</head>", boot + "</head>", 1)
 	html = _with_meta(html, frappe.request.path if frappe.request else "/")

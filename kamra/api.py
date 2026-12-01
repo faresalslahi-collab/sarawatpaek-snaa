@@ -1712,7 +1712,9 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	# Native receivables settle through the Cashier Transaction after_insert hook.
 	# Its optional-till / administrator bypass cannot record a folio-only payment.
 	native_receipt = (
-		frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
+		(frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
+		 or (frappe.local.site == "sarawatpark-final.frappe.cloud"
+		     and frappe.conf.get("kamra_sarawat_grocery_room_enabled") == 1))
 		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
 		and doc.property == frappe.conf.get("kamra_finance_property")
 		and any(row.get("source_pos_order") for row in doc.charges)
