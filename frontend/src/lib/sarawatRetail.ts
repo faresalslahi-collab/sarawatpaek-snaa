@@ -40,6 +40,10 @@ const retailLabels: Record<string, [string, string]> = {
   "Hall bookings, quotations and events.": ["Hall bookings, quotations and events.", "حجوزات القاعة وعروض الأسعار والمناسبات."],
   "This sales counter is not available to your account.": ["This sales counter is not available to your account.", "منفذ البيع هذا غير متاح لحسابك."],
   "No sales counters are assigned to you.": ["No sales counters are assigned to you.", "لا توجد منافذ بيع مخصصة لحسابك."],
+  "Scan barcode or search by item name": ["Scan barcode or search by item name", "امسح الباركود أو ابحث باسم الصنف"],
+  "No active item matches this barcode.": ["No active item matches this barcode.", "لا يوجد صنف مطابق لهذا الباركود."],
+  "This barcode matches multiple items. Choose an item from the list.": ["This barcode matches multiple items. Choose an item from the list.", "هذا الباركود مرتبط بأكثر من صنف. اختر الصنف من القائمة."],
+  "Item added to basket": ["Item added to basket", "تمت إضافة الصنف للسلة"],
   "Open a session for your shift (that is the till). Guest payments and POS bills post here automatically while the till is open - take them on Front Desk or Restaurant, not on this page. Use Paid out and Cash drop for cash leaving the drawer, then count and close.": [
     "Open a till session for your shift. Take guest payments at the front desk and sales at the assigned counter. They post to the open till automatically. Count and close at the end of the shift.",
     "افتح جلسة صندوق لورديتك. حصّل دفعات النزلاء من الاستقبال والمبيعات من المنفذ المخصص، فتُرحّل إلى الصندوق المفتوح تلقائيًا. اجرد الصندوق وأقفله عند نهاية الوردية.",

@@ -119,6 +119,22 @@ def pos_menu(outlet: str):
 	# and per dish only the ids of the groups it offers
 	from kamra.menu_modifiers import menu_payload
 	groups, offered = menu_payload([it.name for it in items])
+	if retail_counters_only(frappe.local.site) and frappe.db.get_value("POS Outlet", outlet, "outlet_name") == "البقالة":
+		# Use the same item mapping as the invoice route. Do not expose barcodes
+		# from unmapped stock or guess a product from an ambiguous scan.
+		config = (frappe.conf.get("kamra_native_pos_cash_outlets") or {}).get(outlet) or {}
+		mapped = config.get("items") or {}
+		codes = {it.name: mapped[it.name].get("item_code") for it in items if isinstance(mapped.get(it.name), dict)}
+		valid_codes = {code for code in codes.values() if code}
+		from collections import defaultdict
+		by_code = defaultdict(set)
+		if valid_codes:
+			for row in frappe.get_all("Item Barcode", filters={"parenttype": "Item", "parent": ["in", sorted(valid_codes)]}, fields=["parent", "barcode"]):
+				if row.barcode:
+					by_code[row.parent].add(row.barcode)
+		for it in items:
+			it["item_code"] = codes.get(it.name)
+			it["barcodes"] = sorted(by_code[codes.get(it.name)])
 	cats: dict[str, list] = {}
 	for it in items:
 		if offered.get(it.name):

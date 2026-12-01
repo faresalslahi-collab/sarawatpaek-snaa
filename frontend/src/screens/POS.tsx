@@ -4,7 +4,7 @@ import {
   Maximize2, Minimize2, Wallet, Printer, Receipt, XCircle, Ban,
   Scissors, Users, PauseCircle, Tag, Gift, Menu, LogOut, Focus,
   Keyboard, LayoutGrid, BedDouble, ListOrdered, UserRound, MoreVertical, History,
-  SlidersHorizontal, ShoppingBasket, Ticket, Flame, Shirt, Armchair, PartyPopper,
+  SlidersHorizontal, ShoppingBasket, Ticket, Flame, Shirt, Armchair, PartyPopper, ScanBarcode,
 } from "lucide-react"
 import PosSidePanel from "./pos/PosSidePanel"
 import SettleSheet from "./pos/SettleSheet"
@@ -33,6 +33,8 @@ import { counterHref, counterTitle, retailCounter, sarawatRetail } from "../lib/
 
 interface MenuItem {
   name: string
+  item_code?: string | null
+  barcodes?: string[]
   item_name: string
   category: string
   price: number
@@ -246,11 +248,15 @@ export default function POS({ activity }: { activity?: string }) {
   const outletDoc = outlets.find((o) => o.name === outlet)
   const direct = outletDoc?.kot_mode === "No kitchen"
   const usesKitchen = !!outletDoc && !direct
+  const grocery = sarawatRetail && outletDoc?.outlet_name === counterTitle("grocery")
   const DirectIcon = activityIcons.get(outletDoc?.outlet_name ?? "") ?? Receipt
   const [rooms, setRooms] = useState<InHouseRoom[]>([])
   const [cats, setCats] = useState<{ category: string; items: MenuItem[] }[]>([])
   const [cat, setCat] = useState("All")
   const [query, setQuery] = useState("")
+  const [scanNotice, setScanNotice] = useState<{ text: string; error: boolean } | null>(null)
+  const groceryInput = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (grocery) groceryInput.current?.focus() }, [grocery])
   const [open, setOpen] = useState<OpenOrder[]>([])
   const [tables, setTables] = useState<TableTile[]>([])
   const [recent, setRecent] = useState<RecentOrder[]>([])
@@ -959,11 +965,27 @@ export default function POS({ activity }: { activity?: string }) {
   }, [])
 
   const allItems = cats.flatMap((c) => c.items)
+  const itemKeys = (item: MenuItem) => [item.item_name, item.item_code ?? "", ...(item.barcodes ?? [])]
   const shownItems = query.trim()
-    ? allItems.filter((it) => it.item_name.toLowerCase().includes(query.toLowerCase()))
+    ? allItems.filter((it) => (grocery ? itemKeys(it) : [it.item_name])
+      .some((key) => key.toLowerCase().includes(query.trim().toLowerCase())))
     : cat === "All"
       ? allItems
       : (cats.find((c) => c.category === cat)?.items || [])
+
+  function scanGrocery() {
+    if (busy || !query.trim()) return
+    const code = query.trim()
+    const matches = allItems.filter((it) => it.barcodes?.includes(code) || it.item_code === code)
+    if (matches.length !== 1) {
+      setScanNotice({ text: t(matches.length ? "This barcode matches multiple items. Choose an item from the list." : "No active item matches this barcode."), error: true })
+      groceryInput.current?.select()
+      return
+    }
+    tapItem(matches[0])
+    setScanNotice({ text: `${t("Item added to basket")} · ${matches[0].item_name}`, error: false })
+    setQuery("")
+  }
 
   const tableNames = new Set(tables.map((t) => t.table))
   const looseBills = open.filter((o) =>
@@ -1500,7 +1522,7 @@ export default function POS({ activity }: { activity?: string }) {
           mobilePane === "menu" || (direct && mobilePane === "tables") ? "flex" : "hidden md:flex",
         )}>
           {/* long side categories */}
-          <nav className="hidden w-[9.5rem] shrink-0 flex-col overflow-y-auto border-e border-zinc-100 bg-zinc-50/80 sm:flex lg:w-44" aria-label={t("Categories")}>
+          {!grocery && <nav className="hidden w-[9.5rem] shrink-0 flex-col overflow-y-auto border-e border-zinc-100 bg-zinc-50/80 sm:flex lg:w-44" aria-label={t("Categories")}>
             <p className="sticky top-0 z-10 border-b border-zinc-100 bg-zinc-50/95 px-3 py-2.5 text-[10px] font-bold uppercase tracking-wide text-zinc-400">
               {t(direct ? "Items" : "Menu")}
             </p>
@@ -1522,17 +1544,21 @@ export default function POS({ activity }: { activity?: string }) {
                 </button>
               )
             })}
-          </nav>
+          </nav>}
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="shrink-0 space-y-2 border-b border-zinc-100 p-3">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" />
-                <input className={inputCls + " h-11 pl-9 text-base"} placeholder={t(direct ? "Search items…" : "Search menu items…")}
-                  value={query} onChange={(e) => setQuery(e.target.value)} />
+                {grocery ? <ScanBarcode className="pointer-events-none absolute start-3 top-1/2 size-5 -translate-y-1/2 text-brand-600" /> : <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" />}
+                <input ref={grocery ? groceryInput : undefined} className={inputCls + " h-11 ps-10 text-base"}
+                  aria-label={grocery ? t("Scan barcode or search by item name") : undefined}
+                  placeholder={t(grocery ? "Scan barcode or search by item name" : direct ? "Search items…" : "Search menu items…")}
+                  value={query} onChange={(e) => { setQuery(e.target.value); if (grocery) setScanNotice(null) }}
+                  onKeyDown={(e) => { if (grocery && e.key === "Enter") { e.preventDefault(); scanGrocery() } }} />
               </div>
+              {grocery && scanNotice && <p role="status" className={cn("text-sm", scanNotice.error ? "text-rose-700" : "text-emerald-700")}>{scanNotice.text}</p>}
               {/* phone: horizontal chips when the side rail is hidden */}
-              <div className="flex gap-1.5 overflow-x-auto pb-0.5 sm:hidden">
+              <div className={cn("flex gap-1.5 overflow-x-auto pb-0.5", !grocery && "sm:hidden")}>
                 {["All", ...cats.map((c) => c.category)].map((c) => (
                   <button key={c} type="button" onClick={() => { setCat(c); setQuery("") }}
                     className={cn("shrink-0 rounded-full px-3 py-1.5 text-sm font-medium transition",
@@ -1545,13 +1571,24 @@ export default function POS({ activity }: { activity?: string }) {
               </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className={cn("grid grid-cols-2 gap-2.5 sm:gap-3",
+              {grocery ? <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200">
+                {shownItems.map((it) => <button key={it.name} type="button" disabled={busy}
+                  className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-start hover:bg-brand-50 disabled:opacity-50"
+                  onClick={() => { tapItem(it); setQuery(""); groceryInput.current?.focus() }}>
+                  <span className="min-w-0"><strong className="block truncate text-sm">{it.item_name}</strong>
+                    {it.item_code && <small className="text-zinc-500" dir="ltr">{it.item_code}</small>}
+                  </span>
+                  <span className="shrink-0 font-semibold tabular-nums">{cur()}{fmtAmount(it.price)}</span>
+                  <Plus className="size-4 shrink-0 text-brand-600" aria-hidden />
+                </button>)}
+                {!shownItems.length && <p className="p-5 text-center text-sm text-zinc-500">{t("No matches.")}</p>}
+              </div> : <div className={cn("grid grid-cols-2 gap-2.5 sm:gap-3",
                 direct ? "xl:grid-cols-3 2xl:grid-cols-4" : "sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5")}>
                 {shownItems.map((it) => <MenuCard key={it.name} it={it} direct={direct} onAdd={() => tapItem(it)} />)}
                 {shownItems.length === 0 && (
                   <p className="col-span-full py-16 text-center text-sm text-zinc-400">{t("No matches.")}</p>
                 )}
-              </div>
+              </div>}
             </div>
           </div>
         </div>

@@ -36,7 +36,7 @@ async function fixture(allowed, lang = 'ar') {
       'kamra.public_api.site_info': { demo_mode: false },
       'kamra.pos.outlets': allowed,
       'kamra.pos.outlet_shift': { required: true, terminal: 'Till ' + args.outlet, session: 'TEST-SESSION', business_date: '2026-12-01' },
-      'kamra.pos.pos_menu': { categories: [{ category: 'Synthetic', items: [{ name: args.outlet + '-item', item_name: 'Item ' + args.outlet, category: 'Synthetic', price: 1000, is_veg: 0 }] }] },
+      'kamra.pos.pos_menu': { categories: [{ category: 'Synthetic', items: [{ name: args.outlet + '-item', item_name: 'Item ' + args.outlet, category: 'Synthetic', price: 1000, is_veg: 0, ...(args.outlet === 'grocery' ? { item_code: 'GROCERY-TEST', barcodes: ['0012345678905'] } : {}) }] }] },
       'kamra.pos.send_order': { order: 'ORD-SYNTHETIC', kot_no: null, fired_items: [] },
       'kamra.pos.order_detail': { name: 'ORD-SYNTHETIC', status: 'Confirmed', order_type: 'Takeaway', order_total: 1000, items: [{ row: 'line', item_name: 'Synthetic', qty: 1, amount: 1000, kot_status: 'New' }], kot_tickets: [] },
     }[method]
@@ -69,14 +69,23 @@ try {
   await limited.page.getByText('This sales counter is not available to your account.', { exact: true }).waitFor()
   assert.equal(limited.calls.filter(([name]) => name === 'kamra.pos.pos_menu').length, 0)
   await limited.page.goto(base + '/pos/grocery')
-  await limited.page.getByRole('button', { name: 'Item grocery', exact: false }).click()
+  const scan = limited.page.getByRole('textbox', { name: 'Scan barcode or search by item name' })
+  await limited.page.getByRole('button', { name: 'Item grocery', exact: false }).waitFor()
+  await scan.fill('9999')
+  await scan.press('Enter')
+  await limited.page.getByText('No active item matches this barcode.', { exact: true }).waitFor()
+  for (let i = 0; i < 2; i++) {
+    await scan.fill('0012345678905')
+    await scan.press('Enter')
+  }
   await limited.page.getByRole('button', { name: 'Payment / charge to room', exact: true }).click()
   await limited.page.getByText("Charge to the guest's room", { exact: false }).waitFor()
   const sale = limited.calls.find(([name]) => name === 'kamra.pos.send_order')?.[1]
   assert.equal(sale?.outlet, 'grocery')
   assert.equal(sale?.order_type, 'Takeaway')
   assert.equal(sale?.table_no, null)
-  console.log('PASS four counters, independent links, authorized scope, redirected kitchen and existing settlement')
+  assert.equal(sale?.items?.[0]?.qty, 2)
+  console.log('PASS counter isolation, valid and unknown barcodes, repeated quantity, and existing settlement')
 } finally {
   await browser.close()
 }
