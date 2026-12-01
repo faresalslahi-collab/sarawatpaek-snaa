@@ -32,6 +32,15 @@ const retailLabels: Record<string, [string, string]> = {
   "F&B Dashboard": ["Outlet overview", "لوحة المنافذ"],
   "Restaurant POS": ["Point of Sale", "نقاط البيع"],
   "Restaurant and POS": ["Point of Sale", "نقاط البيع"],
+  "Food & Beverage": ["Outlet charge", "رسوم منفذ"],
+  "Decide if the guest can charge the restaurant, laundry and minibar to the room.": [
+    "Decide whether the guest can charge purchases and services to the room.",
+    "حدّد ما إذا كان يمكن للضيف تحميل مشتريات المنافذ والخدمات على الغرفة.",
+  ],
+  "Restaurant, laundry and minibar go on the guest's bill.": [
+    "Purchases and services at eligible outlets go on the guest's bill.",
+    "تضاف مشتريات المنافذ والخدمات المسموح بها إلى فاتورة الضيف.",
+  ],
   "Sales counters": ["Sales counters", "منافذ البيع"],
   "Sales counters, items and receipts.": ["Sales counters, items and receipts.", "منافذ البيع والأصناف والإيصالات."],
   "Direct sale": ["Direct sale", "بيع مباشر"],

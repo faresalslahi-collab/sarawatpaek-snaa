@@ -23,6 +23,7 @@ import {
 } from "../components/ui/card"
 import { CardNetworkPicker } from "../components/CardNetworkPicker"
 import { cardArgs, cardProblem, isCard } from "../lib/cardNetwork"
+import { retailActivities, sarawatRetail } from "../lib/sarawatRetail"
 
 
 const inr = (n: unknown) =>
@@ -1120,6 +1121,12 @@ export default function FolioView() {
                     {folio.charges.map((c, i) => {
                       // a voided line and its reversal stay on the bill; neither is voided or moved again
                       const voided = !!c.reversal_of || folio.charges.some((r) => r.reversal_of === c.name)
+                      const prefix = retailActivities.grocery + ": "
+                      const grocery = sarawatRetail && c.charge_type === "Food & Beverage" &&
+                        c.description?.startsWith(prefix)
+                      const typeLabel = grocery ? retailActivities.grocery :
+                        translate(c.charge_type === "Allowance" ? "Discount" : c.charge_type)
+                      const description = grocery ? c.description.slice(prefix.length) : c.description
                       return (
                       <Fragment key={c.name ?? i}>
                         <tr className={voided ? "text-zinc-400" : undefined}>
@@ -1144,9 +1151,9 @@ export default function FolioView() {
                           <td className="py-2 pr-3 text-zinc-500">{c.posting_date}</td>
                           <td className="py-2 pr-3">
                             {/* on the guest's bill an allowance reads as a discount */}
-                            <span className="font-medium">{translate(c.charge_type === "Allowance" ? "Discount" : c.charge_type)}</span>
-                            {c.description && (
-                              <span className="text-zinc-500"> - {c.description}</span>
+                            <span className="font-medium">{typeLabel}</span>
+                            {description && (
+                              <span className="text-zinc-500"> - {description}</span>
                             )}
                             {voided && (
                               <span className="ml-1 rounded bg-zinc-100 px-1 text-xs text-zinc-500">{t("Voided")}</span>
