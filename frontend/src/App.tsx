@@ -98,7 +98,7 @@ const FolioHistory = lazy(() => import("./screens/FolioHistory"))
 const CurrencyDesk = lazy(() => import("./screens/CurrencyDesk"))
 import ConnectionBanner from "./components/ConnectionBanner"
 import ErrorBoundary from "./components/ErrorBoundary"
-import { sarawatRetail } from "./lib/sarawatRetail"
+import { groceryERPNext, sarawatRetail } from "./lib/sarawatRetail"
 
 
 function Splash() {
@@ -108,6 +108,9 @@ function Splash() {
 
 function SalesCounterRoute() {
   const { activity } = useParams()
+  const erpGrocery = sarawatRetail && activity === "grocery" && import.meta.env.PROD
+  useEffect(() => { if (erpGrocery) window.location.replace(groceryERPNext) }, [erpGrocery])
+  if (erpGrocery) return <a className="underline" href={groceryERPNext}>فتح البقالة في ERPNext</a>
   return <POS key={activity ?? "all"} activity={activity} />
 }
 

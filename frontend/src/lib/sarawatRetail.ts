@@ -12,6 +12,8 @@ export const retailActivities = {
   admission: "المجالس العامة والتذاكر",
 } as const
 
+export const groceryERPNext = "/desk/selling/point-of-sale"
+
 export const counterHref = (name: string) => {
   const activity = Object.entries(retailActivities).find(([, title]) => title === name)?.[0]
   return activity ? `/pos/${activity}` : "/pos"

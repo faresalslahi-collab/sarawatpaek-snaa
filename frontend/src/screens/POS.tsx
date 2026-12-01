@@ -28,7 +28,7 @@ import { addUp } from "../lib/addUp"
 import { useT, t as translate } from "../lib/i18n"
 import { docsUrl } from "../components/InfoTip"
 import { cardArgs } from "../lib/cardNetwork"
-import { counterHref, counterTitle, retailCounter, sarawatRetail } from "../lib/sarawatRetail"
+import { counterHref, counterTitle, groceryERPNext, retailCounter, sarawatRetail } from "../lib/sarawatRetail"
 
 
 interface MenuItem {
@@ -351,8 +351,14 @@ export default function POS({ activity }: { activity?: string }) {
         // never override a choice made while the list was loading
         let saved = ""
         try { saved = localStorage.getItem(OUTLET_KEY) || "" } catch { /* private mode */ }
-        setOutlet((cur) => o.some((x) => x.name === cur) ? cur
-          : o.some((x) => x.name === saved) ? saved : (o[0]?.name ?? ""))
+        const active = sarawatRetail && import.meta.env.PROD
+          ? o.filter((x) => x.outlet_name !== counterTitle("grocery")) : o
+        if (!active.length && o.some((x) => x.outlet_name === counterTitle("grocery"))) {
+          window.location.assign(groceryERPNext)
+          return
+        }
+        setOutlet((cur) => active.some((x) => x.name === cur) ? cur
+          : active.some((x) => x.name === saved) ? saved : (active[0]?.name ?? ""))
       })
       .catch((e) => setError(serverError(e)))
       .finally(() => setCountersLoading(false))
