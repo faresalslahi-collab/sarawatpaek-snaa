@@ -1813,14 +1813,22 @@ def _prepare_native_checkout_collection(reservation, payments, pin) -> bool:
 
 	bindings = frappe.conf.get("kamra_finance_approved_folios") or {}
 	company = frappe.conf.get("kamra_finance_company")
+	resolver = None
+	if frappe.conf.get("kamra_finance_immediate_settlement"):
+		# The opt-in integration owns party selection and immutable folio links.
+		# This preflight only checks eligibility. Posting records the link.
+		from kamra_erpnext_integration.folio_binding import for_folio
+		resolver = for_folio
 	folios = {}
 	for name in sorted({row["folio"] for row in payments}):
 		folio = frappe.db.get_value("Folio", name,
-			["reservation", "property", "folio_type", "status"], as_dict=True, for_update=True)
-		binding = bindings.get(name) or {}
+			["name", "reservation", "guest", "property", "folio_type", "status", "group_booking", "creation"],
+			as_dict=True, for_update=True)
 		if (not company or not folio or folio.reservation != stay.name
-				or folio.property != stay.property or folio.folio_type != "Guest"
-				or binding.get("company") != company or binding.get("property") != stay.property
+				or folio.property != stay.property or folio.folio_type != "Guest"):
+			frappe.throw(_("Checkout collection requires an approved guest folio for this stay."))
+		binding = (resolver(folio) if resolver else bindings.get(name)) or {}
+		if (binding.get("company") != company or binding.get("property") != stay.property
 				or not binding.get("customer")):
 			frappe.throw(_("Checkout collection requires an approved guest folio for this stay."))
 		_pin_guard(name, pin)
