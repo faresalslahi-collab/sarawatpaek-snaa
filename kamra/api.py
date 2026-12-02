@@ -1810,6 +1810,10 @@ def _prepare_native_checkout_collection(reservation, payments, pin) -> bool:
 	assert_property_access(stay.property)
 	if stay.property != frappe.conf.get("kamra_finance_property"):
 		return False
+	if frappe.conf.get("kamra_native_room_cutover"):
+		from kamra_erpnext_integration.folio_binding import cutover_excludes_reservation
+		if cutover_excludes_reservation(stay.property, stay):
+			return False  # Legacy stays keep the standard Kamra collection flow.
 
 	bindings = frappe.conf.get("kamra_finance_approved_folios") or {}
 	company = frappe.conf.get("kamra_finance_company")
