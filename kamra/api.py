@@ -1710,8 +1710,23 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		# the till, so reports agree and the drawer count stays home cash
 		mode = "Foreign Cash"
 	# Native receivables settle through the Cashier Transaction after_insert hook.
-	# Its optional-till / administrator bypass cannot record a folio-only payment.
-	native_receipt = (
+	# No administrator/service-account shortcut may bypass the till on an enrolled stay.
+	native_individual_stay = False
+	if (frappe.local.site == "sarawatpark-final.frappe.cloud"
+		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
+		and frappe.conf.get("kamra_native_room_cutover")
+		and doc.property == frappe.conf.get("kamra_finance_property")
+		and doc.folio_type == "Guest"):
+		from kamra_erpnext_integration.folio_binding import (
+			cutover_excludes_reservation, for_folio, immediate_stay_policy,
+		)
+		native_individual_stay = bool(immediate_stay_policy(doc.property)
+			and not cutover_excludes_reservation(doc.property, doc.reservation))
+		if native_individual_stay and not for_folio(doc):
+			frappe.throw(_("The stay needs an approved accounting customer before collecting."))
+		if native_individual_stay and kind == "Payment" and not doc.charges:
+			frappe.throw(_("No charges have been posted yet. Record an advance instead."))
+	native_receipt = native_individual_stay or (
 		(frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
 		 or (frappe.local.site == "sarawatpark-final.frappe.cloud"
 		     and frappe.conf.get("kamra_sarawat_grocery_room_enabled") == 1))
@@ -1728,6 +1743,11 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		if len(tills) != 1:
 			frappe.throw(_("Open exactly one front desk till before recording a linked room payment."))
 		sess = tills[0]
+		if native_individual_stay:
+			cashier = frappe.db.get_value("Cashier Session", sess, "cashier")
+			mapped = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("cashiers") or {}
+			if not mapped.get(cashier):
+				frappe.throw(_("Open your mapped front desk till before collecting."))
 	else:
 		try:
 			sess = require_open_session(doc.property)
