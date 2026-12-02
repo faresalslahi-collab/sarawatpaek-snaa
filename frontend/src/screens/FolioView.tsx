@@ -1548,9 +1548,11 @@ export default function FolioView() {
                       folio: folio.name,
                       ...charge,
                       amount: Number(charge.amount),
-                      gst_rate: fixedRate !== null && rates.includes(fixedRate)
-                        ? fixedRate
-                        : Number(charge.gst_rate),
+                      gst_rate: noTax
+                        ? 0
+                        : fixedRate !== null && rates.includes(fixedRate)
+                          ? fixedRate
+                          : Number(charge.gst_rate),
                       is_alcohol: charge.is_alcohol ? 1 : 0,
                     }),
                   )
