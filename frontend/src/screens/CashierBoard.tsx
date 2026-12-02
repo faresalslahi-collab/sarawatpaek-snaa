@@ -39,6 +39,7 @@ type Till = {
 }
 type Board = {
   business_date: string
+  named_terminal_required?: boolean
   tills: Till[]
   pending_transfers: {
     name: string
@@ -323,7 +324,9 @@ export default function CashierBoard() {
           <div>
             <CardTitle className="text-base">{t("Terminals")}</CardTitle>
             <p className="text-sm font-normal text-zinc-500">
-              {t("Name each till, tie it to an outlet, and choose the printer that prints its bills. Without terminals everyone uses the Default till.")}
+              {board?.named_terminal_required
+                ? t("The Default till is disabled. Use a named till.")
+                : t("Name each till, tie it to an outlet, and choose the printer that prints its bills. Without terminals everyone uses the Default till.")}
             </p>
           </div>
           {canEdit ? (
@@ -374,7 +377,9 @@ export default function CashierBoard() {
             </table>
           ) : (
             <p className="rounded-lg border border-dashed border-zinc-200 px-4 py-6 text-center text-sm text-zinc-500">
-              {t("No terminals yet. Everyone works from the Default till, as before.")}
+              {board?.named_terminal_required
+                ? t("No named till is available. Ask your manager.")
+                : t("No terminals yet. Everyone works from the Default till, as before.")}
             </p>
           )}
 

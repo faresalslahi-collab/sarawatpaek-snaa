@@ -16,6 +16,8 @@ export interface TillState {
   open: boolean
   session: string | null
   can_open: boolean
+  named_terminal_required?: boolean
+  opening_terminals?: { name: string; terminal_name: string }[]
   who_can_open: string[]
   business_date: string
 }
@@ -52,13 +54,16 @@ export default function TillCard(props: {
   const { t } = useT()
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const [float, setFloat] = useState("")
+  const [terminal, setTerminal] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const till = props.till
   if (!till || till.open) return null
+  const openingTerminals = till.opening_terminals ?? []
+  const validOpeningTill = !till.named_terminal_required || openingTerminals.some((x) => x.name === terminal)
 
   async function open() {
-    if (!till) return
+    if (!till || !validOpeningTill) return
     setBusy(true)
     setError(null)
     try {
@@ -66,6 +71,7 @@ export default function TillCard(props: {
       await call("kamra.cashier.open_session", {
         property: till.property,
         opening_float: Number(float || 0),
+        ...(till.named_terminal_required ? { cashier_terminal: terminal } : {}),
       })
       props.onOpened()
     } catch (e) {
@@ -92,6 +98,21 @@ export default function TillCard(props: {
               : t("Open your till to take or give back money. Count the cash in the drawer and enter it as the opening float (0 if it is empty).")}
           </p>
           <div className="mt-3 flex flex-wrap items-end gap-2">
+            {till.named_terminal_required && (
+              <label className="block text-xs">
+                <span className="mb-1 block text-amber-800">{t("Till")}</span>
+                <select
+                  className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                  value={terminal}
+                  onChange={(e) => setTerminal(e.target.value)}
+                >
+                  <option value="" disabled>{t("Select a named till")}</option>
+                  {openingTerminals.map((x) => (
+                    <option key={x.name} value={x.name}>{x.terminal_name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block text-xs">
               <span className="mb-1 block text-amber-800">{t("Opening float")}</span>
               <input
@@ -104,11 +125,14 @@ export default function TillCard(props: {
                 onChange={(e) => setFloat(e.target.value)}
               />
             </label>
-            <Button disabled={busy} onClick={() => void open()}>
+            <Button disabled={busy || !validOpeningTill} onClick={() => void open()}>
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
               {t("Open my till")}
             </Button>
           </div>
+          {till.named_terminal_required && !openingTerminals.length && (
+            <p className="mt-2 text-xs text-amber-800">{t("No named till is available. Ask your manager.")}</p>
+          )}
           <p className="mt-2 text-xs text-amber-800">
             {t("You close it at the end of your shift with a cash count (Finance, Cashier).")}
           </p>

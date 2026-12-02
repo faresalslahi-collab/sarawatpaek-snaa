@@ -36,6 +36,7 @@ type Terminal = {
 
 type Session = {
   open?: boolean
+  named_terminal_required?: boolean
   name?: string
   terminal?: string
   cashier_terminal?: string | null
@@ -129,6 +130,8 @@ export default function CashierTill() {
 
   const open = () =>
     act(async () => {
+      if (!session || (session.named_terminal_required && !terminals.some((x) =>
+        x.name === terminalSel && !x.open_session))) return
       await ensureUnlocked()
       const s = await call<Session>("kamra.cashier.open_session", {
         property: getCurrentProperty(),
@@ -188,6 +191,8 @@ export default function CashierTill() {
   const openTill = session?.open || session?.status === "Open"
   const cashOffices = terminals.filter((x) => x.kind === "Cash Office")
   const freeTerminals = terminals.filter((x) => !x.open_session)
+  const namedRequired = Boolean(session?.named_terminal_required)
+  const validOpeningTill = !namedRequired || freeTerminals.some((x) => x.name === terminalSel)
   const txns = session?.transactions || []
 
   return (
@@ -308,7 +313,7 @@ export default function CashierTill() {
             </p>
           </CardHeader>
           <CardContent className="flex flex-wrap items-end gap-3">
-            {terminals.length ? (
+            {terminals.length || namedRequired ? (
               <label className="block text-sm">
                 <span className="mb-1 block text-zinc-600">{t("Till")}</span>
                 <select
@@ -320,7 +325,9 @@ export default function CashierTill() {
                     setFloatAmt(tm && tm.default_float ? String(tm.default_float) : floatAmt)
                   }}
                 >
-                  <option value="">{t("Default")}</option>
+                  <option value="" disabled={namedRequired}>
+                    {namedRequired ? t("Select a named till") : t("Default")}
+                  </option>
                   {freeTerminals.map((x) => (
                     <option key={x.name} value={x.name}>
                       {x.terminal_name} ({translate(x.kind)})
@@ -338,10 +345,13 @@ export default function CashierTill() {
                 onChange={(e) => setFloatAmt(e.target.value)}
               />
             </label>
-            <Button disabled={busy} onClick={open}>
+            <Button disabled={busy || !session || !validOpeningTill} onClick={open}>
               <Unlock className="mr-1.5 size-4" />
               {t("Open session")}
             </Button>
+            {namedRequired && !freeTerminals.length && (
+              <p className="text-sm text-amber-700">{t("No named till is available. Ask your manager.")}</p>
+            )}
           </CardContent>
         </Card>
       ) : (
