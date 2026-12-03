@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react"
 import {
+  Link,
   Navigate,
   Outlet,
   Route,
@@ -98,7 +99,7 @@ const FolioHistory = lazy(() => import("./screens/FolioHistory"))
 const CurrencyDesk = lazy(() => import("./screens/CurrencyDesk"))
 import ConnectionBanner from "./components/ConnectionBanner"
 import ErrorBoundary from "./components/ErrorBoundary"
-import { groceryERPNext, isShishaCashier, sarawatHallRental, sarawatRetail } from "./lib/sarawatRetail"
+import { counterTitle, erpCounterURL, isShishaCashier, sarawatHallRental, sarawatRetail } from "./lib/sarawatRetail"
 const ShishaCounter = lazy(() => import("./screens/ShishaCounter"))
 
 
@@ -111,17 +112,21 @@ function SalesCounterRoute() {
   const { activity } = useParams()
   const { roles } = useAuth()
   const shishaCashier = isShishaCashier(roles)
-  const erpGrocery = !shishaCashier && sarawatRetail && activity === "grocery" && import.meta.env.PROD
-  useEffect(() => { if (erpGrocery) window.location.replace(groceryERPNext) }, [erpGrocery])
   if (shishaCashier) return activity === "shisha" ? <ShishaCounter /> : <Navigate to="/pos/shisha" replace />
-  if (erpGrocery) return <a className="underline" href={groceryERPNext}>فتح البقالة في ERPNext</a>
+  const url = erpCounterURL(activity)
+  if (url && activity) return <OpenERPPointOfSale url={url} activity={activity} />
   return <POS key={activity ?? "all"} activity={activity} />
+}
+
+function OpenERPPointOfSale({ url, activity }: { url: string; activity: string }) {
+  useEffect(() => { window.location.replace(url) }, [url])
+  return <a className="underline" href={url}>فتح {counterTitle(activity)} في ERPNext</a>
 }
 
 /** Gate for the app shell: redirects to /login (remembering where you were)
  *  whenever there's no session, so the URL always matches the auth state. */
 function RequireAuth() {
-  const { status } = useAuth()
+  const { status, erpCounter } = useAuth()
   const location = useLocation()
   if (status === "loading") return <Splash />
   if (status === "anon")
@@ -132,6 +137,13 @@ function RequireAuth() {
         state={{ from: location.pathname + location.search }}
       />
     )
+  if (erpCounter && (location.pathname === "/" || location.pathname === "/pos" || location.pathname.startsWith("/pos/"))) {
+    if (location.pathname.startsWith("/pos/") && location.pathname !== "/pos/" + erpCounter) {
+      return <p className="p-4" dir="rtl">هذا المنفذ غير مسند إلى حسابك. <Link className="underline" to={"/pos/" + erpCounter}>فتح {counterTitle(erpCounter)}</Link></p>
+    }
+    const url = erpCounterURL(erpCounter)
+    if (url) return <OpenERPPointOfSale url={url} activity={erpCounter} />
+  }
   return <Outlet />
 }
 
