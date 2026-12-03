@@ -4213,14 +4213,30 @@ def _property_scope():
 
 @frappe.whitelist()
 def my_properties():
-	"""Properties the current user may work with. frappe.get_list applies
-	User Permissions, so a property-restricted user sees only theirs."""
+	"""Return the assigned properties for the signed-in user's app shell."""
+	from kamra.sarawat_retail import FINAL_SITE
+	from kamra.sarawat_shisha_shift import ROLE
+	if (frappe.local.site == FINAL_SITE and frappe.session.user not in ("Administrator", "Guest")
+			and ROLE in frappe.get_roles()):
+		return _shisha_cashier_property()
 	return frappe.get_list(
 		"Property",
 		filters={"disabled": 0},
 		fields=["name", "property_name", "city"],
 		order_by="property_name asc",
 	)
+
+
+@require_perm("Cashier Session", "use_pin")
+def _shisha_cashier_property():
+	"""Give the restricted cashier the display fields for their active till's property."""
+	from kamra.sarawat_shisha_shift import assigned_shisha_till
+	till = assigned_shisha_till()
+	row = frappe.db.get_value("Property", {"name": till.property, "disabled": 0},
+		["name", "property_name", "city"], as_dict=True)
+	if not row:
+		frappe.throw(_("This sales counter is not available to your account."), frappe.PermissionError)
+	return [row]
 
 
 def _stay_balances(names: list) -> dict:

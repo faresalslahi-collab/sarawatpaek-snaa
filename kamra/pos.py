@@ -1381,6 +1381,11 @@ def pay_order(order: str, mode: str, pin: str | None = None,
 	card_network / card_last4 record the network from the slip. Posts into the open
 	cashier session so FO + POS cash reconcile together."""
 	doc = frappe.get_doc("POS Order", order, for_update=True)
+	return _settle_outlet_order(doc, mode, pin, card_network, card_last4)
+
+
+def _settle_outlet_order(doc, mode, pin=None, card_network=None, card_last4=None):
+	"""Settle a locked order after the calling endpoint has authorized it."""
 	_assert_outlet_mode(doc.property, mode)
 	if doc.status == "Cancelled":
 		frappe.throw(_("This order was cancelled."))
@@ -2261,7 +2266,10 @@ def _bill_tax(doc) -> tuple[float, float]:
 def bill_data(order: str):
 	"""Everything the thermal bill print needs: outlet and property names,
 	live lines, the discount, and the CGST/SGST split at the outlet's rate."""
-	doc = frappe.get_doc("POS Order", order)
+	return _bill_data(frappe.get_doc("POS Order", order))
+
+
+def _bill_data(doc):
 	outlet = frappe.db.get_value(
 		"POS Outlet", doc.outlet, ["outlet_name", "logo", "receipt_design", "print_barcode"],
 		as_dict=True)

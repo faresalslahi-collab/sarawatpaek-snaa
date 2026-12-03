@@ -181,7 +181,11 @@ def print_bill(order: str, terminal: str | None = None) -> dict:
 	if not printer:
 		return {"jobs": [], "unrouted": True}
 	from kamra.pos import bill_data
-	ticket = dict(bill_data(order), kind="Bill", at=str(now_datetime()),
+	return _queue_bill(doc, printer, bill_data(order))
+
+
+def _queue_bill(doc, printer, bill):
+	ticket = dict(bill, kind="Bill", at=str(now_datetime()),
 	              outlet=frappe.db.get_value("POS Outlet", doc.outlet, "outlet_name"),
 	              copies=int(printer.get("copies") or 1))
 	job = _queue(doc.property, printer, "Bill", ticket, order=doc.name,
