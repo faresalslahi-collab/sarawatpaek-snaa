@@ -798,17 +798,20 @@ def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
                    receipt_date: str | None = None, settle_term: str | None = None):
 	"""Money in against the function. Pass `settle_term` to tick off the
 	payment-term row it pays, so the schedule and the ledger agree."""
+	return _record_receipt(_fn(function), amount, mode, kind, reference, receipt_date, settle_term)
+
+
+def _record_receipt(doc, amount, mode, kind, reference=None, receipt_date=None, settle_term=None):
 	if float(amount) <= 0:
 		frappe.throw(_("A receipt has to be a positive amount - use kind "
 		              "'Refund' to give money back."))
 	if kind not in ("Advance", "Payment", "Security Deposit", "Refund"):
 		frappe.throw(_("Unknown receipt kind: {0}").format(kind))
-	doc = _fn(function)
 	from kamra.localization import assert_payment_mode
 	assert_payment_mode(doc.property, mode)
 	from kamra.business_date import assert_transaction_date
 	rd = assert_transaction_date(doc.property, receipt_date, label="Receipt date")
-	doc.append("receipts", {
+	receipt = doc.append("receipts", {
 		"receipt_date": rd,
 		"kind": kind, "mode": mode, "amount": float(amount),
 		"reference": reference, "received_by": frappe.session.user,
@@ -826,7 +829,7 @@ def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
 	           rationale=f"{kind} {money_text(doc.property, round(float(amount)))} ({mode}) for "
 	                     f"{doc.customer_name} - balance "
 	                     f"{money_text(doc.property, round(doc.balance_due or 0))}")
-	return {"ok": True, "received": doc.advance_received,
+	return {"ok": True, "receipt": receipt.name, "received": doc.advance_received,
 	        "balance_due": doc.balance_due}
 
 
@@ -883,7 +886,7 @@ def venue_availability(property: str, event_date: str,
 	venues = frappe.get_all(
 		"Venue", filters={"property": property, "disabled": 0},
 		fields=["name", "venue_name", "venue_type", "capacity", "min_capacity",
-		        "base_price", "hourly_rate", "min_hours", "setup_styles"],
+		        "base_price", "hourly_rate", "min_hours", "setup_styles", "gst_rate"],
 		order_by="capacity")
 	out = []
 	for v in venues:
@@ -1890,7 +1893,9 @@ def month_availability(property: str, month: str | None = None):
 	hours. This is the grid that answers it in one look: halls down the
 	side split by session, days across the top, and what's in each cell.
 	"""
-	from frappe.utils import get_first_day, get_last_day
+	from frappe.utils import get_datetime, get_first_day, get_last_day
+	from kamra.kamra.doctype.venue_booking.venue_booking import SESSION_HOURS, _times_overlap, clashing_venues
+	from kamra.sarawat_retail import hall_rental_enabled
 
 	anchor = getdate(f"{month}-01") if month else getdate(nowdate())
 	start, end = get_first_day(anchor), get_last_day(anchor)
@@ -1898,6 +1903,14 @@ def month_availability(property: str, month: str | None = None):
 		"Venue", filters={"property": property, "disabled": 0},
 		fields=["name", "venue_name", "venue_type", "capacity", "base_price"],
 		order_by="venue_name")
+	rental = hall_rental_enabled()
+	grid_sessions = ("Morning", "Afternoon", "Evening")
+	# A reservation of a combined hall also occupies its constituent halls.
+	calendar_venues = {}
+	if rental:
+		for venue in venues:
+			for conflicting in clashing_venues(property, venue.name):
+				calendar_venues.setdefault(conflicting, []).append(venue.name)
 	rows = frappe.get_all(
 		"Venue Booking",
 		filters={"property": property,
@@ -1905,7 +1918,7 @@ def month_availability(property: str, month: str | None = None):
 		         "status": ("in", list(OPEN) + ["Completed"])},
 		fields=["name", "venue", "session", "status", "event_date", "end_date",
 		        "customer_name", "event_type", "event_name", "grand_total",
-		        "attendees", "pax_guaranteed", "pax_actual", "balance_due"])
+		        "attendees", "pax_guaranteed", "pax_actual", "balance_due"] + (["start_time", "end_time"] if rental else []))
 
 	days = (end - start).days + 1
 	dates = [str(add_days(start, i)) for i in range(days)]
@@ -1914,6 +1927,9 @@ def month_availability(property: str, month: str | None = None):
 	for b in rows:
 		first = getdate(b.event_date)
 		last = getdate(b.end_date or b.event_date)
+		has_hours = rental and b.start_time and b.end_time
+		if has_hours and get_datetime(f"{last} {b.end_time}") <= get_datetime(f"{first} {b.start_time}"):
+			last = add_days(last, 1)
 		if last < start:
 			continue
 		b["event_date"] = str(b.event_date)
@@ -1921,17 +1937,21 @@ def month_availability(property: str, month: str | None = None):
 		sessions = (["Morning", "Afternoon", "Evening"]
 		            if b.session in ("Full Day", None, "")
 		            else [b.session if b.session != "Custom Hours" else "Evening"])
-		for i in range((last - first).days + 1):
-			d = add_days(first, i)
-			if not (start <= d <= end):
-				continue
-			for s in sessions:
-				(cells.setdefault(b.venue, {}).setdefault(s, {})
-				 .setdefault(str(d), []).append(dict(b, spans_day=(last > first))))
+		display_from, display_to = max(first, start), min(last, end)
+		for i in range((display_to - display_from).days + 1):
+			d = add_days(display_from, i)
+			if rental:
+				sessions = [s for s in grid_sessions if not has_hours or _times_overlap(
+					b.event_date, b.start_time, b.end_date, b.end_time,
+					d, SESSION_HOURS[s][0], d, SESSION_HOURS[s][1])]
+			for visible_venue in (calendar_venues.get(b.venue, []) if rental else [b.venue]):
+				for s in sessions:
+					(cells.setdefault(visible_venue, {}).setdefault(s, {})
+					 .setdefault(str(d), []).append(dict(b, spans_day=(last > first))))
 
 	out = []
 	for v in venues:
-		for s in ("Morning", "Afternoon", "Evening"):
+		for s in grid_sessions:
 			booked = cells.get(v.name, {}).get(s, {})
 			out.append({
 				"venue": v.name, "venue_name": v.venue_name,

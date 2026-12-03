@@ -1183,3 +1183,55 @@ class TestModuleGate(BanquetTestCase):
 
 		with self.assertRaises(frappe.ValidationError):
 			set_enabled_modules(PROPERTY, "front-desk,spa-and-wellness")
+
+
+class TestHallRental(BanquetTestCase):
+	def setUp(self):
+		from unittest.mock import patch
+
+		super().setUp()
+		# Apply the opt-in only to this test site and restore it on cleanup.
+		self.enterContext(patch("kamra.sarawat_retail.FINAL_SITE", frappe.local.site))
+		self.enterContext(patch.dict(frappe.conf, {"kamra_sarawat_retail_enabled": 1}))
+
+	def booking(self, tax, days_ahead, **kwargs):
+		from uuid import uuid4
+
+		frappe.db.set_value("Venue", self.f["hall"], "gst_rate", tax)
+		return dict(property=PROPERTY, venue=self.f["hall"], event_date=add_days(nowdate(), days_ahead),
+		            session="Full Day", customer_name="Test hall renter", request_id=str(uuid4()),
+		            **kwargs)
+
+	def test_zero_tax_and_advance_survive_a_booking_retry(self):
+		from kamra import sarawat_hall as hall
+
+		params = self.booking(0, 250, agreed_total="48000", deposit="12000", mode="Cash")
+		first = hall.create_booking(**params)
+		self.assertEqual(hall.create_booking(**params), first)
+		self.assertEqual(hall.recover_booking(PROPERTY, params["request_id"]), {"function": first["function"]})
+		doc = self.sheet(first["function"])
+		self.assertEqual((doc.grand_total, doc.advance_received, doc.balance_due), (48000, 12000, 36000))
+		self.assertEqual((doc.status, doc.attendees, doc.tax_amount), ("Confirmed", 0, 0))
+		self.assertEqual([r.name for r in doc.receipts], [first["receipt"]])
+		self.assertEqual((len(doc.items), len(doc.payment_terms)), (1, 0))
+
+	def test_unpriced_rental_accepts_one_price_and_settles_the_matching_term_once(self):
+		from uuid import uuid4
+		from kamra import sarawat_hall as hall
+
+		name = hall.create_booking(**self.booking(7.5, 251))["function"]
+		doc = self.sheet(name)
+		self.assertEqual((doc.grand_total, len(doc.items), len(doc.receipts)), (0, 0, 0))
+		hall.update_booking(name, agreed_total="12345.67")
+		with self.assertRaises(frappe.ValidationError):
+			hall.update_booking(name, agreed_total="9999")
+		bq.set_payment_terms(name, [{"milestone": "Deposit", "amount": 345.67},
+		                            {"milestone": "Final", "amount": 12000}])
+		key = str(uuid4())
+		first = hall.record_payment(name, "345.67", "Cash", key)
+		self.assertEqual(hall.record_payment(name, "345.67", "Cash", key), first)
+		doc.reload()
+		self.assertEqual((doc.grand_total, doc.advance_received, doc.balance_due), (12345.67, 345.67, 12000))
+		self.assertEqual(doc.items[0].gst_rate, 7.5)
+		self.assertEqual([row.status for row in doc.payment_terms], ["Received", "Pending"])
+		self.assertEqual([r.name for r in doc.receipts], [first["receipt"]])

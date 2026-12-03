@@ -18,6 +18,7 @@ own GST rate, and tax falls back to the rate for that kind of item rather
 than whatever a caller happened to pass.
 """
 
+from datetime import timedelta
 from decimal import Decimal
 
 import frappe
@@ -29,6 +30,9 @@ from frappe.utils import (
 	nowdate,
 	time_diff_in_seconds,
 )
+
+from kamra.sarawat_retail import hall_rental_enabled
+
 
 # What a line is taxed at when nobody said. Food carries the F&B rate from
 # the property's localization pack; everything else is a service.
@@ -319,7 +323,12 @@ class VenueBooking(Document):
 		self.subtotal = float(subtotal)
 		self.taxable_amount = float(subtotal - discount + service)
 		self.tax_amount = float(tax)
-		self.grand_total = float(subtotal - discount + service + tax)
+		gross = subtotal - discount + service + tax
+		if self.hall_deal == "Hall rent only" and hall_rental_enabled():
+			# A tax-inclusive rental may have a repeating net unit rate. Keep the
+			# agreed price and its cash balance exactly at currency precision.
+			gross = gross.quantize(Decimal("0.01"))
+		self.grand_total = float(gross)
 		self.non_chargeable_value = float(sum(
 			(Decimal(str(r.qty or 0)) * Decimal(str(r.rate or 0))
 			 for r in self.items if not r.chargeable), Decimal(0)))
@@ -409,10 +418,14 @@ class VenueBooking(Document):
 	def _no_double_booking(self):
 		"""A confirmed function owns the hall for its dates. Tentative holds
 		don't block - they're meant to be pushed off by real business."""
+		lock_slot = hall_rental_enabled()
+		if lock_slot:
+			# Shared partitions and adjacent sessions must see the last committed booking.
+			frappe.db.get_value("Property", self.property, "name", for_update=True)
 		clash = overlapping(
 			self.property, self.venue, self.event_date, self.end_date,
 			self.start_time, self.end_time, exclude=self.name,
-			statuses=BLOCKING_STATUSES)
+			statuses=BLOCKING_STATUSES, for_update=lock_slot)
 		if clash:
 			other = clash[0]
 			shared = other.venue != self.venue
@@ -500,11 +513,13 @@ def clashing_venues(property: str, venue: str) -> list:
 
 def overlapping(property: str, venue: str, event_date, end_date,
                 start_time, end_time, exclude: str | None = None,
-                statuses=BLOCKING_STATUSES):
+                statuses=BLOCKING_STATUSES, for_update=False):
 	"""Other functions whose dates - and, when both sides state them, whose
 	hours - run into this one, in this hall or any hall that shares a
 	physical piece of it."""
-	last_day = end_date or event_date
+	last_day = getdate(end_date or event_date)
+	if start_time and end_time and get_datetime(f"{last_day} {end_time}") <= get_datetime(f"{event_date} {start_time}"):
+		last_day += timedelta(days=1)
 	filters = {
 		"property": property,
 		"venue": ("in", clashing_venues(property, venue)),
@@ -513,14 +528,17 @@ def overlapping(property: str, venue: str, event_date, end_date,
 	}
 	if exclude:
 		filters["name"] = ("!=", exclude)
-	rows = frappe.get_all(
-		"Venue Booking", filters=filters,
-		fields=["name", "customer_name", "event_date", "end_date",
-		        "start_time", "end_time", "status", "venue"])
+	fields = ["name", "customer_name", "event_date", "end_date", "start_time", "end_time", "status", "venue"]
+	if for_update:
+		rows = frappe.db.get_values("Venue Booking", filters, fields, as_dict=True, for_update=True)
+	else:
+		rows = frappe.get_all("Venue Booking", filters=filters, fields=fields)
 	out = []
 	for r in rows:
-		r_last = r.end_date or r.event_date
-		if getdate(r_last) < getdate(event_date):
+		r_last = getdate(r.end_date or r.event_date)
+		if r.start_time and r.end_time and get_datetime(f"{r_last} {r.end_time}") <= get_datetime(f"{r.event_date} {r.start_time}"):
+			r_last += timedelta(days=1)
+		if r_last < getdate(event_date):
 			continue
 		if start_time and end_time and r.start_time and r.end_time:
 			# both sides are hourly: only a real overlap counts, so two
