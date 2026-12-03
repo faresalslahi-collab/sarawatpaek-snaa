@@ -8,7 +8,7 @@
     on the event order and the pack list - somebody still has to carry the
     podium - but it drops off the quote and out of the tax. */
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import {
   ArrowLeft,
@@ -40,12 +40,16 @@ import {
 } from "../lib/api"
 import { listResource, serverError, type Row } from "../lib/resource"
 import { useAuth } from "../lib/auth"
+import { sarawatHallRental } from "../lib/sarawatRetail"
+import HallBookingEdit from "./banquet/HallBookingEdit"
+import "./banquet/hallRentalPrint.css"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Sheet } from "../components/ui/sheet"
 import { chargesTax, sellsAlcohol, taxLabel } from "../lib/money"
 import {
   daysAway,
+  hallClock,
   Empty,
   ErrorNote,
   EVENT_TYPES,
@@ -68,6 +72,12 @@ import MenuComposer from "./banquet/MenuComposer"
 import { t as translate, tn, useUILanguage } from "../lib/i18n"
 
 export default function BanquetFunction() {
+  const { name = "" } = useParams()
+  if (sarawatHallRental) return <HallRentalDetail key={name} name={name} />
+  return <FullBanquetFunction />
+}
+
+function FullBanquetFunction() {
   useUILanguage()
   const { name = "" } = useParams()
   const navigate = useNavigate()
@@ -233,6 +243,195 @@ export default function BanquetFunction() {
         <ChecklistPanel fn={fn.name} busy={busy} act={act} />
       )}
     </div>
+  )
+}
+
+const hallMoney = (amount: number, arabic: boolean) =>
+  amount.toLocaleString(arabic ? "ar-YE" : "en", { maximumFractionDigits: 2 }) + (arabic ? " ريال" : " YER")
+
+type HallPayment = { amount: string; mode: string; reference: string; requestId: string }
+
+function HallRentalDetail({ name }: { name: string }) {
+  const arabic = useUILanguage() === "ar"
+  const label = (en: string, ar: string) => arabic ? ar : en
+  const { allowed, user } = useAuth()
+  const [fn, setFn] = useState<FunctionSheet | null>(null)
+  const [draft, setDraft] = useState<HallPayment | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [dialogError, setDialogError] = useState("")
+  const inFlight = useRef(false)
+  const pendingKey = JSON.stringify(["kamra-hall-payment", user, name])
+  const load = useCallback(async () => setFn(await banquet.sheet(name)), [name])
+  useEffect(() => { load().catch(e => setError(serverError(e))) }, [load])
+
+  if (!fn) return error ? <ErrorNote error={error} /> : <Empty>{translate("Loading…")}</Empty>
+
+  const unpriced = fn.grand_total === 0 && !fn.items.length && !fn.venue_rental
+  const firstPrice = unpriced && !fn.posted_to_folio && !fn.receipts.length && !fn.advance_received
+  const money = (value: number) => hallMoney(value, arabic)
+  const canBill = allowed("Venue Booking", "bill_functions")
+  const collectable = canBill && !fn.posted_to_folio && fn.balance_due > 0
+    && (fn.status === "Confirmed" || fn.status === "Completed")
+  const canManage = allowed("Venue Booking", "manage_functions")
+  const canConfirm = canManage && (fn.status === "Enquiry" || fn.status === "Tentative")
+  const canEdit = !fn.posted_to_folio && (canConfirm || (canManage && fn.status === "Confirmed"))
+  const amount = Number(draft?.amount)
+  const amountValid = Number.isFinite(amount) && amount > 0 && amount <= fn.balance_due
+    && /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(draft?.amount || "")
+
+  function openPayment() {
+    setDialogError("")
+    let pending: HallPayment | null = null
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(pendingKey) || "null")
+      if (stored && ["amount", "mode", "reference", "requestId"].every(k => typeof stored[k] === "string")) pending = stored
+    } catch { /* Storage may be unavailable in a private browser. */ }
+    setDraft(pending || { amount: "", mode: "Cash", reference: "", requestId: crypto.randomUUID() })
+  }
+
+  async function savePayment() {
+    if (!draft || !amountValid || !collectable || inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setDialogError("")
+    const attempt = { amount, mode: draft.mode, reference: draft.reference.trim(), request_id: draft.requestId }
+    try {
+      try { sessionStorage.setItem(pendingKey, JSON.stringify(draft)) } catch { /* The in-memory ID still covers a retry. */ }
+      const saved = await banquet.recordHallPayment(name, attempt)
+      setFn(current => current && ({ ...current, advance_received: saved.received, balance_due: saved.balance_due }))
+      try { sessionStorage.removeItem(pendingKey) } catch { /* Storage is optional. */ }
+      setDraft(null)
+    } catch (e) {
+      setDialogError(serverError(e))
+    } finally {
+      try { await load(); setError("") } catch (e) { setError(serverError(e)) }
+      inFlight.current = false
+      setBusy(false)
+    }
+  }
+
+  async function confirm() {
+    if (!canConfirm || inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setError("")
+    try { await banquet.confirmHallBooking(name); await load() } catch (e) { setError(serverError(e)) }
+    finally { inFlight.current = false; setBusy(false) }
+  }
+
+  const times = [fn.start_time, fn.end_time].map(hallClock).filter(Boolean).join(" – ")
+  const dates = [fn.event_date, fn.end_date !== fn.event_date && fn.end_date].filter(Boolean).join(" – ")
+  const hallName = fn.venue_detail?.venue_name || fn.venue
+  const fields = [
+    [label("Hall", "القاعة"), hallName],
+    [label("Organizer", "اسم المنظّم"), fn.customer_name],
+    [label("Phone", "رقم الهاتف"), fn.customer_phone || "—"],
+    [label("Date", "التاريخ"), dates],
+    [label("Time slot", "الفترة"), [translate(fn.session), times].filter(Boolean).join(" · ") || "—"],
+    [label("Attendance", "عدد الحضور"), fn.attendees > 0 ? String(fn.attendees) : "—"],
+  ]
+  const receiptsTitle = label("Payment receipts", "سندات القبض")
+  return (
+    <main className="mx-auto max-w-5xl space-y-5" data-hall-print={receipt ? undefined : "summary"}>
+      <Link to="/banquet" className="text-sm text-brand-700 hover:underline print:hidden">{label("Hall bookings", "حجوزات القاعة")}</Link>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="hidden text-sm print:block">{fn.property}</p>
+          <h1 className="text-xl font-semibold">{label("Hall booking", "حجز القاعة")}</h1>
+          <p className="mt-1 text-sm text-zinc-500">{fn.event_name || hallName} · <bdi>{fn.name}</bdi></p>
+        </div>
+        <div className="flex items-center gap-3">
+          <StatusPill status={fn.status} />
+          <Button variant="outline" disabled={busy} onClick={() => window.print()}><Printer className="size-4" />
+            {label("Print booking summary", "طباعة ملخص الحجز")}</Button>
+          {canEdit && <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>
+            {label("Edit booking", "تعديل الحجز")}</Button>}
+          {canConfirm && <Button disabled={busy} onClick={confirm}>{label("Confirm booking", "تأكيد الحجز")}</Button>}
+        </div>
+      </header>
+      {error && <div className="space-y-2 print:hidden"><ErrorNote error={error} />
+        <Button variant="outline" disabled={busy} onClick={() => load().then(() => setError("")).catch(e => setError(serverError(e)))}>
+          {label("Refresh booking", "تحديث الحجز")}</Button></div>}
+      <dl className="grid gap-x-6 gap-y-4 rounded-xl border border-zinc-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3">
+        {fields.map(([term, value]) => <div key={term}>
+          <dt className="text-xs text-zinc-500">{term}</dt>
+          <dd className="mt-1 text-sm font-medium"><bdi>{value}</bdi></dd>
+        </div>)}
+      </dl>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        {[
+          [label("Total agreed price", "إجمالي السعر المتفق عليه"), unpriced ? label("Price not set", "لم يحدد السعر") : money(fn.grand_total)],
+          [label("Paid", "المدفوع"), money(fn.advance_received)],
+          [label("Balance due", "المتبقي"), unpriced && !fn.advance_received ? "—" : money(fn.balance_due)],
+        ].map(([term, value]) => <div key={term} className="rounded-xl border border-zinc-200 bg-white px-4 py-3">
+          <dt className="text-xs font-medium text-zinc-500">{term}</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums"><bdi>{value}</bdi></dd>
+        </div>)}
+      </dl>
+      {!!fn.posted_to_folio && <p className="text-sm text-zinc-600">
+        {label("Payments for this booking are collected on the guest folio.", "تُقبض دفعات هذا الحجز في حساب النزيل.")} <bdi>{fn.folio || ""}</bdi>
+      </p>}
+      <Card>
+        <CardHeader>
+          <CardTitle>{receiptsTitle}</CardTitle>
+          {collectable && <Button disabled={busy} onClick={openPayment}>{label("Record payment", "تسجيل دفعة")}</Button>}
+        </CardHeader>
+        <CardContent>
+          {!fn.receipts.length ? <Empty>{label("No receipts recorded.", "لا توجد سندات قبض مسجلة.")}</Empty> :
+            <div className="overflow-x-auto"><table className="w-full text-start text-sm">
+              <caption className="sr-only">{receiptsTitle}</caption>
+              <thead className="text-zinc-500">
+                <tr>{[label("Date", "التاريخ"), label("Receipt", "السند"), label("Payment method", "طريقة الدفع"),
+                  label("Reference", "المرجع"), label("Amount", "المبلغ")].map(h =>
+                  <th key={h} scope="col" className="px-2 py-2 text-start font-medium">{h}</th>)}
+                  {canBill && <th scope="col"><span className="sr-only">{translate("Print")}</span></th>}
+                </tr>
+              </thead>
+              <tbody>{fn.receipts.map(r => <tr key={r.name} className="border-t border-zinc-100">
+                <td className="whitespace-nowrap px-2 py-2"><bdi>{r.receipt_date}</bdi></td>
+                <td className="px-2 py-2">{translate(r.kind)}
+                  <bdi className="block break-all text-xs text-zinc-500">{r.name}</bdi></td>
+                <td className="px-2 py-2">{translate(r.mode)}</td>
+                <td className="px-2 py-2"><bdi>{r.reference || "—"}</bdi></td>
+                <td className="whitespace-nowrap px-2 py-2 tabular-nums"><bdi>{money(r.kind === "Refund" ? -r.amount : r.amount)}</bdi></td>
+                {canBill && <td className="px-2 py-2"><Button variant="outline" onClick={() => setReceipt(r.name)}>
+                  <Printer className="size-4" />{label("Print receipt", "طباعة الإيصال")}</Button></td>}
+              </tr>)}</tbody>
+            </table></div>}
+        </CardContent>
+      </Card>
+      {draft && <Sheet title={label("Record payment", "تسجيل دفعة")} onClose={() => { if (!busy) setDraft(null) }}
+        footer={<Button disabled={busy || !amountValid || !collectable} onClick={savePayment}>{label("Save receipt", "حفظ سند القبض")}</Button>}>
+        <div className="space-y-4">
+          <ErrorNote error={dialogError} />
+          <p className="text-sm">{label("Balance due", "المتبقي")} <strong>{money(fn.balance_due)}</strong></p>
+          <Field label={label("Amount received", "المبلغ المقبوض")}>
+            <input type="number" inputMode="decimal" step="0.01" min="0.01" max={fn.balance_due} className={inputCls}
+              value={draft.amount} disabled={busy} onChange={e => setDraft({ ...draft, amount: e.target.value, requestId: crypto.randomUUID() })} />
+          </Field>
+          {draft.amount && !amountValid && <p role="alert" className="text-sm text-rose-700">
+            {label("Enter a positive amount within the remaining balance.", "أدخل مبلغًا موجبًا لا يتجاوز المتبقي.")}</p>}
+          <Field label={label("Payment method", "طريقة الدفع")}>
+            <select className={inputCls} value={draft.mode} disabled={busy}
+              onChange={e => setDraft({ ...draft, mode: e.target.value, requestId: crypto.randomUUID() })}>
+              {payModes().map(mode => <option key={mode} value={mode}>{translate(mode)}</option>)}
+            </select>
+          </Field>
+          <Field label={label("Reference (optional)", "المرجع (اختياري)")}>
+            <input className={inputCls} value={draft.reference} disabled={busy}
+              onChange={e => setDraft({ ...draft, reference: e.target.value, requestId: crypto.randomUUID() })} />
+          </Field>
+        </div>
+      </Sheet>}
+      {editing && <HallBookingEdit fn={fn} firstPrice={firstPrice} onClose={() => setEditing(false)} onSaved={async () => {
+        setEditing(false)
+        try { await load(); setError("") } catch (e) { setError(serverError(e)) }
+      }} />}
+      {receipt && <ReceiptPrint fn={name} receipt={receipt} onClose={() => setReceipt(null)} hallRental />}
+    </main>
   )
 }
 
@@ -2533,12 +2732,15 @@ function ReceiptPrint({
   fn,
   receipt,
   onClose,
+  hallRental = false,
 }: {
   fn: string
   receipt: string
   onClose: () => void
+  hallRental?: boolean
 }) {
-  useUILanguage()
+  const arabic = useUILanguage() === "ar"
+  const money = hallRental ? (value: number) => hallMoney(value, arabic) : inr
   const [doc, setDoc] = useState<ReceiptDocument | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -2567,7 +2769,7 @@ function ReceiptPrint({
       {!doc ? (
         <Empty>{translate("Loading…")}</Empty>
       ) : (
-        <article className="mx-auto max-w-xl rounded-xl border border-zinc-200 px-8 py-6 text-sm print:border-0">
+        <article data-hall-print={hallRental ? "receipt" : undefined} className="mx-auto max-w-xl rounded-xl border border-zinc-200 px-8 py-6 text-sm print:border-0">
           <header className="border-b border-zinc-200 pb-3 text-center">
             <h1 className="text-base font-semibold">
               {doc.property.property_name ?? doc.property.legal_name}
@@ -2586,7 +2788,7 @@ function ReceiptPrint({
           <dl className="mt-4 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
             {(
               [
-                ["Receipt no", doc.header.receipt_no.slice(-10)],
+                ["Receipt no", hallRental ? doc.header.receipt_no : doc.header.receipt_no.slice(-10)],
                 ["Date", doc.header.date],
                 ["Function", String(doc.event.function ?? "")],
                 ["Customer", String(doc.customer.name ?? "")],
@@ -2621,7 +2823,7 @@ function ReceiptPrint({
                 )}
               </div>
               <p className="text-2xl font-semibold tabular-nums">
-                {inr(doc.receipt.amount)}
+                {money(doc.receipt.amount)}
               </p>
             </div>
             <p className="mt-2 text-xs italic text-zinc-500">
@@ -2630,15 +2832,15 @@ function ReceiptPrint({
           </div>
 
           <dl className="mt-4 space-y-1 text-xs">
-            <RunLine label={translate("Function total")} value={doc.running.grand_total} />
-            <RunLine label={translate("Received to date")} value={doc.running.received} />
+            <RunLine format={money} label={translate("Function total")} value={doc.running.grand_total} />
+            <RunLine format={money} label={translate("Received to date")} value={doc.running.received} />
             {doc.running.deposit_held > 0 && (
-              <RunLine
+              <RunLine format={money}
                 label={translate("Refundable deposit held")}
                 value={doc.running.deposit_held}
               />
             )}
-            <RunLine
+            <RunLine format={money}
               label={translate("Balance due")}
               value={doc.running.balance_due}
               bold
@@ -2666,10 +2868,12 @@ function RunLine({
   label,
   value,
   bold,
+  format = inr,
 }: {
   label: string
   value: number
   bold?: boolean
+  format?: (value: number) => string
 }) {
   useUILanguage()
   return (
@@ -2680,7 +2884,7 @@ function RunLine({
       }
     >
       <dt>{translate(label)}</dt>
-      <dd className="tabular-nums">{inr(value)}</dd>
+      <dd className="tabular-nums">{format(value)}</dd>
     </div>
   )
 }

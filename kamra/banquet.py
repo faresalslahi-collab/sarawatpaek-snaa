@@ -1927,13 +1927,13 @@ def month_availability(property: str, month: str | None = None):
 	for b in rows:
 		first = getdate(b.event_date)
 		last = getdate(b.end_date or b.event_date)
-		has_hours = rental and b.start_time and b.end_time
+		has_hours = rental and b.start_time is not None and b.end_time is not None
 		if has_hours and get_datetime(f"{last} {b.end_time}") <= get_datetime(f"{first} {b.start_time}"):
 			last = add_days(last, 1)
 		if last < start:
 			continue
 		b["event_date"] = str(b.event_date)
-		b["pax"] = b.pax_actual or b.pax_guaranteed or b.attendees or 0
+		b["pax"] = (b.attendees or 0) if rental else (b.pax_actual or b.pax_guaranteed or b.attendees or 0)
 		sessions = (["Morning", "Afternoon", "Evening"]
 		            if b.session in ("Full Day", None, "")
 		            else [b.session if b.session != "Custom Hours" else "Evening"])

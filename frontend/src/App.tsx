@@ -98,7 +98,7 @@ const FolioHistory = lazy(() => import("./screens/FolioHistory"))
 const CurrencyDesk = lazy(() => import("./screens/CurrencyDesk"))
 import ConnectionBanner from "./components/ConnectionBanner"
 import ErrorBoundary from "./components/ErrorBoundary"
-import { groceryERPNext, isShishaCashier, sarawatRetail } from "./lib/sarawatRetail"
+import { groceryERPNext, isShishaCashier, sarawatHallRental, sarawatRetail } from "./lib/sarawatRetail"
 const ShishaCounter = lazy(() => import("./screens/ShishaCounter"))
 
 
@@ -320,7 +320,7 @@ export default function App() {
           />
           <Route
             path="events"
-            element={<ConfiguredScreen config="venueBookingsConfig" />}
+            element={sarawatHallRental ? <Navigate to="/banquet" replace /> : <ConfiguredScreen config="venueBookingsConfig" />}
           />
           <Route
             path="venues"
@@ -331,16 +331,16 @@ export default function App() {
               quoted zero. The diary is its superset, and the only door. */}
           <Route
             path="venue-calendar"
-            element={<Navigate to="/banquet-diary" replace />}
+            element={<Navigate to={sarawatHallRental ? "/banquet-month" : "/banquet-diary"} replace />}
           />
           {/* banquets: the function business, enquiry → event order → bill */}
           <Route path="banquet" element={<Banquet />} />
-          <Route path="banquet-diary" element={<BanquetDiary />} />
+          <Route path="banquet-diary" element={sarawatHallRental ? <Navigate to="/banquet-month" replace /> : <BanquetDiary />} />
           <Route path="banquet-month" element={<BanquetMonth />} />
-          <Route path="banquet-registers" element={<BanquetRegisters />} />
-          <Route path="banquet-catalogue" element={<BanquetCatalogue />} />
+          <Route path="banquet-registers" element={sarawatHallRental ? <Navigate to="/banquet" replace /> : <BanquetRegisters />} />
+          <Route path="banquet-catalogue" element={sarawatHallRental ? <Navigate to="/banquet" replace /> : <BanquetCatalogue />} />
           <Route path="banquet/:name" element={<BanquetFunction />} />
-          <Route path="banquet/:name/:kind" element={<BanquetDocument />} />
+          <Route path="banquet/:name/:kind" element={sarawatHallRental ? <Navigate to=".." relative="path" replace /> : <BanquetDocument />} />
           <Route path="groups" element={<Groups />} />
           <Route
             path="lost-found"
@@ -353,6 +353,7 @@ export default function App() {
           <Route path="setup" element={<Setup />} />
           <Route path="go-live" element={<GoLiveImport />} />
           <Route path="settings" element={<Settings />} />
+          {sarawatHallRental && <Route path="settings/events" element={<Navigate to="/banquet" replace />} />}
           <Route path="settings/:section" element={<Settings />} />
           <Route path="health" element={<SystemHealth />} />
           <Route path="booking-settings" element={<BookingEngine />} />
