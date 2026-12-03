@@ -98,7 +98,8 @@ const FolioHistory = lazy(() => import("./screens/FolioHistory"))
 const CurrencyDesk = lazy(() => import("./screens/CurrencyDesk"))
 import ConnectionBanner from "./components/ConnectionBanner"
 import ErrorBoundary from "./components/ErrorBoundary"
-import { groceryERPNext, sarawatRetail } from "./lib/sarawatRetail"
+import { groceryERPNext, isShishaCashier, sarawatRetail } from "./lib/sarawatRetail"
+const ShishaCounter = lazy(() => import("./screens/ShishaCounter"))
 
 
 function Splash() {
@@ -108,8 +109,11 @@ function Splash() {
 
 function SalesCounterRoute() {
   const { activity } = useParams()
-  const erpGrocery = sarawatRetail && activity === "grocery" && import.meta.env.PROD
+  const { roles } = useAuth()
+  const shishaCashier = isShishaCashier(roles)
+  const erpGrocery = !shishaCashier && sarawatRetail && activity === "grocery" && import.meta.env.PROD
   useEffect(() => { if (erpGrocery) window.location.replace(groceryERPNext) }, [erpGrocery])
+  if (shishaCashier) return activity === "shisha" ? <ShishaCounter /> : <Navigate to="/pos/shisha" replace />
   if (erpGrocery) return <a className="underline" href={groceryERPNext}>فتح البقالة في ERPNext</a>
   return <POS key={activity ?? "all"} activity={activity} />
 }
@@ -140,6 +144,7 @@ const TODAY_ROLES = [
 
 function Home() {
   const { roles } = useAuth()
+  if (isShishaCashier(roles)) return <Navigate to="/pos/shisha" replace />
   if (roles.some((r) => TODAY_ROLES.includes(r))) return <Today />
   const first = visibleApps(roles)
     .flatMap((a) => a.items)

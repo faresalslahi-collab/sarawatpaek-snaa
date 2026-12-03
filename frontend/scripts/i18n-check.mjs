@@ -64,6 +64,8 @@ const api = {}
 new Function("require", "exports", output)((name) => {
   if (name === "react") return require("react")
   if (name === "./dir") return { getLang: () => language }
+  // The default site has no property-specific wording overrides.
+  if (name === "./sarawatRetail") return { retailLabel: () => undefined }
   if (name === "./locales") return { dictionaryFor: (key) => dictionaries[key] ?? {} }
   throw new Error(`Unexpected translator import: ${name}`)
 }, api)

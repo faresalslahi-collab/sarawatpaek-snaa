@@ -7,6 +7,9 @@ export const sarawatRetail = testHosts.has(host) ||
   finalRetail ||
   (import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(host))
 
+export const isShishaCashier = (roles: string[]) =>
+  finalRetail && !roles.includes("Administrator") && !roles.includes("System Manager") && roles.includes("أمين صندوق شيش السروات")
+
 export const retailActivities = {
   grocery: "البقالة",
   shisha: "الشيش",

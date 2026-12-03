@@ -372,6 +372,10 @@ def open_session(property: str, opening_float: float | None = None,
 	property's Default till, unless the property requires a named terminal.
 	A configured terminal has one open session at a time; one user may hold
 	several, one per terminal."""
+	return _open_session(property, opening_float, terminal, cashier_terminal)
+
+
+def _open_session(property: str, opening_float, terminal, cashier_terminal):
 	require_named_terminal(property, cashier_terminal)
 	ensure_business_date(property)
 	user = frappe.session.user
@@ -485,6 +489,10 @@ def close_session(session: str, counted_cash: float | None = None,
 	"""Count the drawer and close the till. cash_count is the optional
 	count by note and coin, {value: count} or [{value, count}]; it must add
 	up to counted_cash, and fills it when counted_cash is left out."""
+	return _close_session(session, counted_cash, notes, pin, cash_count, sync_handover=True)
+
+
+def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_handover: bool):
 	doc = frappe.get_doc("Cashier Session", session)
 	if doc.status != "Open":
 		frappe.throw("This session is already closed.")
@@ -523,11 +531,13 @@ def close_session(session: str, counted_cash: float | None = None,
 	from kamra.webhooks import emit_session_closed
 	emit_session_closed(doc)
 
-	# Derive a Shift Handover row so ops history stays consistent.
-	try:
-		_sync_shift_handover(doc)
-	except Exception:
-		frappe.log_error(title="shift handover sync failed")
+	# Shift Handover is shared by property and time slot. A restricted outlet
+	# cashier closes only their own session and cannot overwrite reception's row.
+	if sync_handover:
+		try:
+			_sync_shift_handover(doc)
+		except Exception:
+			frappe.log_error(title="shift handover sync failed")
 
 	return session_as_dict(doc.name)
 
