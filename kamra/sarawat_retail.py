@@ -14,5 +14,11 @@ def retail_counters_only(site: str) -> bool:
     return frappe.conf.get("kamra_sarawat_retail_enabled") == 1
 
 
+def hall_rental_enabled() -> bool:
+    import frappe
+    site = getattr(frappe.local, "site", None)
+    return site == FINAL_SITE and retail_counters_only(site)
+
+
 def is_retail_counter(outlet_name: str, kitchen_mode: str) -> bool:
     return outlet_name in COUNTERS and kitchen_mode == "No kitchen"

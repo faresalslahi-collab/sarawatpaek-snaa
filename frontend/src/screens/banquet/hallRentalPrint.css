@@ -1,0 +1,25 @@
+@media print {
+  body:has([data-hall-print]) :has([data-hall-print]) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* Keep exactly the booking sheet or its selected receipt on paper. */
+  body:has([data-hall-print]) :has([data-hall-print]) > :not([data-hall-print]):not(:has([data-hall-print])),
+  [data-hall-print] button,
+  [data-hall-print] [role="dialog"] {
+    display: none !important;
+  }
+
+  [data-hall-print] {
+    width: 100%;
+    max-width: none;
+    color: black;
+    box-shadow: none;
+  }
+}

@@ -1512,7 +1512,26 @@ const banquetCall = <T,>(method: string, params: Record<string, unknown> = {}) =
     ...params,
   })
 
+interface HallBookingResult {
+  function: string
+  status: FunctionStatus
+  grand_total: number
+  received: number
+  balance_due: number
+  receipt?: string
+}
+
 export const banquet = {
+  createHallBooking: (params: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.create_booking", { ...params, property: getCurrentProperty() }),
+  recoverHallBooking: (requestId: string) =>
+    call<{ function: string | null }>("kamra.sarawat_hall.recover_booking", { property: getCurrentProperty(), request_id: requestId }),
+  recordHallPayment: (fn: string, params: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.record_payment", { ...params, function: fn }),
+  confirmHallBooking: (fn: string) =>
+    call<HallBookingResult>("kamra.sarawat_hall.confirm_booking", { function: fn }),
+  updateHallBooking: (fn: string, fields: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.update_booking", { function: fn, ...fields }),
   catalogue: () => banquetCall<BanquetCatalogue>("banquet_catalogue"),
   saveMenu: (params: Record<string, unknown>) =>
     banquetCall<{ ok: boolean; name: string }>("save_banquet_menu", params),
