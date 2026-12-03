@@ -10,6 +10,7 @@ Run via bench console:
 """
 
 import json
+from contextlib import contextmanager
 
 import frappe
 from frappe.utils import add_days, get_datetime, getdate, nowdate
@@ -114,6 +115,18 @@ def setup():
 
 
 RT = ROOM = None
+
+
+@contextmanager
+def _outlet_till(prop, outlet):
+	"""Open the fixture cashier's outlet till and count it after the sale."""
+	from kamra import cashier
+	terminal = cashier.save_terminal(prop, f"{outlet} till", kind="Restaurant", outlet=outlet)["name"]
+	session = cashier.open_session(prop, opening_float=0, cashier_terminal=terminal)["name"]
+	try:
+		yield session
+	finally:
+		cashier.close_session(session, cashier.session_as_dict(session)["totals"]["expected_cash"])
 
 
 @check("occupancy pricing: 2 adults = base")
@@ -1750,7 +1763,8 @@ def t38():
 	assert [i["state"] for i in tick["items"]] == ["cooking"], tick
 	pos.mark_prepared(o["order"])
 	# serving is the kitchen's mark_prepared; the bill closes on payment
-	pos.pay_order(o["order"], "Cash")
+	with _outlet_till(P, outlet):
+		pos.pay_order(o["order"], "Cash")
 	# once it has left the kitchen there is nothing to recall
 	try:
 		pos.recall_prepared(o["order"])
@@ -6748,7 +6762,8 @@ def t191():
 		raise AssertionError("room bill delivered with no stay to post to")
 	except frappe.ValidationError:
 		pass
-	assert pos.pay_order(o["order"], "Cash")["paid"]
+	with _outlet_till(P, outlet):
+		assert pos.pay_order(o["order"], "Cash")["paid"]
 
 
 @check("a folio closes only when settled; check-out counts closed folios with a balance")
@@ -9857,7 +9872,8 @@ def t371():
 	assert log and log[0].actor == FD and log[0].approver == sup, log
 	# a paid bill is closed: no cancel
 	p = pos.send_order(outlet, [{"menu_item": coffee, "qty": 1}], order_type="Takeaway")
-	pos.pay_order(p["order"], "Cash")
+	with _outlet_till(P, outlet):
+		pos.pay_order(p["order"], "Cash")
 	_refused(pos.cancel_order, p["order"], "too late", contains="closed")
 
 
@@ -9984,7 +10000,8 @@ def t374():
 		assert a1["created"] and a1["full_name"] == "Kiran Visitor", a1
 	guest = a1["guest"]
 	assert frappe.db.get_value("POS Order", o1["order"], "guest") == guest
-	pos.pay_order(o1["order"], "Cash")  # settled by the cashier
+	with _outlet_till(P, outlet):
+		pos.pay_order(o1["order"], "Cash")  # settled by the cashier
 	with _as_user(FD):
 		# same phone typed another way finds the same profile
 		new = pos.attach_customer(outlet, phone="7003640001")
@@ -11604,7 +11621,7 @@ def t_no_show_credit():
 
 @check("POS: the till takes the bill as printed, tax included")
 def t_pos_till_with_tax():
-	from kamra import cashier, pos
+	from kamra import pos
 	outlet = frappe.get_doc({
 		"doctype": "POS Outlet", "property": P, "outlet_name": "Eval Till Tax",
 		"outlet_type": "Restaurant", "gst_rate": 5,
@@ -11614,11 +11631,11 @@ def t_pos_till_with_tax():
 		"item_name": "Eval Till Dosa", "category": "Food", "price": 1000,
 		"is_veg": 1, "available": 1, "prep_station": "Kitchen",
 	}).insert(ignore_permissions=True).name
-	cashier.open_session(P, 0)
 	o = pos.create_order(outlet, [{"menu_item": dish, "qty": 1}],
 	                     order_type="Takeaway")["order"]
 	printed = pos.bill_data(o)["grand_total"]
-	pos.pay_order(o, "Cash")
+	with _outlet_till(P, outlet):
+		pos.pay_order(o, "Cash")
 	took = frappe.db.get_value(
 		"Cashier Transaction", {"pos_order": o, "kind": "Payment"}, "amount")
 	assert printed == 1050.0 and float(took or 0) == printed, (printed, took)
@@ -11665,7 +11682,6 @@ def t_pos_outlet_bank_transfer_qris():
 		"item_name": "Eval Nasi Goreng", "category": "Food", "price": 50000,
 		"is_veg": 0, "available": 1, "prep_station": "Kitchen",
 	}).insert(ignore_permissions=True).name
-	session = cashier.open_session(P6, 0)["name"]
 
 	def bill():
 		o = pos.create_order(outlet, [{"menu_item": dish, "qty": 1}],
@@ -11682,30 +11698,31 @@ def t_pos_outlet_bank_transfer_qris():
 		raise AssertionError("UPI was accepted at an Indonesian outlet")
 	assert not frappe.db.get_value("POS Order", o, "paid")
 
-	# each way to pay closes a bill and puts the till's money where it belongs
-	grand = None
-	for mode in ("Cash", "QRIS", "Bank Transfer"):
-		o, grand = bill()
-		pos.pay_order(o, mode)
-		doc = frappe.get_doc("POS Order", o)
-		assert doc.paid and doc.payment_mode == mode, (mode, doc.paid, doc.payment_mode)
-		took = frappe.db.get_value(
-			"Cashier Transaction", {"pos_order": o, "kind": "Payment"},
-			["mode", "amount"], as_dict=True)
-		assert took.mode == mode and float(took.amount) == grand, (mode, took, grand)
-	t = cashier.session_as_dict(session)["totals"]
-	# the open "UPI" bill above never paid, so three bills are on the till
-	assert (t["cash"], t["upi"], t["other"], t["card"]) == (grand, grand, grand, 0), t
-	assert t["expected_cash"] == grand, t  # only the cash is in the drawer
+	with _outlet_till(P6, outlet) as session:
+		# each way to pay closes a bill and puts the till's money where it belongs
+		grand = None
+		for mode in ("Cash", "QRIS", "Bank Transfer"):
+			o, grand = bill()
+			pos.pay_order(o, mode)
+			doc = frappe.get_doc("POS Order", o)
+			assert doc.paid and doc.payment_mode == mode, (mode, doc.paid, doc.payment_mode)
+			took = frappe.db.get_value(
+				"Cashier Transaction", {"pos_order": o, "kind": "Payment"},
+				["mode", "amount"], as_dict=True)
+			assert took.mode == mode and float(took.amount) == grand, (mode, took, grand)
+		t = cashier.session_as_dict(session)["totals"]
+		# the open "UPI" bill above never paid, so three bills are on the till
+		assert (t["cash"], t["upi"], t["other"], t["card"]) == (grand, grand, grand, 0), t
+		assert t["expected_cash"] == grand, t  # only the cash is in the drawer
 
-	# a cashier who pressed the wrong mode can move it to either
-	o, grand = bill()
-	pos.pay_order(o, "Cash")
-	pos.change_payment_mode(o, "QRIS")
-	pos.change_payment_mode(o, "Bank Transfer")
-	assert frappe.db.get_value("POS Order", o, "payment_mode") == "Bank Transfer"
-	t = cashier.session_as_dict(session)["totals"]
-	assert (t["cash"], t["upi"], t["other"]) == (grand, grand, grand * 2), t
+		# a cashier who pressed the wrong mode can move it to either
+		o, grand = bill()
+		pos.pay_order(o, "Cash")
+		pos.change_payment_mode(o, "QRIS")
+		pos.change_payment_mode(o, "Bank Transfer")
+		assert frappe.db.get_value("POS Order", o, "payment_mode") == "Bank Transfer"
+		t = cashier.session_as_dict(session)["totals"]
+		assert (t["cash"], t["upi"], t["other"]) == (grand, grand, grand * 2), t
 
 @check("type capacity: out of order and blocked rooms are not sold to an unassigned stay")
 def t_capacity_rooms_out_of_sale():
@@ -11928,7 +11945,8 @@ def t_pos_outlet_levy():
 	assert b2["taxable"] == 50000 and b2["grand_total"] == 60000, b2
 
 	# paid, the bill keeps its levy even when the outlet drops it afterwards
-	pos.pay_order(o, "Cash")
+	with _outlet_till(P6, outlet):
+		pos.pay_order(o, "Cash")
 	frappe.db.set_value("POS Outlet", outlet, "levy_percent", 0)
 	paid = frappe.get_doc("POS Order", o)
 	paid.save(ignore_permissions=True)
