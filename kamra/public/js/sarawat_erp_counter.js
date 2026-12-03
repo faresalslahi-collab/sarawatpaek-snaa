@@ -82,7 +82,18 @@
                     stop(entry.wrapper, wrongShift);
                     return;
                 }
-                return prepareNative.call(this, opening, ...args);
+                if (!entry) return prepareNative.call(this, opening, ...args);
+                // ERPNext 16's POS initialization requests this single flag synchronously before its
+                // first await. A counter cashier need not read the entire Stock Settings document.
+                const getValue = frappe.db.get_value;
+                frappe.db.get_value = function (doctype, name, field, ...rest) {
+                    if (doctype === 'Stock Settings' && name === undefined && field === 'allow_negative_stock' && !rest.length) {
+                        return Promise.resolve({message: {allow_negative_stock: entry.context.allow_negative_stock}});
+                    }
+                    return getValue.call(this, doctype, name, field, ...rest);
+                };
+                try { return prepareNative.call(this, opening, ...args); }
+                finally { frappe.db.get_value = getValue; }
             };
             $(document).off('frappe.ui.Dialog:shown.sarawatNativeCounter')
                 .on('frappe.ui.Dialog:shown.sarawatNativeCounter', () => {

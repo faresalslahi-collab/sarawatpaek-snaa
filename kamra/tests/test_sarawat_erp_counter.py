@@ -19,6 +19,7 @@ class AssignedCounterTest(TestCase):
         self.erp = Mock(check_opening_entry=Mock(return_value=[]))
         self.laundry = Mock(_scope=Mock(return_value={"company": "Local company", "profile": "Fixture laundry"}))
         self.db = Mock()
+        self.db.get_single_value.return_value = 0
         self.db.exists.side_effect = lambda dt, filters: dt == "POS Profile User" and filters == {
             "parent": self.profile.name, "parenttype": "POS Profile", "parentfield": "applicable_for_users", "user": self.user,
         }
@@ -39,8 +40,9 @@ class AssignedCounterTest(TestCase):
 
     def test_saved_grocery_scope_exposes_only_profile_company_and_tenders(self):
         self.assertEqual(counter.opening_context("grocery"), {
-            "allowed": True, "profile": "Fixture grocery", "company": "Local company", "modes": ["Till cash"],
+            "allowed": True, "profile": "Fixture grocery", "company": "Local company", "modes": ["Till cash"], "allow_negative_stock": False,
         })
+        self.db.get_single_value.assert_called_once_with("Stock Settings", "allow_negative_stock")
         self.erp.check_pos_profile_access.assert_called_once_with("Fixture grocery")
         self.erp.check_opening_entry.assert_called_once_with(self.user)
         self.assertEqual(counter.opening_context("laundry"), {"allowed": False})

@@ -41,4 +41,5 @@ def opening_context(counter: str):
     if any(row.pos_profile != profile.name or row.company != company for row in check_opening_entry(user)):
         return {"allowed": False, "different_opening": True}
     return {"allowed": True, "profile": profile.name, "company": company,
-            "modes": [row.mode_of_payment for row in profile.payments]}
+            "modes": [row.mode_of_payment for row in profile.payments],
+            "allow_negative_stock": bool(frappe.db.get_single_value("Stock Settings", "allow_negative_stock"))}
