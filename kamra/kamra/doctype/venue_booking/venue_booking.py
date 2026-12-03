@@ -61,6 +61,11 @@ SERVICE_CHARGE_TYPES = ("Menu", "Food & Beverage", "Alcohol", "Staffing")
 _FOOD_TYPES = ("Menu", "Food & Beverage")
 
 
+def _has_hours(start, end):
+	# MariaDB returns midnight as timedelta(0), a valid starting or ending time.
+	return start not in (None, "") and end not in (None, "")
+
+
 class VenueBooking(Document):
 	# ── the numbers everything else reads ────────────────────────────────
 
@@ -93,11 +98,11 @@ class VenueBooking(Document):
 		own hours - so "Saturday evening" is enough to book, and the diary
 		still knows when the doors open."""
 		if not self.session:
-			self.session = "Custom Hours" if self.start_time else "Evening"
+			self.session = "Custom Hours" if self.start_time not in (None, "") else "Evening"
 		hours = SESSION_HOURS.get(self.session)
 		if hours and self.session != "Custom Hours":
 			self.start_time, self.end_time = hours
-		elif self.session == "Custom Hours" and not (self.start_time and self.end_time):
+		elif self.session == "Custom Hours" and not _has_hours(self.start_time, self.end_time):
 			frappe.throw(_("Custom Hours needs a start and an end time - or "
 			              "pick a session."))
 
@@ -115,7 +120,7 @@ class VenueBooking(Document):
 	def _hours(self):
 		"""What a per-hour hall charge bills on. Spans midnight correctly -
 		a 20:00-01:00 reception is five hours, not minus nineteen."""
-		if not (self.start_time and self.end_time):
+		if not _has_hours(self.start_time, self.end_time):
 			self.billable_hours = 0
 			return
 		start = get_datetime(f"{self.event_date} {self.start_time}")
@@ -518,7 +523,7 @@ def overlapping(property: str, venue: str, event_date, end_date,
 	hours - run into this one, in this hall or any hall that shares a
 	physical piece of it."""
 	last_day = getdate(end_date or event_date)
-	if start_time and end_time and get_datetime(f"{last_day} {end_time}") <= get_datetime(f"{event_date} {start_time}"):
+	if _has_hours(start_time, end_time) and get_datetime(f"{last_day} {end_time}") <= get_datetime(f"{event_date} {start_time}"):
 		last_day += timedelta(days=1)
 	filters = {
 		"property": property,
@@ -536,11 +541,11 @@ def overlapping(property: str, venue: str, event_date, end_date,
 	out = []
 	for r in rows:
 		r_last = getdate(r.end_date or r.event_date)
-		if r.start_time and r.end_time and get_datetime(f"{r_last} {r.end_time}") <= get_datetime(f"{r.event_date} {r.start_time}"):
+		if _has_hours(r.start_time, r.end_time) and get_datetime(f"{r_last} {r.end_time}") <= get_datetime(f"{r.event_date} {r.start_time}"):
 			r_last += timedelta(days=1)
 		if r_last < getdate(event_date):
 			continue
-		if start_time and end_time and r.start_time and r.end_time:
+		if _has_hours(start_time, end_time) and _has_hours(r.start_time, r.end_time):
 			# both sides are hourly: only a real overlap counts, so two
 			# functions can share a hall morning and evening
 			if not _times_overlap(event_date, start_time, end_date, end_time,

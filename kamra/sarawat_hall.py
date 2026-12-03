@@ -165,9 +165,11 @@ def recover_booking(property: str, request_id: str):
 	"""Recover this operator's committed booking after a lost response."""
 	_require_profile()
 	key = _request_key("hall_booking", request_id)
+	# A browser can reload before a previously submitted booking finishes.
+	frappe.db.get_value("Property", property, "name", for_update=True)
 	booking = frappe.db.get_value("Agent Action Log",
 	                              {"name": key, "property": property, "actor": frappe.session.user,
-	                               "action_type": "hall_booking"}, "reference_name")
+	                               "action_type": "hall_booking"}, "reference_name", for_update=True)
 	return {"function": booking}
 
 
