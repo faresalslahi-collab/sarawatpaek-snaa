@@ -9,6 +9,14 @@ from kamra.localization import money_text
 
 
 class POSOrder(Document):
+	def before_insert(self):
+		# Direct laundry sales use the assigned ERPNext profile. Room laundry
+		# continues through Laundry Order and its guest folio.
+		from kamra.sarawat_retail import FINAL_SITE, retail_counters_only
+		if (frappe.local.site == FINAL_SITE and retail_counters_only(FINAL_SITE)
+				and frappe.db.get_value("POS Outlet", self.outlet, "outlet_name") == "المغسلة"):
+			frappe.throw(_("تُسجّل مبيعات المغسلة المباشرة في نقطة بيع المغسلة في ERPNext."), frappe.ValidationError)
+
 	def validate(self):
 		subtotal = 0.0
 		for it in self.items:

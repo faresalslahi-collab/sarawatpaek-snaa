@@ -19,7 +19,20 @@ export const retailActivities = {
   admission: "المجالس العامة والتذاكر",
 } as const
 
-export const groceryERPNext = "/desk/selling/point-of-sale"
+export type ERPDirectCounter = "grocery" | "laundry"
+
+export function erpCounterURL(activity?: string): string | null {
+  if (!import.meta.env.PROD || !sarawatRetail) return null
+  if (activity === "grocery") {
+    return finalRetail ? "/desk/selling/point-of-sale?sarawat_counter=grocery" : "/desk/selling/point-of-sale"
+  }
+  return activity === "laundry" && finalRetail ? "/desk/selling/point-of-sale?sarawat_counter=laundry" : null
+}
+
+export function erpCounterActivity(name: string): ERPDirectCounter | undefined {
+  if (name === retailActivities.grocery && erpCounterURL("grocery")) return "grocery"
+  if (name === retailActivities.laundry && erpCounterURL("laundry")) return "laundry"
+}
 
 export const counterHref = (name: string) => {
   const activity = Object.entries(retailActivities).find(([, title]) => title === name)?.[0]

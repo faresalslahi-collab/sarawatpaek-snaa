@@ -76,6 +76,8 @@ def whoami():
 	}
 	if user != "Guest":
 		out["can"] = my_permissions()
+		from kamra.sarawat_retail import assigned_erp_counter
+		out["erp_counter"] = assigned_erp_counter(user, out["roles"])
 	return out
 
 

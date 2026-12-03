@@ -3,6 +3,8 @@ captain confirms it is free (#640)."""
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 
 from kamra import pos
@@ -48,3 +50,23 @@ class ZeroPriceOrderTest(AuditTestCase):
 		out = pos.send_order(self.outlet, [{"menu_item": dosa, "qty": 1}],
 		                     property=PROP_A, table_no="T2")
 		self.assertGreater(out["order_total"], 0)
+
+
+class TestDirectLaundryCounter(AuditTestCase):
+	properties = (PROP_A,)
+
+	def test_erp_laundry_cannot_start_a_second_kamra_sale(self):
+		make_property(PROP_A, business_date=TODAY)
+		outlet = frappe.get_doc({
+			"doctype": "POS Outlet", "property": PROP_A,
+			"outlet_name": "المغسلة", "kot_mode": "No kitchen", "outlet_type": "Other",
+		}).insert(ignore_permissions=True)
+		item = frappe.get_doc({
+			"doctype": "Menu Item", "property": PROP_A, "outlet": outlet.name,
+			"item_name": "Test laundry service", "category": "Other", "price": 100, "available": 1,
+		}).insert(ignore_permissions=True)
+		with patch("kamra.sarawat_retail.FINAL_SITE", frappe.local.site), \
+				patch.dict(frappe.conf, {"kamra_sarawat_retail_enabled": 1}):
+			with self.assertRaisesRegex(frappe.ValidationError, "ERPNext"):
+				pos.create_order(outlet.name, [{"menu_item": item.name, "qty": 1}], property=PROP_A)
+		self.assertFalse(frappe.db.exists("POS Order", {"outlet": outlet.name}))
