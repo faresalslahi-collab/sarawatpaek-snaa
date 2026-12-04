@@ -1016,6 +1016,7 @@ export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) 
 
       {tab === "flash" && (
         <FlashPanel
+          ownerStatement={roles.includes("System Manager") && property === "فندق ومنتجع السروات بارك" && window.location.hostname === "sarawatpark-final.frappe.cloud"}
           d={flash}
           date={flashDate}
           setDate={setFlashDate}
@@ -1029,6 +1030,7 @@ export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) 
 }
 
 function FlashPanel(props: {
+  ownerStatement: boolean
   d: Flash | null
   date: string
   setDate: (v: string) => void
@@ -1037,13 +1039,20 @@ function FlashPanel(props: {
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const { d, date, setDate, from, setFrom, t } = props
-  if (!d) return <p className="py-10 text-center text-zinc-400">{t("Loading…")}</p>
+  if (!d) return <div className="py-10 text-center">
+    {props.ownerStatement && <a href="/sarawat_daily" className="text-emerald-800 underline">الكشف اليومي للتشغيل والتحصيل</a>}
+    <p className="text-zinc-400">{t("Loading…")}</p>
+  </div>
   const todayData = d.today
   const ranged = d.from_date !== d.date
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap justify-end gap-2 print:hidden">
+        {props.ownerStatement && (
+          <a className="rounded-lg bg-emerald-800 px-3 py-2 text-sm font-semibold text-white"
+            href={`/sarawat_daily?day=${encodeURIComponent(date)}`}>الكشف اليومي للتشغيل والتحصيل</a>
+        )}
         <input
           type="date"
           aria-label={t("From")}
