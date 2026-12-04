@@ -30,6 +30,7 @@ import {
   type AppNavItem,
 } from "./lib/apps"
 import ConnectedAppIcon from "./components/ConnectedAppIcon"
+import { CommandPalette } from "./components/CommandPalette"
 import {
   call,
   enabledModules,
@@ -53,13 +54,10 @@ import NotificationHost from "./components/NotificationHost"
 import NotificationBell from "./components/NotificationBell"
 
 
-// On-demand UI kept out of the entry chunk: the booking dialog opens on
-// request; the palette and help panel load right after the shell paints.
+// Booking loads on request. Global search registers keyboard shortcuts as
+// soon as the shell mounts and does not depend on the optional assistant.
 const BookingDialog = lazy(() =>
   import("./components/BookingDialog").then((m) => ({ default: m.BookingDialog })),
-)
-const CommandPalette = lazy(() =>
-  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
 )
 const HelpPanel = lazy(async () => {
   try {
@@ -805,10 +803,12 @@ export default function AppShell() {
 
       {/* Never float over the till / kitchen pass in focus mode. */}
       {!kiosk && (
-        <Suspense fallback={null}>
-          <HelpPanel />
+        <>
           <CommandPalette />
-        </Suspense>
+          <Suspense fallback={null}>
+            <HelpPanel />
+          </Suspense>
+        </>
       )}
 
       {booking && canBook && (
