@@ -18,7 +18,7 @@ import {
 } from "lucide-react"
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom"
 import UpdateNag from "./components/UpdateNag"
-import ErrorBoundary from "./components/ErrorBoundary"
+import ErrorBoundary, { isChunkError } from "./components/ErrorBoundary"
 import SetupNag from "./components/SetupNag"
 import { Avatar } from "./components/ui/avatar"
 import { Button } from "./components/ui/button"
@@ -31,6 +31,7 @@ import {
   type AppNavItem,
 } from "./lib/apps"
 import ConnectedAppIcon from "./components/ConnectedAppIcon"
+import { CommandPalette } from "./components/CommandPalette"
 import {
   call,
   enabledModules,
@@ -56,15 +57,21 @@ import AdminCashierPinDialog from "./components/AdminCashierPinDialog"
 import { useCashierAuth } from "./lib/cashierAuth"
 
 
-// On-demand UI kept out of the entry chunk: the booking dialog opens on
-// request; the palette and help panel load right after the shell paints.
+// Booking loads on request. Global search registers keyboard shortcuts as
+// soon as the shell mounts and does not depend on the optional assistant.
 const BookingDialog = lazy(() =>
   import("./components/BookingDialog").then((m) => ({ default: m.BookingDialog })),
 )
-const CommandPalette = lazy(() =>
-  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })),
-)
-const HelpPanel = lazy(() => import("./components/HelpPanel"))
+const HelpPanel = lazy(async () => {
+  try {
+    return await import("./components/HelpPanel")
+  } catch (error) {
+    if (!isChunkError(error)) throw error
+    // The assistant is optional. Keep the current booking and its draft open.
+    console.warn("[kamra] help panel could not load", error)
+    return { default: () => null }
+  }
+})
 
 export interface BookingInitial {
   room_type?: string
@@ -820,10 +827,12 @@ export default function AppShell() {
 
       {/* Never float over the till / kitchen pass in focus mode. */}
       {!kiosk && (
-        <Suspense fallback={null}>
-          <HelpPanel />
+        <>
           <CommandPalette />
-        </Suspense>
+          <Suspense fallback={null}>
+            <HelpPanel />
+          </Suspense>
+        </>
       )}
 
       {booking && canBook && (
