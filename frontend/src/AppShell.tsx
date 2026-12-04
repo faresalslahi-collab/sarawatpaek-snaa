@@ -5,6 +5,7 @@ import {
   IndianRupee,
   KeyRound,
   LayoutGrid,
+  LockKeyhole,
   LogOut,
   Menu,
   Moon,
@@ -52,6 +53,8 @@ import { getSiteInfo, versionLabel } from "./lib/siteInfo"
 import AlertSettings from "./components/AlertSettings"
 import NotificationHost from "./components/NotificationHost"
 import NotificationBell from "./components/NotificationBell"
+import AdminCashierPinDialog from "./components/AdminCashierPinDialog"
+import { useCashierAuth } from "./lib/cashierAuth"
 
 
 // Booking loads on request. Global search registers keyboard shortcuts as
@@ -134,6 +137,10 @@ function AccountMenu({
   const { t } = useT()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
+  const { isAdministrator } = useAuth()
+  const { status: pinStatus, refresh: refreshPinStatus } = useCashierAuth()
+  const [settingPin, setSettingPin] = useState(false)
+  const canEnroll = isAdministrator && pinStatus !== null && (!pinStatus.has_pin || pinStatus.must_reset)
   const [dark, setDark] = useState(() =>
     document.documentElement.classList.contains("dark"),
   )
@@ -237,6 +244,17 @@ function AccountMenu({
             <KeyRound className="size-4 shrink-0 text-zinc-500" aria-hidden />
             {t("Change password")}
           </button>
+          {canEnroll && (
+            <button
+              type="button"
+              role="menuitem"
+              className={itemCls}
+              onClick={() => { setOpen(false); setSettingPin(true) }}
+            >
+              <LockKeyhole className="size-4 shrink-0 text-zinc-500" aria-hidden />
+              {t("Set your cashier PIN")}
+            </button>
+          )}
           <div className="my-1 border-t border-zinc-100" />
           <button
             type="button"
@@ -251,6 +269,12 @@ function AccountMenu({
             {t("Sign out")}
           </button>
         </div>
+      )}
+      {isAdministrator && settingPin && (
+        <AdminCashierPinDialog
+          onClose={() => setSettingPin(false)}
+          onSaved={() => { setSettingPin(false); void refreshPinStatus() }}
+        />
       )}
     </div>
   )

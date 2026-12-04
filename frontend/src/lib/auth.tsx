@@ -21,6 +21,7 @@ type Status = "loading" | "anon" | "authed"
 interface AuthValue {
   status: Status
   user: string | null
+  isAdministrator: boolean
   roles: string[]
   erpCounter: ERPDirectCounter | null
   /** Frappe permission types per doctype (null = older server) */
@@ -42,6 +43,7 @@ export function useAuth(): AuthValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading")
   const [user, setUser] = useState<string | null>(null)
+  const [isAdministrator, setIsAdministrator] = useState(false)
   const [roles, setRoles] = useState<string[]>([])
   const [erpCounter, setERPCounter] = useState<ERPDirectCounter | null>(null)
   const [can, setCan] = useState<Can>(null)
@@ -59,11 +61,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           sessionStorage.setItem("kamra_session_ended", "1")
         setStatus("anon")
         setUser(null)
+        setIsAdministrator(false)
         setRoles([])
         setERPCounter(null)
       } else {
         setStatus("authed")
         setUser(w.full_name || w.user)
+        setIsAdministrator(w.user === "Administrator")
         setRoles(w.roles)
         setERPCounter(w.erp_counter ?? null)
         setCan(w.can ?? null)
@@ -79,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionStorage.setItem("kamra_session_ended", "1")
       setStatus("anon")
       setUser(null)
+      setIsAdministrator(false)
       setRoles([])
       setERPCounter(null)
     }
@@ -105,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await logout().catch(() => undefined)
     setStatus("anon")
     setUser(null)
+    setIsAdministrator(false)
     setRoles([])
     setERPCounter(null)
     navigate("/login", { replace: true })
@@ -117,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <AuthCtx.Provider value={{ status, user, roles, erpCounter, can, allowed, refresh, signOut }}>
+    <AuthCtx.Provider value={{ status, user, isAdministrator, roles, erpCounter, can, allowed, refresh, signOut }}>
       {children}
     </AuthCtx.Provider>
   )
