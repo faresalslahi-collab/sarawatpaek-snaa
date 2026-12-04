@@ -901,7 +901,13 @@ def quote(
 	check_out_time: str | None = None,
 	night_prices=None,
 	check_restrictions: bool = True,
+	reception_tariff: float = 0,
+	reception_discount_amount: float = 0,
 ) -> dict:
+	if reception_tariff:
+		from kamra.sarawat_reception_discount import validate_discount_amount
+		off = validate_discount_amount(reception_discount_amount, reception_tariff)
+		agreed_rate = _dec(reception_tariff) - off
 	# a stay for a company is priced on the plan the company negotiated,
 	# unless the caller named a plan of its own
 	company_plan = False
@@ -1403,4 +1409,10 @@ def quote(
 			"full_day": bool(day_use_meta.get("full_day")),
 			"description": day_use_meta.get("description"),
 		}
+	if reception_tariff:
+		out["reception_discount"] = {"tariff": float(reception_tariff),
+		                             "amount_per_night": float(reception_discount_amount),
+		                             "total": float(_dec(reception_discount_amount) * billable_nights)}
+		for night in out["nightly"]:
+			night["reception_discount_amount"] = float(reception_discount_amount)
 	return out
