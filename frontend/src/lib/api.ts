@@ -1,3 +1,4 @@
+import type { ReceptionDiscountPolicy } from "./receptionDiscount"
 // Thin client for Kamra's whitelisted API. Session-cookie auth via
 // Frappe's /api/method/login; unauthenticated calls surface as 401/403
 // and the shell shows the login screen.
@@ -457,6 +458,7 @@ export interface CalendarData {
 }
 
 export interface BookingOptions {
+  receptionist_discount_policy?: ReceptionDiscountPolicy | null
   room_types: {
     name: string
     room_type_name: string
@@ -476,6 +478,7 @@ export interface BookingOptions {
     name: string
     rate_plan_name: string
     code: string
+    billing_basis?: string
     is_default?: 0 | 1
   }[]
   companies: {
@@ -525,6 +528,7 @@ export interface Quote {
   over_capacity_total?: number
   pet_charge?: number
   discount: number
+  reception_discount?: { tariff: number; amount_per_night: number; total: number } | null
   /** long-stay discount already taken off room_total */
   long_stay?: { rule: string; min_nights: number; percent: number; amount: number } | null
   /** advance the stay's dates ask for: a season's %, else the property's */
@@ -597,6 +601,9 @@ export const getBookingOptions = () =>
   })
 
 export interface QuoteParams {
+  reception_discount_amount?: number
+  check_in_time?: string
+  check_out_time?: string
   room_type: string
   check_in_date: string
   check_out_date: string

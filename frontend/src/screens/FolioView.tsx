@@ -30,6 +30,7 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 interface InvoiceData {
+  booking_discount_only: boolean
   folio: {
     name: string
     property?: string
@@ -43,6 +44,7 @@ interface InvoiceData {
       charge_type: string
       description: string
       allowance_serial?: string | null
+      auto_posted?: number
       /** on a void's reversal line: the line it reverses (both stay on the bill) */
       reversal_of?: string | null
       void_reason?: string | null
@@ -1176,6 +1178,7 @@ export default function FolioView() {
                           {editable && (
                             <td className="relative whitespace-nowrap py-2 pl-3 text-right print:hidden">
                               {c.charge_type !== "Allowance" && !voided &&
+                                !(data.booking_discount_only && c.charge_type === "Room" && c.auto_posted) &&
                                 (voidFor === c.name ? (
                                   <span className="mr-1.5 inline-flex items-center gap-1">
                                     <input
@@ -1482,7 +1485,7 @@ export default function FolioView() {
                   setCharge({ ...charge, charge_type: e.target.value })
                 }
               >
-                {CHARGE_TYPES.map((ct) => (
+                {CHARGE_TYPES.filter((ct) => !data.booking_discount_only || ct !== "Discount").map((ct) => (
                   <option key={ct} value={ct}>{t(ct)}</option>
                 ))}
               </select>
@@ -1560,18 +1563,18 @@ export default function FolioView() {
               >
                 {t("Post")}
               </Button>
-              <FolioDiscount folio={folio.name} adjustCodes={adjustCodes} act={act}
+              {!data.booking_discount_only && <FolioDiscount folio={folio.name} adjustCodes={adjustCodes} act={act}
                 onPosted={(pending) => {
                   setAllowanceNote(pending
                     ? t("Sent to a manager. It goes on the bill once approved.")
                     : null)
                   setAllowanceKey((k) => k + 1)
-                }} />
+                }} />}
               <div className="mt-1 w-full border-t border-zinc-100 pt-3">
                 <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                  {t("Pass an allowance")}
+                  {t(data.booking_discount_only ? "Request a billing adjustment" : "Pass an allowance")}
                   <span className="ml-1.5 normal-case tracking-normal">
-                    {t("- write off part of the bill, with a reason")}
+                    {t(data.booking_discount_only ? "A manager reviews the reason and amount." : "- write off part of the bill, with a reason")}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
@@ -1660,7 +1663,7 @@ export default function FolioView() {
                       })
                     }
                   >
-                    {t("Allow")}
+                    {t(data.booking_discount_only ? "Send for approval" : "Allow")}
                   </Button>
                 </div>
                 {allowancePin !== null && (

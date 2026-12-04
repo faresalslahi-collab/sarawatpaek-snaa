@@ -82,6 +82,7 @@ interface Day {
   fnb_revenue: number
   other_revenue: number
   allowances: number
+  reception_discounts?: number
   total_revenue: number
   adr: number
   revpar: number
@@ -89,6 +90,7 @@ interface Day {
 }
 
 interface Flash {
+  show_reception_discounts?: boolean
   date: string
   from_date: string
   total_rooms: number
@@ -1091,6 +1093,11 @@ function FlashPanel(props: {
           })}
         />
       </div>
+      {d.show_reception_discounts && (
+        <p className="mb-4 text-sm text-zinc-700">
+          {t("Reception discounts included in room rates")}: {cur()}{inr(todayData?.reception_discounts ?? 0)}
+        </p>
+      )}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>

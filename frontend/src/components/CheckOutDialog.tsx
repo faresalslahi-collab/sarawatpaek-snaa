@@ -152,6 +152,7 @@ interface RefundAction {
 }
 
 export interface CheckoutContext {
+  booking_discount_only?: boolean
   reservation: {
     name: string
     status: string
@@ -1262,7 +1263,7 @@ export default function CheckOutDialog(props: {
                       </li>
                     ))}
                   </ul>
-                  {discountOn ? (
+                  {!ctx.booking_discount_only && (discountOn ? (
                     <div className="mb-3 rounded-lg border border-zinc-200 p-3">
                       <FolioDiscount folio={ctx.collect[0].folio}
                         act={async (fn) => {
@@ -1276,7 +1277,7 @@ export default function CheckOutDialog(props: {
                       onClick={() => setDiscountOn(true)}>
                       {t("Give a discount before collecting")}
                     </button>
-                  )}
+                  ))}
                   <div className="space-y-2">
                     {payLines.map((l, i) => (
                       <div key={l.id} className="grid grid-cols-[1fr_7rem_auto] items-end gap-2 sm:grid-cols-[10rem_8rem_1fr_auto]">

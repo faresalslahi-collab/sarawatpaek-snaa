@@ -11,7 +11,8 @@
   "gst_rate",
   "meal_amount",
   "demand_premium_pct",
-  "hand_price"
+  "hand_price",
+  "reception_discount_amount"
  ],
  "fields": [
   {
@@ -56,6 +57,13 @@
    "fieldtype": "Currency",
    "label": "Typed Price",
    "read_only": 1
+  },
+  {
+   "fieldname": "reception_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Reception Discount per Night",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "grid_page_length": 50,

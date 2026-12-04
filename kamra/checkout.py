@@ -650,7 +650,12 @@ def _checkout_context(reservation: str) -> dict:
 		             or bool(res.company) or city_total > EPS,
 	}
 
+	from kamra.sarawat_folio_discount import booking_discount_only
+	from kamra.sarawat_reception_discount import is_scoped_receptionist
+	restricted_discount = bool(collect and is_scoped_receptionist(res.property)
+	                           and booking_discount_only(frappe.get_doc("Folio", collect[0]["folio"])))
 	return {
+		"booking_discount_only": restricted_discount,
 		"reservation": {
 			"name": res.name, "status": res.status, "guest": res.guest,
 			"guest_name": res.guest_name, "company": res.company,
