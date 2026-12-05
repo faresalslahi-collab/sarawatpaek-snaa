@@ -59,6 +59,10 @@ jobs:
         run: npm run night-prices:check
         working-directory: frontend
 
+      - name: Check Sarawat reception and majlis discount boundaries
+        run: npm run reception-discount:check
+        working-directory: frontend
+
       - name: Check the figures printed on a POS bill add up
         run: npm run addup:check
         working-directory: frontend
@@ -200,6 +204,15 @@ jobs:
             # known bugs are pinned as expected failures and a few tests skip
             # by design, so OK may carry those counts
             grep -qE "^OK( \(((expected failures|skipped)=[0-9]+(, )?)+\))?$" "$m.out" || exit 1
+          done
+
+      - name: Run Sarawat reception discount and posting tests
+        run: |
+          set -o pipefail
+          cd frappe-bench
+          for m in test_sarawat_reception_discount test_reception_discount_posting; do
+            bench --site test.localhost run-tests --module kamra.tests.$m 2>&1 | tee "$m.out"
+            grep -qE "^OK( \\(((expected failures|skipped)=[0-9]+(, )?)+\\))?$" "$m.out" || exit 1
           done
 
       - name: Run front-desk persona journey
