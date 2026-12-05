@@ -159,8 +159,13 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		bill = frappe.get_doc("Folio", out["folio"])
 		charges = [row for row in bill.charges if row.charge_type == "Room"]
 		self.assertEqual(len(charges), 1)
-		self.assertEqual(float(charges[0].amount), 7500)
-		self.assertEqual(float(charges[0].reception_discount_amount), 2500)
+		charge = charges[0]
+		# Folio lines carry the net amount and tax rate separately.
+		self.assertAlmostEqual(float(charge.amount), quote["amount_before_tax"], places=5)
+		self.assertEqual(float(charge.gst_rate), quote["tax_percent"])
+		gross = float(charge.amount) * (1 + float(charge.gst_rate) / 100)
+		self.assertAlmostEqual(gross, quote["amount_after_tax"], places=5)
+		self.assertEqual(float(charge.reception_discount_amount), 2500)
 
 	def test_group_keeps_each_rooms_own_discount(self):
 		rooms = [{"room_type": self.types["DBL"], "reception_discount_amount": 1875},
