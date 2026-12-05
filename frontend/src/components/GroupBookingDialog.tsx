@@ -133,6 +133,7 @@ export default function GroupBookingDialog(props: {
     phone: "",
   })
   const [blocks, setBlocks] = useState<BlockRow[]>([])
+  const maySetGroupRate = !!options && !options.receptionist_discount_policy
   const [free, setFree] = useState<Record<string, number>>({})
   // rooming list: one slot per blocked room, keyed "<room type>#<n>"
   const [rooming, setRooming] = useState<Record<string, Guest>>({})
@@ -171,7 +172,7 @@ export default function GroupBookingDialog(props: {
     .map((b) => ({
       room_type: b.room_type,
       rooms_blocked: peak(b),
-      block_rate: Number(b.rate) || 0,
+      block_rate: maySetGroupRate ? Number(b.rate) || 0 : 0,
       nightly_counts: perNight(b) ? Object.fromEntries(nights.map((d) => [d, b.nightly?.[d] ?? 0])) : undefined,
     }))
   const blockKey = JSON.stringify([blockPayload, g.check_in_date, g.check_out_date])
@@ -525,7 +526,7 @@ export default function GroupBookingDialog(props: {
                       <input type="number" min={1} className={inputCls} value={b.count} disabled={!!perNight(b)}
                         onChange={(e) => setBlock(i, { count: Math.max(0, Number(e.target.value) || 0) })} />
                     </label>
-                    {more || b.rate ? (
+                    {maySetGroupRate && (more || b.rate) ? (
                       <label className="block">
                         <span className="mb-1 block text-xs text-zinc-500">{t("Group rate / night")}</span>
                         <input type="number" min={0} className={inputCls} value={b.rate} placeholder={t("Normal price")}
@@ -572,11 +573,12 @@ export default function GroupBookingDialog(props: {
                   setBlocks((bs) => [...bs, { room_type: options?.room_types[0]?.name ?? "", count: 1, rate: "", nightly: null }])}>
                   <Plus className="size-4" />{t("Add room type")}
                 </Button>
-                <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMore((m) => !m)}>
+                {(maySetGroupRate || nights.length > 1) && <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMore((m) => !m)}>
                   {more ? t("Fewer options")
+                    : !maySetGroupRate ? t("Rooms per night")
                     : nights.length > 1 ? t("More options: group rate, different rooms per night")
                       : t("More options: group rate")}
-                </button>
+                </button>}
               </div>
               <div className="rounded-lg bg-zinc-50 px-4 py-2 text-sm text-zinc-600">
                 {Object.entries(blockedByType).map(([rt, n]) => `${typeName(rt)}: ${n}`).join(" · ")}

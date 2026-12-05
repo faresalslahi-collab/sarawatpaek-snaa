@@ -1,9 +1,16 @@
-// The test site operates counters, not a restaurant. Keep the normal Kamra
-// profile on every other site until the production release is selected.
+// Switch the final site only when the server supplies its exact-site opt-in.
 const testHosts = new Set(["sarawatpark-test.nvi.frappe.cloud"])
 const host = typeof window === "undefined" ? "" : window.location.hostname
+const finalRetail = host === "sarawatpark-final.frappe.cloud" &&
+  (window as Window & { kamra_sarawat_retail?: boolean }).kamra_sarawat_retail === true
+export const sarawatHallRental = finalRetail
+
 export const sarawatRetail = testHosts.has(host) ||
+  finalRetail ||
   (import.meta.env.DEV && ["localhost", "127.0.0.1"].includes(host))
+
+export const isShishaCashier = (roles: string[]) =>
+  finalRetail && !roles.includes("Administrator") && !roles.includes("System Manager") && roles.includes("أمين صندوق شيش السروات")
 
 export const retailActivities = {
   grocery: "البقالة",
@@ -12,7 +19,20 @@ export const retailActivities = {
   admission: "المجالس العامة والتذاكر",
 } as const
 
-export const groceryERPNext = "/desk/selling/point-of-sale"
+export type ERPDirectCounter = "grocery" | "laundry"
+
+export function erpCounterURL(activity?: string): string | null {
+  if (!import.meta.env.PROD || !sarawatRetail) return null
+  if (activity === "grocery") {
+    return finalRetail ? "/desk/selling/point-of-sale?sarawat_counter=grocery" : "/desk/selling/point-of-sale"
+  }
+  return activity === "laundry" && finalRetail ? "/desk/selling/point-of-sale?sarawat_counter=laundry" : null
+}
+
+export function erpCounterActivity(name: string): ERPDirectCounter | undefined {
+  if (name === retailActivities.grocery && erpCounterURL("grocery")) return "grocery"
+  if (name === retailActivities.laundry && erpCounterURL("laundry")) return "laundry"
+}
 
 export const counterHref = (name: string) => {
   const activity = Object.entries(retailActivities).find(([, title]) => title === name)?.[0]

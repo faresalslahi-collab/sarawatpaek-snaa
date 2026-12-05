@@ -1,3 +1,4 @@
+import type { ReceptionDiscountPolicy } from "./receptionDiscount"
 // Thin client for Kamra's whitelisted API. Session-cookie auth via
 // Frappe's /api/method/login; unauthenticated calls surface as 401/403
 // and the shell shows the login screen.
@@ -374,6 +375,7 @@ export interface WhoAmI {
   user: string
   full_name: string
   roles: string[]
+  erp_counter?: "grocery" | "laundry" | null
   /** {doctype: [permission types]} from Frappe's role permissions
    *  (Role Permission Manager). Missing on an older server. */
   can?: Record<string, string[]>
@@ -456,6 +458,7 @@ export interface CalendarData {
 }
 
 export interface BookingOptions {
+  receptionist_discount_policy?: ReceptionDiscountPolicy | null
   room_types: {
     name: string
     room_type_name: string
@@ -475,6 +478,7 @@ export interface BookingOptions {
     name: string
     rate_plan_name: string
     code: string
+    billing_basis?: string
     is_default?: 0 | 1
   }[]
   companies: {
@@ -524,6 +528,7 @@ export interface Quote {
   over_capacity_total?: number
   pet_charge?: number
   discount: number
+  reception_discount?: { tariff: number; amount_per_night: number; total: number } | null
   /** long-stay discount already taken off room_total */
   long_stay?: { rule: string; min_nights: number; percent: number; amount: number } | null
   /** advance the stay's dates ask for: a season's %, else the property's */
@@ -596,6 +601,9 @@ export const getBookingOptions = () =>
   })
 
 export interface QuoteParams {
+  reception_discount_amount?: number
+  check_in_time?: string
+  check_out_time?: string
   room_type: string
   check_in_date: string
   check_out_date: string
@@ -1512,7 +1520,26 @@ const banquetCall = <T,>(method: string, params: Record<string, unknown> = {}) =
     ...params,
   })
 
+interface HallBookingResult {
+  function: string
+  status: FunctionStatus
+  grand_total: number
+  received: number
+  balance_due: number
+  receipt?: string
+}
+
 export const banquet = {
+  createHallBooking: (params: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.create_booking", { ...params, property: getCurrentProperty() }),
+  recoverHallBooking: (requestId: string) =>
+    call<{ function: string | null }>("kamra.sarawat_hall.recover_booking", { property: getCurrentProperty(), request_id: requestId }),
+  recordHallPayment: (fn: string, params: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.record_payment", { ...params, function: fn }),
+  confirmHallBooking: (fn: string) =>
+    call<HallBookingResult>("kamra.sarawat_hall.confirm_booking", { function: fn }),
+  updateHallBooking: (fn: string, fields: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.update_booking", { function: fn, ...fields }),
   catalogue: () => banquetCall<BanquetCatalogue>("banquet_catalogue"),
   saveMenu: (params: Record<string, unknown>) =>
     banquetCall<{ ok: boolean; name: string }>("save_banquet_menu", params),

@@ -79,6 +79,8 @@
   "discount_amount",
   "auto_price",
   "agreed_rate",
+  "reception_tariff",
+  "reception_discount_amount",
   "sb_notes",
   "special_requests",
   "sb_precheckin",
@@ -540,6 +542,20 @@
    "fieldtype": "Currency",
    "label": "Agreed Nightly Rate",
    "read_only": 1
+  },
+  {
+   "fieldname": "reception_tariff",
+   "fieldtype": "Currency",
+   "label": "Booked Reception Tariff",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reception_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Reception Discount per Night",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "default": "0",

@@ -34,7 +34,7 @@ import { useT, t as translate } from "../../lib/i18n"
 import { useLocale } from "../../lib/money"
 import { serverError } from "../../lib/resource"
 import { cn } from "../../lib/utils"
-import { sarawatRetail } from "../../lib/sarawatRetail"
+import { sarawatHallRental, sarawatRetail } from "../../lib/sarawatRetail"
 import { ModulesPage, StaffPage } from "./AccessPages"
 import { settingsSchema, setModuleEnabled, type SettingsSchema, type SettingsModule } from "./api"
 import {
@@ -165,8 +165,8 @@ export default function SettingsHub() {
   const searchRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(() => {
-    settingsSchema().then((s) => setSchema(sarawatRetail
-      ? { ...s, modules: s.modules.filter((m) => m.id !== "fnb") }
+    settingsSchema().then((s) => setSchema(sarawatRetail || sarawatHallRental
+      ? { ...s, modules: s.modules.filter((m) => !(sarawatRetail && m.id === "fnb") && !(sarawatHallRental && m.id === "events")) }
       : s)).catch((e) => setError(serverError(e)))
   }, [])
   useEffect(() => {

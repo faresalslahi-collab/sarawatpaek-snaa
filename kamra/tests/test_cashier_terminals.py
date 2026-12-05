@@ -74,6 +74,46 @@ class DefaultTillUnchangedTestCase(TillTestCase):
 		self.assertEqual(len(board["tills"][0]["sessions"]), 1)
 
 
+class NamedTillRequiredTestCase(TillTestCase):
+	CONFIG = {"kamra_named_cashier_terminal_property": PROP_A}
+
+	def test_opt_in_rejects_default_and_accepts_a_named_till(self):
+		terminal = self.terminal("Named reception")
+		self.as_user(self.ONE)
+		with patch.dict(frappe.conf, self.CONFIG):
+			self.assertTrue(cashier.current_session(PROP_A)["named_terminal_required"])
+			self.assertFalse(any(t["is_default"] for t in cashier.tills_board(PROP_A)["tills"]))
+			with self.assertRaises(frappe.ValidationError):
+				cashier.open_session(PROP_A)
+			with self.assertRaises(frappe.ValidationError):
+				cashier.open_session(PROP_A, terminal="Named reception")
+			choices = cashier.my_till(PROP_A)["opening_terminals"]
+			self.assertIn(terminal, {row["name"] for row in choices})
+			session = cashier.open_session(PROP_A, cashier_terminal=terminal)
+			self.assertEqual(session["cashier_terminal"], terminal)
+			other = cashier.open_session(PROP_B)
+			self.assertFalse(other.get("cashier_terminal"))
+
+	def test_direct_insert_cannot_open_a_default_after_opt_in(self):
+		self.as_user(self.ONE)
+		legacy = cashier.open_session(PROP_A)
+		self.as_user("Administrator")
+		copy = frappe.copy_doc(frappe.get_doc("Cashier Session", legacy["name"]))
+		with patch.dict(frappe.conf, self.CONFIG):
+			with self.assertRaises(frappe.ValidationError):
+				copy.insert(ignore_permissions=True)
+
+	def test_legacy_default_can_still_be_seen_and_closed(self):
+		self.as_user(self.ONE)
+		legacy = cashier.open_session(PROP_A, 100)
+		with patch.dict(frappe.conf, self.CONFIG):
+			board = cashier.tills_board(PROP_A)
+			self.assertTrue(any(t["is_default"] for t in board["tills"]))
+			cashier.close_session(legacy["name"], counted_cash=100)
+			self.assertEqual(frappe.db.get_value("Cashier Session", legacy["name"], "status"), "Closed")
+			self.assertFalse(any(t["is_default"] for t in cashier.tills_board(PROP_A)["tills"]))
+
+
 class TerminalSessionsTestCase(TillTestCase):
 
 	def test_a_terminal_has_one_open_session(self):

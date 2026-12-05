@@ -28,7 +28,7 @@ import { addUp } from "../lib/addUp"
 import { useT, t as translate } from "../lib/i18n"
 import { docsUrl } from "../components/InfoTip"
 import { cardArgs } from "../lib/cardNetwork"
-import { counterHref, counterTitle, groceryERPNext, retailCounter, sarawatRetail } from "../lib/sarawatRetail"
+import { counterHref, counterTitle, erpCounterActivity, retailCounter, sarawatRetail } from "../lib/sarawatRetail"
 
 
 interface MenuItem {
@@ -351,10 +351,9 @@ export default function POS({ activity }: { activity?: string }) {
         // never override a choice made while the list was loading
         let saved = ""
         try { saved = localStorage.getItem(OUTLET_KEY) || "" } catch { /* private mode */ }
-        const active = sarawatRetail && import.meta.env.PROD
-          ? o.filter((x) => x.outlet_name !== counterTitle("grocery")) : o
-        if (!active.length && o.some((x) => x.outlet_name === counterTitle("grocery"))) {
-          window.location.assign(groceryERPNext)
+        const active = o.filter(x => !erpCounterActivity(x.outlet_name))
+        if (!active.length && o.length === 1) {
+          navigate(counterHref(o[0].outlet_name), { replace: true })
           return
         }
         setOutlet((cur) => active.some((x) => x.name === cur) ? cur
@@ -1292,15 +1291,7 @@ export default function POS({ activity }: { activity?: string }) {
     </>
   )
 
-  if (sarawatRetail && !outletDoc) return (
-    <p className="py-10 text-center text-sm text-zinc-600" role="status">
-      {error || t(countersLoading ? "Loading…" : "No sales counters are assigned to you.")}
-    </p>
-  )
-
-  return (
-    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-3", floorOn && "bg-zinc-50 p-3")}>
-      {outlets.length > 1 && !activity && (
+  const outletPicker = outlets.length > 1 && !activity && (
         <nav className="flex shrink-0 flex-wrap gap-2" aria-label={t("Point of Sale")}>
           {outlets.map(activity => {
             const Icon = activityIcons.get(activity.outlet_name) ?? Receipt
@@ -1313,7 +1304,16 @@ export default function POS({ activity }: { activity?: string }) {
             )
           })}
         </nav>
-      )}
+  )
+  if (sarawatRetail && !outletDoc) return outletPicker || (
+    <p className="py-10 text-center text-sm text-zinc-600" role="status">
+      {error || t(countersLoading ? "Loading…" : "No sales counters are assigned to you.")}
+    </p>
+  )
+
+  return (
+    <div ref={rootRef} className={cn("flex h-full min-h-0 flex-col gap-3", floorOn && "bg-zinc-50 p-3")}>
+      {outletPicker}
       {direct && <div data-testid="direct-sale-mode"
         className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-brand-800">
         <DirectIcon className="size-5" aria-hidden />

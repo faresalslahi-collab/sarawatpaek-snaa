@@ -85,7 +85,7 @@ import { hasPerm, type Can } from "./can"
 const EOD_KEYWORDS = ["End of day", "EOD", "Close the day", "Roll the date"]
 
 /** Shared tile treatment for switcher and launcher. One quiet system, not a rainbow. */
-import { sarawatRetail } from "./sarawatRetail"
+import { sarawatHallRental, sarawatRetail } from "./sarawatRetail"
 
 export const APP_TILE =
   "border border-zinc-200 bg-zinc-50 text-zinc-700"
@@ -245,11 +245,14 @@ export const APPS: AppDef[] = [
     name: sarawatRetail ? "Wedding Hall" : "Banquets & Groups",
     icon: CalendarRange,
     tint: APP_TILE,
-    description: sarawatRetail
+    description: sarawatHallRental ? "Hall bookings" : sarawatRetail
       ? "Hall bookings, quotations and events."
       : "Function prospecting, quotations and event orders - plus room blocks and pickup.",
     roles: ["Front Desk", "Revenue Manager", "Hotel Admin", "System Manager", "Administrator"],
-    items: [
+    items: sarawatHallRental ? [
+      { to: "/banquet", label: "Hall bookings", icon: CalendarRange },
+      { to: "/banquet-month", label: "Month Availability", icon: CalendarDays },
+    ] : [
       { to: "/banquet", label: sarawatRetail ? "Hall bookings" : "Banquets", icon: CalendarRange },
       { to: "/banquet-month", label: "Month Availability", icon: CalendarRange },
       { to: "/banquet-diary", label: "Function Diary", icon: CalendarDays },

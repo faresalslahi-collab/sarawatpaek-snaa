@@ -549,6 +549,7 @@ def post_room_night(reservation, date, folios=None) -> bool:
 			gst_rate = _nightly_gst(reservation, date)
 			desc = (f"Room {room_no} · {reservation.room_type.split('-')[-1]}"
 			        + (" · day use" if getattr(reservation, "is_day_use", 0) else ""))
+		night = locked_night(reservation, date)
 		_append_charge(folios, reservation, "Room", {
 			"posting_date": date,
 			"charge_type": "Room",
@@ -557,6 +558,8 @@ def post_room_night(reservation, date, folios=None) -> bool:
 			"qty": 1,
 			"rate": night_rate,
 			"amount": night_rate,
+			# What reception took off the posted night. Its rate already includes it.
+			"reception_discount_amount": night.get("reception_discount_amount") if night else 0,
 			"gst_rate": gst_rate,
 			"auto_posted": 1,
 		})
@@ -708,6 +711,7 @@ def post_rate_lines(reservation, lines: list) -> None:
 			"qty": 1,
 			"rate": line["amount"],
 			"amount": line["amount"],
+			"reception_discount_amount": line.get("reception_discount_amount", 0),
 			"gst_rate": line["gst_rate"],
 			"auto_posted": 1,
 		})
@@ -846,6 +850,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			"qty": row.qty,
 			"rate": row.rate,
 			"amount": row.amount,
+			"reception_discount_amount": row.get("reception_discount_amount"),
 			"gst_rate": row.gst_rate,
 			"auto_posted": row.auto_posted,
 			"is_alcohol": row.get("is_alcohol"),
@@ -906,6 +911,9 @@ def split_charge(from_folio: str, charge_row: str, to_folio: str,
 	if row.get("is_alcohol") and dst.folio_type in ("Company", "Group"):
 		frappe.throw("Alcohol cannot be billed to a company folio.")
 
+	discount = Decimal(str(row.get("reception_discount_amount") or 0))
+	moved_discount = (discount * part / base).quantize(Decimal("0.01"))
+	row.reception_discount_amount = float(discount - moved_discount)
 	remainder = (base - part) * sign
 	part *= sign
 	row.amount = float(remainder)
@@ -921,6 +929,7 @@ def split_charge(from_folio: str, charge_row: str, to_folio: str,
 		"qty": 1,
 		"rate": float(part),
 		"amount": float(part),
+		"reception_discount_amount": float(moved_discount),
 		"gst_rate": row.gst_rate,
 		"auto_posted": row.auto_posted,
 		"is_alcohol": row.get("is_alcohol"),
@@ -1207,6 +1216,10 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "") -> dict:
 	row = next((c for c in folio.charges if c.name == charge_row), None)
 	if not row:
 		frappe.throw("That charge line is not on this folio.")
+	if row.charge_type == "Room" and row.auto_posted:
+		from kamra.sarawat_folio_discount import booking_discount_only
+		if booking_discount_only(folio, row.get("reservation")):
+			frappe.throw(frappe._("Ask a manager to reverse a posted room night."), frappe.PermissionError)
 	if row.get("reversal_of"):
 		frappe.throw("This line reverses a void and can't be voided. Post the "
 		             "charge again if it was right.")
@@ -1230,6 +1243,7 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "") -> dict:
 		"qty": row.qty,
 		"rate": -float(row.rate or 0),
 		"amount": -float(row.amount or 0),
+		"reception_discount_amount": -float(row.get("reception_discount_amount") or 0),
 		"gst_rate": row.gst_rate,
 		"auto_posted": row.auto_posted,
 		"is_alcohol": row.get("is_alcohol"),

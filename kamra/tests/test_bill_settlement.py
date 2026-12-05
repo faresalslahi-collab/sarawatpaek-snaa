@@ -26,6 +26,7 @@ from kamra.tests.audit_fixtures import (
 	make_reservation,
 	make_room,
 	make_room_type,
+	open_outlet_till,
 )
 
 DEFAULT = "Room and F&B (liquor to guest)"
@@ -148,6 +149,7 @@ class BillSettlementTestCase(AuditTestCase):
 				"doctype": "POS Outlet", "property": PROP_A,
 				"outlet_name": "UT Settle Cafe", "outlet_type": "Restaurant",
 				"gst_rate": 5}).insert(ignore_permissions=True).name
+		open_outlet_till(PROP_A, self.outlet)
 		self.dish = frappe.db.get_value(
 			"Menu Item", {"outlet": self.outlet, "item_name": "UT Thali"})
 		if not self.dish:
@@ -202,8 +204,6 @@ class BillSettlementTestCase(AuditTestCase):
 		self.assertEqual(self.status(o), "Delivered")
 
 	def test_wrong_payment_mode_can_be_corrected_while_the_till_is_open(self):
-		from kamra import cashier
-		cashier.open_session(PROP_A, 0)
 		o = self.order(table_no="T3b")
 		pos.pay_order(o, "Card")
 		out = pos.change_payment_mode(o, "Cash", "pressed Card by mistake")
@@ -274,8 +274,6 @@ class BillSettlementTestCase(AuditTestCase):
 		                       sum(r["amount"] for r in full["rows"] if r["state"] == "paid"), 2)
 
 	def test_payment_mode_stays_once_the_till_is_closed(self):
-		from kamra import cashier
-		cashier.open_session(PROP_A, 0)
 		o = self.order(table_no="T3c")
 		pos.pay_order(o, "Card")
 		sess = frappe.db.get_value("Cashier Transaction", {"pos_order": o}, "session")

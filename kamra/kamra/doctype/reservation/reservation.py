@@ -392,6 +392,8 @@ class Reservation(Document):
 		self.validate_villa_lockout()
 		self.validate_type_capacity()
 		self.validate_cancellation_path()
+		from kamra.sarawat_reception_discount import prepare_reservation
+		prepare_reservation(self)
 		self.apply_negotiated_rate_plan()
 		self.keep_hand_set_nights()
 		self.apply_pricing()
@@ -647,6 +649,9 @@ class Reservation(Document):
 		# same rule: only when set, so existing rate-lock keys stay put
 		if flt(self.get("agreed_rate")) > 0:
 			inputs["agreed_rate"] = flt(self.get("agreed_rate"))
+		if flt(self.get("reception_tariff")) > 0:
+			inputs["reception_tariff"] = flt(self.reception_tariff)
+			inputs["reception_discount_amount"] = flt(self.reception_discount_amount)
 		# nights the desk priced by hand: only when there are some, so every
 		# other booking's rate-lock key stays the same
 		hand = self.hand_set_prices()
@@ -758,15 +763,22 @@ class Reservation(Document):
 		self.tax_amount = q["tax_amount"]
 		self.amount_after_tax = q["amount_after_tax"]
 		self.discount_amount = q["discount"]
+		# Nights already on a folio may retain their earlier charge and discount.
+		d_base, d_tax = self.set_night_rates(q)
 		# Persist immutable quote snapshot (ADR-008).
 		if hasattr(self, "quote_snapshot"):
 			import json
 			snap = dict(q)
+			if "reception_discount" in q:
+				nightly_discounts = {str(r.stay_date): flt(r.get("reception_discount_amount"))
+				                     for r in self.night_rates}
+				snap["reception_discount"] = {**q["reception_discount"], "total": sum(nightly_discounts.values())}
+				snap["nightly"] = [{**n, "reception_discount_amount": nightly_discounts[n["date"]]}
+				                  for n in q["nightly"]]
 			snap["idempotency_key"] = getattr(self, "idempotency_key", None)
 			self.quote_snapshot = json.dumps(snap, default=str)
 		# nights already charged keep what the folio holds for them (or
 		# get their adjustment lines): the totals follow the same nights
-		d_base, d_tax = self.set_night_rates(q)
 		if d_base or d_tax:
 			self.amount_before_tax = round(flt(self.amount_before_tax) + d_base, 2)
 			self.tax_amount = round(flt(self.tax_amount) + d_tax, 2)
@@ -825,6 +837,7 @@ class Reservation(Document):
 				"demand_premium_pct": float(n.get("demand_premium_pct") or 0),
 				# what the desk typed for the night (0: Kamra priced it)
 				"hand_price": float(n.get("typed_price") or 0),
+				"reception_discount_amount": float(n.get("reception_discount_amount") or 0),
 			})
 		return rows
 
@@ -869,6 +882,8 @@ class Reservation(Document):
 				booked[str(r.stay_date)] = r
 		if not charged and not booked:
 			return out
+		booked_discounts = {str(r.stay_date): flt(r.get("reception_discount_amount"))
+		                    for r in self.get("night_rates") or []}
 		from kamra.settings import get_setting
 		policy = get_setting(self.property, "charged_night_rate_change")
 		out["policy"] = policy
@@ -900,9 +915,11 @@ class Reservation(Document):
 			elif changed and correct:
 				out["lines"] += [
 					{"night": night, "folio": c["folio"], "amount": -base,
+					 "reception_discount_amount": -booked_discounts.get(night, 0),
 					 "gst_rate": gst,
 					 "description": f"Rate correction: night of {night} reversed at {base:{money}}"},
 					{"night": night, "folio": c["folio"], "amount": round(new, digits),
+					 "reception_discount_amount": row.get("reception_discount_amount", 0),
 					 "gst_rate": new_gst,
 					 "description": f"Rate correction: night of {night} at {new:{money}}"},
 				]
@@ -910,6 +927,7 @@ class Reservation(Document):
 			elif changed and policy == "Credit the difference" and new < base:
 				out["lines"].append(
 					{"night": night, "folio": c["folio"],
+					 "reception_discount_amount": row.get("reception_discount_amount", 0) - booked_discounts.get(night, 0),
 					 "amount": round(new - base, digits), "gst_rate": gst,
 					 "description": f"Rate change: night of {night} {base:{money}} to {new:{money}}"})
 				action = "credited"
@@ -925,6 +943,8 @@ class Reservation(Document):
 				out["nights"].append({"date": night, "charged": c["base"],
 				                      "new": round(new, digits), "action": action})
 			row["rate"], row["gst_rate"] = round(base, digits), gst
+			if b or action in ("kept", "same"):
+				row["reception_discount_amount"] = booked_discounts.get(night, 0)
 		out["base"], out["tax"] = round(out["base"], 2), round(out["tax"], 2)
 		return out
 

@@ -35,6 +35,13 @@ def d(offset: int) -> str:
 	return str(add_days(TODAY, offset))
 
 
+def open_outlet_till(prop: str, outlet: str):
+	"""Open a named till for the current cashier within the test savepoint."""
+	from kamra import cashier
+	terminal = cashier.save_terminal(prop, f"{outlet} till", kind="Restaurant", outlet=outlet)
+	cashier.open_session(prop, opening_float=0, cashier_terminal=terminal["name"])
+
+
 def ensure_role(role: str) -> None:
 	if not frappe.db.exists("Role", role):
 		frappe.get_doc({"doctype": "Role", "role_name": role,

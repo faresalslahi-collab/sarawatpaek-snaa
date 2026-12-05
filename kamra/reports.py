@@ -45,7 +45,8 @@ def _day_stats(property: str, date: str, total_rooms: int) -> dict:
 		        THEN fc.amount ELSE 0 END), 0) AS other_revenue,
 		  -- a credit to the guest, not a revenue stream: its own figure
 		  COALESCE(SUM(CASE WHEN fc.charge_type = 'Allowance'
-		        THEN fc.amount ELSE 0 END), 0) AS allowances
+		        THEN fc.amount ELSE 0 END), 0) AS allowances,
+		  COALESCE(SUM(fc.reception_discount_amount), 0) AS reception_discounts
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
 		WHERE f.property = %(p)s AND fc.posting_date = %(d)s
@@ -94,6 +95,8 @@ def _day_stats(property: str, date: str, total_rooms: int) -> dict:
 		"fnb_revenue": fnb,
 		"other_revenue": other,
 		"allowances": allowances,
+		# Informational only: posted room revenue already reflects this concession.
+		"reception_discounts": float(row.reception_discounts or 0),
 		"total_revenue": total_rev,
 		"adr": round(rev / sold, 0) if sold else 0,
 		"revpar": round(rev / total_rooms, 0) if total_rooms else 0,
@@ -200,6 +203,7 @@ def manager_flash(property: str, date: str | None = None,
 	movement, collections by mode, and the 7-day outlook. With from_date,
 	the day figures, trend, movement and collections cover from_date..date."""
 	from kamra.business_date import report_range_end
+	from kamra.sarawat_reception_discount import is_scoped_property
 
 	date = date or nowdate()
 	start = from_date or date
@@ -233,6 +237,7 @@ def manager_flash(property: str, date: str | None = None,
 	return {
 		"date": str(date), "from_date": str(start), "total_rooms": total_rooms,
 		"available_rooms": days[-1]["available_rooms"],
+		"show_reception_discounts": is_scoped_property(property),
 		"today": days[-1] if len(days) == 1 else _sum_days(days, total_rooms),
 		"mtd": _sum_days(month, total_rooms), "movement": movement,
 		"collections": collections,
@@ -345,7 +350,8 @@ def _sum_days(days: list[dict], total_rooms: int) -> dict:
 	        "adr": round(tot["room_revenue"] / tot["rooms_sold"], 0) if tot["rooms_sold"] else 0,
 	        "revpar": round(tot["room_revenue"] / n, 0) if n else 0,
 	        "revpax": round(tot["total_revenue"] / tot["pax"], 0) if tot["pax"] else 0,
-	        "allowances": sum(d["allowances"] for d in days)}
+	        "allowances": sum(d["allowances"] for d in days),
+	        "reception_discounts": sum(d["reception_discounts"] for d in days)}
 
 
 def range_stats(property: str, start, end, total_rooms: int) -> dict:

@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom"
 
 import { isNetworkError, logout, whoami } from "./api"
 import { hasPerm, type Can } from "./can"
+import type { ERPDirectCounter } from "./sarawatRetail"
 
 // Single source of auth truth for the app. Any component reads it via useAuth();
 // route guards (RequireAuth) redirect based on it, so the URL always reflects
@@ -22,6 +23,7 @@ interface AuthValue {
   user: string | null
   isAdministrator: boolean
   roles: string[]
+  erpCounter: ERPDirectCounter | null
   /** Frappe permission types per doctype (null = older server) */
   can: Can
   /** May this user do `ptype` on `doctype`? Role list = fallback only. */
@@ -43,6 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<string | null>(null)
   const [isAdministrator, setIsAdministrator] = useState(false)
   const [roles, setRoles] = useState<string[]>([])
+  const [erpCounter, setERPCounter] = useState<ERPDirectCounter | null>(null)
   const [can, setCan] = useState<Can>(null)
   const navigate = useNavigate()
   const statusRef = useRef<Status>("loading")
@@ -60,11 +63,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null)
         setIsAdministrator(false)
         setRoles([])
+        setERPCounter(null)
       } else {
         setStatus("authed")
         setUser(w.full_name || w.user)
         setIsAdministrator(w.user === "Administrator")
         setRoles(w.roles)
+        setERPCounter(w.erp_counter ?? null)
         setCan(w.can ?? null)
       }
     } catch (e) {
@@ -80,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null)
       setIsAdministrator(false)
       setRoles([])
+      setERPCounter(null)
     }
   }, [])
 
@@ -106,6 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
     setIsAdministrator(false)
     setRoles([])
+    setERPCounter(null)
     navigate("/login", { replace: true })
   }, [navigate])
 
@@ -116,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   return (
-    <AuthCtx.Provider value={{ status, user, isAdministrator, roles, can, allowed, refresh, signOut }}>
+    <AuthCtx.Provider value={{ status, user, isAdministrator, roles, erpCounter, can, allowed, refresh, signOut }}>
       {children}
     </AuthCtx.Provider>
   )

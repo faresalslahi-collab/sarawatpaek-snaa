@@ -19,6 +19,7 @@
   "qty",
   "rate",
   "amount",
+  "reception_discount_amount",
   "gst_rate",
   "gst_amount",
   "total",
@@ -114,6 +115,14 @@
    "in_list_view": 1,
    "label": "Amount",
    "reqd": 1
+  },
+  {
+   "fieldname": "reception_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Reception Discount Included in Room Rate",
+   "read_only": 1,
+   "hidden": 1,
+   "default": "0"
   },
   {
    "fieldname": "gst_rate",

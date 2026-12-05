@@ -76,6 +76,8 @@ def whoami():
 	}
 	if user != "Guest":
 		out["can"] = my_permissions()
+		from kamra.sarawat_retail import assigned_erp_counter
+		out["erp_counter"] = assigned_erp_counter(user, out["roles"])
 	return out
 
 
@@ -1583,6 +1585,10 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 	calls this directly."""
 	_refuse_opening_balance(charge_type)
 	doc = frappe.get_doc("Folio", folio)
+	if charge_type in ("Room", "Discount", "Allowance"):
+		from kamra.sarawat_folio_discount import booking_discount_only
+		if booking_discount_only(doc, reservation):
+			frappe.throw(_("The room rate and its discount are set on the booking. For a billing adjustment, request an allowance."), frappe.PermissionError)
 	if doc.status == "Closed":
 		frappe.throw("Folio is closed.")
 	if int(is_alcohol or 0) and doc.folio_type in ("Company", "Group"):
@@ -1710,9 +1716,26 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		# the till, so reports agree and the drawer count stays home cash
 		mode = "Foreign Cash"
 	# Native receivables settle through the Cashier Transaction after_insert hook.
-	# Its optional-till / administrator bypass cannot record a folio-only payment.
-	native_receipt = (
-		frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
+	# No administrator/service-account shortcut may bypass the till on an enrolled stay.
+	native_individual_stay = False
+	if (frappe.local.site == "sarawatpark-final.frappe.cloud"
+		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
+		and frappe.conf.get("kamra_native_room_cutover")
+		and doc.property == frappe.conf.get("kamra_finance_property")
+		and doc.folio_type == "Guest"):
+		from kamra_erpnext_integration.folio_binding import (
+			cutover_excludes_reservation, for_folio, immediate_stay_policy,
+		)
+		native_individual_stay = bool(immediate_stay_policy(doc.property)
+			and not cutover_excludes_reservation(doc.property, doc.reservation))
+		if native_individual_stay and not for_folio(doc):
+			frappe.throw(_("The stay needs an approved accounting customer before collecting."))
+		if native_individual_stay and kind == "Payment" and not doc.charges:
+			frappe.throw(_("No charges have been posted yet. Record an advance instead."))
+	native_receipt = native_individual_stay or (
+		(frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
+		 or (frappe.local.site == "sarawatpark-final.frappe.cloud"
+		     and frappe.conf.get("kamra_sarawat_grocery_room_enabled") == 1))
 		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
 		and doc.property == frappe.conf.get("kamra_finance_property")
 		and any(row.get("source_pos_order") for row in doc.charges)
@@ -1726,6 +1749,11 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		if len(tills) != 1:
 			frappe.throw(_("Open exactly one front desk till before recording a linked room payment."))
 		sess = tills[0]
+		if native_individual_stay:
+			cashier = frappe.db.get_value("Cashier Session", sess, "cashier")
+			mapped = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("cashiers") or {}
+			if not mapped.get(cashier):
+				frappe.throw(_("Open your mapped front desk till before collecting."))
 	else:
 		try:
 			sess = require_open_session(doc.property)
@@ -1808,6 +1836,10 @@ def _prepare_native_checkout_collection(reservation, payments, pin) -> bool:
 	assert_property_access(stay.property)
 	if stay.property != frappe.conf.get("kamra_finance_property"):
 		return False
+	if frappe.conf.get("kamra_native_room_cutover"):
+		from kamra_erpnext_integration.folio_binding import cutover_excludes_reservation
+		if cutover_excludes_reservation(stay.property, stay):
+			return False  # Legacy stays keep the standard Kamra collection flow.
 
 	bindings = frappe.conf.get("kamra_finance_approved_folios") or {}
 	company = frappe.conf.get("kamra_finance_company")
@@ -3061,9 +3093,11 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	if not amount:
 		frappe.throw(_("Allowance amount is required."))
 	text = _allowance_reason(reason_code, reason)
-	if _allowance_needs_approval(doc.property, amount, reason_code):
+	from kamra.sarawat_folio_discount import booking_discount_only
+	desk_request = booking_discount_only(doc)
+	if desk_request or _allowance_needs_approval(doc.property, amount, reason_code):
 		from kamra.credit import _is_agent
-		if _is_agent() or not _may_approve_allowance(doc.property):
+		if desk_request or _is_agent() or not _may_approve_allowance(doc.property):
 			req = frappe.get_doc({
 				"doctype": "Allowance Request", "property": doc.property,
 				"folio": doc.name, "reservation": doc.reservation,
@@ -3191,7 +3225,10 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	line the desk only asks and a manager approves. preview=1 returns the
 	lines without posting."""
 	from kamra.localization import money_text
+	from kamra.sarawat_folio_discount import booking_discount_only
 	doc = frappe.get_doc("Folio", folio)
+	if booking_discount_only(doc):
+		frappe.throw(_("The room rate and its discount are set on the booking. For a billing adjustment, request an allowance."), frappe.PermissionError)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - give the discount on the guest's "
 		               "open folio, or cancel the invoice first."))
@@ -3664,8 +3701,10 @@ def folio_invoice(folio: str):
 		"transaction_code": p.get("transaction_code"),
 		"gl_code": p.get("gl_code"), "refund_of": p.get("refund_of"),
 	} for p in doc.payments]
+	from kamra.sarawat_folio_discount import booking_discount_only
 	return {
 		"folio": doc.as_dict(),
+		"booking_discount_only": booking_discount_only(doc),
 		"lines": lines,
 		"payments": payments,
 		"statement": _folio_statement(lines, payments),
@@ -4187,14 +4226,30 @@ def _property_scope():
 
 @frappe.whitelist()
 def my_properties():
-	"""Properties the current user may work with. frappe.get_list applies
-	User Permissions, so a property-restricted user sees only theirs."""
+	"""Return the assigned properties for the signed-in user's app shell."""
+	from kamra.sarawat_retail import FINAL_SITE
+	from kamra.sarawat_shisha_shift import ROLE
+	if (frappe.local.site == FINAL_SITE and frappe.session.user not in ("Administrator", "Guest")
+			and ROLE in frappe.get_roles()):
+		return _shisha_cashier_property()
 	return frappe.get_list(
 		"Property",
 		filters={"disabled": 0},
 		fields=["name", "property_name", "city"],
 		order_by="property_name asc",
 	)
+
+
+@require_perm("Cashier Session", "use_pin")
+def _shisha_cashier_property():
+	"""Give the restricted cashier the display fields for their active till's property."""
+	from kamra.sarawat_shisha_shift import assigned_shisha_till
+	till = assigned_shisha_till()
+	row = frappe.db.get_value("Property", {"name": till.property, "disabled": 0},
+		["name", "property_name", "city"], as_dict=True)
+	if not row:
+		frappe.throw(_("This sales counter is not available to your account."), frappe.PermissionError)
+	return [row]
 
 
 def _stay_balances(names: list) -> dict:
@@ -4953,7 +5008,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             ota_ref: str | None = None,
             ota_total: float = 0,
             ota_commission_pct: float | None = None,
-            night_prices=None):
+            night_prices=None, reception_discount_amount=None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -5020,7 +5075,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		blacklist_override_reason=blacklist_override_reason,
 		credit_override_reason=credit_override_reason,
 		booked_via=booked_via, ota_ref=ota_ref, ota_total=ota_total,
-		ota_commission_pct=ota_commission_pct, night_prices=night_prices)
+		ota_commission_pct=ota_commission_pct, night_prices=night_prices,
+		reception_discount_amount=reception_discount_amount)
 	reservation = booked["reservation"]
 	folio_filter = {"reservation": reservation, "folio_type": "Guest"}
 
@@ -6740,6 +6796,7 @@ def _price_stay_nights(res, night_prices) -> tuple[dict, dict]:
 	for d, price in typed.items():
 		rows[d].hand_price = float(price)
 	res.auto_price = 0
+	res.reception_tariff = res.reception_discount_amount = 0
 	return typed, before
 
 
@@ -6853,6 +6910,18 @@ def _move_price(res, new_type: str | None, rate_mode: str,
 	if rate_mode not in ("destination", "source", "custom"):
 		frappe.throw(_("Unknown rate option: {0}").format(rate_mode))
 	changes = {} if not new_type or new_type == res.room_type else {"room_type": new_type}
+	from kamra.sarawat_reception_discount import booking_terms, is_eligible_room, is_scoped_receptionist
+	if changes and is_scoped_receptionist(res.property) and (
+			is_eligible_room(res.property, new_type) or res.get("reception_tariff")):
+		if rate_mode != "destination":
+			frappe.throw(_("عند تغيير نوع الغرفة، تُطبّق تعرفة النوع الجديد."))
+		changes.update(reception_tariff=0, reception_discount_amount=0)
+		changes.update(booking_terms(
+			res.property, new_type, res.check_in_date, res.check_out_date,
+			rate_plan=res.get("rate_plan"), voucher=res.get("voucher"),
+			company=res.get("company"), group_booking=res.get("group_booking")))
+	elif res.get("reception_tariff") and (rate_mode == "custom" or (changes and rate_mode == "destination")):
+		changes.update(reception_tariff=0, reception_discount_amount=0)
 	if rate_mode == "source":
 		pv = _reprice_preview(res, **changes)
 		pv.update(new_amount=pv["current_amount"], difference=0.0,
@@ -6891,6 +6960,21 @@ def _reprice_preview(res, **changes) -> dict:
 	whose price inputs do not change keeps its locked nightly rates."""
 	current = float(res.amount_after_tax or 0)
 	old_key = res.get("rate_lock_key")
+	if "check_in_date" in changes or "check_out_date" in changes:
+		from kamra.sarawat_reception_discount import booking_terms, is_eligible_room, is_scoped_receptionist
+		first = changes.get("check_in_date") or res.check_in_date
+		last = changes.get("check_out_date") or res.check_out_date
+		old_overnight = getdate(res.check_in_date) < getdate(res.check_out_date)
+		if (getdate(first) <= getdate(last) and (getdate(first) < getdate(last)) != old_overnight
+				and is_scoped_receptionist(res.property) and is_eligible_room(res.property, res.room_type)):
+			if res.status != "Confirmed":
+				frappe.throw(_("يمكن تغيير نوع الإقامة بين الاستخدام النهاري والمبيت قبل تسجيل الوصول."))
+			changes["is_day_use"] = int(getdate(first) == getdate(last))
+			terms = booking_terms(res.property, res.room_type, first, last,
+			                      rate_plan=res.get("rate_plan"), voucher=res.get("voucher"),
+			                      company=res.get("company"), group_booking=res.get("group_booking"))
+			changes.update(reception_tariff=0, reception_discount_amount=0)
+			changes.update(terms)
 	for k, v in changes.items():
 		res.set(k, v)
 	out = {"current_amount": current, "new_amount": current,
@@ -7203,15 +7287,17 @@ def set_late_arrival(reservation: str, late_arrival: int = 1,
 def booking_options(property: str):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
+	from kamra.sarawat_reception_discount import policy_options
+	rooms = frappe.get_all(
+		"Room Type", filters={"property": property, "disabled": 0},
+		fields=["name", "room_type_code", "room_type_name", "base_price",
+		        "adults_capacity", "children_capacity", "max_total_occupants",
+		        "room_category", "max_extra_beds"],
+		order_by="base_price asc, room_type_name asc",
+	)
 	return {
-		"room_types": frappe.get_all(
-			"Room Type", filters={"property": property, "disabled": 0},
-			fields=["name", "room_type_code", "room_type_name", "base_price",
-			        "adults_capacity", "children_capacity", "max_total_occupants",
-			        "room_category", "max_extra_beds"],
-			# cheapest first; name breaks ties so the dialog default is stable (#549)
-			order_by="base_price asc, room_type_name asc",
-		),
+		"room_types": rooms,
+		"receptionist_discount_policy": policy_options(property, rooms),
 		"meal_plans": frappe.get_all(
 			"Meal Plan", filters={"property": property, "disabled": 0},
 			fields=["name", "code", "label", "price_per_adult", "is_default"],
@@ -7219,7 +7305,7 @@ def booking_options(property: str):
 		),
 		"rate_plans": frappe.get_all(
 			"Rate Plan", filters={"property": property, "disabled": 0},
-			fields=["name", "rate_plan_name", "code", "is_default"],
+			fields=["name", "rate_plan_name", "code", "is_default", "billing_basis"],
 		),
 		"companies": frappe.get_all(
 			"Corporate Account", filters={"disabled": 0},
@@ -7308,7 +7394,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
               company: str | None = None,
               check_in_time: str | None = None,
               check_out_time: str | None = None,
-              night_prices=None):
+              night_prices=None, reception_discount_amount=None):
 	"""Price a stay. With a company and no rate plan, the company's
 	negotiated plan applies - the same plan create_booking stores.
 	check_in_time / check_out_time price an hourly or block day-use plan.
@@ -7327,6 +7413,10 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	room_type = resolve_room_type(property, room_type)
 	meal_plan = resolve_meal_plan(property, meal_plan)
 	rate_plan = resolve_rate_plan(property, rate_plan)
+	from kamra.sarawat_reception_discount import booking_terms
+	reception = booking_terms(property, room_type, check_in_date, check_out_date, reception_discount_amount,
+	                          night_prices=night_prices, rate_plan=rate_plan, voucher=voucher_code,
+	                          company=company)
 	typed = _check_night_prices(
 		property, room_type, check_in_date, check_out_date, night_prices,
 		voucher_code=voucher_code, rate_plan=rate_plan, company=company)
@@ -7337,7 +7427,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	          pets=int(pets or 0), company=company or None,
 	          check_in_time=check_in_time or None,
 	          check_out_time=check_out_time or None,
-	          night_prices=[{"date": d, "price": str(p)} for d, p in typed.items()])
+	          night_prices=[{"date": d, "price": str(p)} for d, p in typed.items()], **reception)
 	if isinstance(q, dict):
 		q["cancellation"] = cancellation_outlook(
 			property, room_type, check_in_date, check_out_date)
@@ -7708,7 +7798,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
                    ota_commission_pct: float | None = None,
                    marketing_consent: int = 0,
                    market_segment: str | None = None,
-                   night_prices=None):
+                   night_prices=None, reception_discount_amount=None):
 	"""One-call booking: attach to an existing guest profile when given,
 	else reuse a profile whose phone and full name both match (a
 	blacklisted phone always resolves to its profile) / create one.
@@ -7756,6 +7846,10 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	meal_plan = resolve_meal_plan(property, meal_plan)
 	rate_plan = resolve_rate_plan(property, rate_plan)
 	# refused here, before the guest or any inventory is touched
+	from kamra.sarawat_reception_discount import booking_terms
+	reception = booking_terms(property, room_type, check_in_date, check_out_date, reception_discount_amount,
+	                          night_prices=night_prices, rate_plan=rate_plan, voucher=voucher_code,
+	                          company=company, group_booking=group_booking, ota_total=ota_total)
 	typed = _check_night_prices(
 		property, room_type, check_in_date, check_out_date, night_prices,
 		voucher_code=voucher_code, rate_plan=rate_plan, company=company,
@@ -7905,6 +7999,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 		"auto_price": 1,
 		"idempotency_key": key,
 		"hold_expires_on": hold_expires_on or None,
+		**reception,
 	})
 	if int(waitlist or 0):
 		doc.status = "Waitlist"
@@ -8046,6 +8141,9 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 				guest = _guest_for_row(guest_name, phone, property)
 			payload = doc.as_dict()
 			payload.pop("name", None)
+			if reception:
+				# Regenerate derived nights in the fresh insert after rollback.
+				payload.pop("night_rates", None)
 			payload["guest"] = guest
 			doc = frappe.get_doc(payload)
 	if via:
@@ -8060,7 +8158,9 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 		reference_name=doc.name,
 		property=property,
 		minutes_saved=8 if source == "AI Agent" else 0,
-		rationale=f"Booked {room_type} {check_in_date}→{check_out_date} for {guest_name}",
+		rationale=(f"Booked {room_type} {check_in_date}→{check_out_date} for {guest_name}"
+		           + (f" · Reception discount {reception['reception_discount_amount']:g} / "
+		              f"{reception['reception_tariff']:g} YER per night" if reception else "")),
 		channel=channel or ("API" if source == "AI Agent" else "Desk"),
 	)
 	if cint(marketing_consent):
@@ -8194,11 +8294,20 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 	# Nights a room was priced by hand are checked for every room before the
 	# group is made: a refusal must stop the booking, not show up later as a
 	# room skipped from the group.
-	for spec in lines:
+	from kamra.booking_refs import resolve_room_type
+	from kamra.sarawat_reception_discount import booking_terms, is_scoped_receptionist
+	scoped_desk = is_scoped_receptionist(property)
+	for spec in rooms:
+		if int(spec.get("count", 1)) <= 0:
+			continue
+		if not (scoped_desk or spec.get("reception_discount_amount") or spec.get("night_prices")):
+			continue
+		rt = resolve_room_type(property, spec["room_type"])
+		booking_terms(property, rt, check_in_date, check_out_date, spec.get("reception_discount_amount"),
+		              night_prices=spec.get("night_prices"), rate_plan=rate_plan, company=company,
+		              ota_total=total)
 		if spec.get("night_prices"):
-			from kamra.booking_refs import resolve_room_type
 			from kamra.pricing import quote as price_quote
-			rt = resolve_room_type(property, spec["room_type"])
 			typed = _check_night_prices(
 				property, rt, check_in_date, check_out_date,
 				spec["night_prices"], rate_plan=rate_plan, company=company,
@@ -8243,6 +8352,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				ota_total=share,
 				ota_commission_pct=ota_commission_pct,
 				night_prices=spec.get("night_prices"),
+				reception_discount_amount=spec.get("reception_discount_amount"),
 				stay_details=stay_details,
 			)
 			created.append(res["reservation"])
