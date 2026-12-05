@@ -1,4 +1,5 @@
 export interface ReceptionDiscountPolicy {
+  daily_majlis?: string[]
   min_percent: number
   max_percent: number
   tariffs: Record<string, number>
