@@ -24,4 +24,13 @@ for (const [type, min, max] of [["suite", 5000, 10000], ["deluxe", 2500, 5000], 
 assert.equal(receptionDiscount({ ...policy, tariffs: { unpriced: 0 } }, "unpriced").valid, false)
 assert.equal(receptionDiscount(policy, "majlis", "800"), null)
 assert.equal(receptionDiscount(null, "suite", "8000"), null)
+const majlisTariffs = {"PMJ-A":10000,"PMJ-B":8000,"PMJ-C":15000,"VMJ-A":15000,"VMJ-B":30000,"VMJ-C":80000,"VMJ-G":40000}
+const majlisPolicy = {...policy, tariffs: majlisTariffs, daily_majlis: Object.keys(majlisTariffs)}
+for (const [code, tariff] of Object.entries(majlisTariffs)) {
+  const min = tariff * 0.125, max = tariff * 0.25
+  assert.equal(receptionDiscount(majlisPolicy, code, null).amount, 0)
+  for (const amount of [min, max]) assert.equal(receptionDiscount(majlisPolicy, code, String(amount)).valid, true)
+  for (const amount of [min-1,max+1,min+0.5]) assert.equal(receptionDiscount(majlisPolicy, code, String(amount)).valid, false)
+}
+for (const code of ["705","808","wedding","DBL"]) assert.equal(receptionDiscount(majlisPolicy, code, "1000"), null)
 console.log("reception-discount-check: ok")

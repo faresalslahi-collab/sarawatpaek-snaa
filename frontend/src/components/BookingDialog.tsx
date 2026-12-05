@@ -191,14 +191,18 @@ export function BookingDialog(props: {
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>([])
-  const policy = dayUse ? null : options?.receptionist_discount_policy
+  const basePolicy = options?.receptionist_discount_policy
+  const policy = dayUse && basePolicy
+    ? { ...basePolicy, tariffs: Object.fromEntries(Object.entries(basePolicy.tariffs)
+        .filter(([roomType]) => basePolicy.daily_majlis?.includes(roomType))) }
+    : basePolicy
   const discount = receptionDiscount(policy, form.room_type, form.discountDraft)
   const tariffs = options?.receptionist_discount_policy?.tariffs
   const restricted = !!tariffs && (Object.hasOwn(tariffs, form.room_type) ||
     moreRooms.some((r) => Object.hasOwn(tariffs, r.room_type)))
   const customPricesAllowed = !!options && !restricted
   const plans = (options?.rate_plans ?? []).filter((plan) =>
-    customPricesAllowed || (dayUse && (plan.billing_basis === "Hourly" || plan.billing_basis === "Block")))
+    customPricesAllowed || (dayUse && !basePolicy?.daily_majlis?.includes(form.room_type) && (plan.billing_basis === "Hourly" || plan.billing_basis === "Block")))
   const ratePlan = plans.some((plan) => plan.name === form.rate_plan) ? form.rate_plan : undefined
   const voucher = customPricesAllowed ? form.voucher_code || undefined : undefined
   const hasInvalidDiscount = discount?.valid === false || moreRooms.some((r) =>
