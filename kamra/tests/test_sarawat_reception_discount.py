@@ -7,7 +7,8 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, nowdate
 
-from kamra import api, sarawat_reception_discount as policy
+from kamra import api, folio
+from kamra import sarawat_reception_discount as policy
 from kamra.tests.audit_fixtures import AuditTestCase, ensure_user, make_property, make_room, make_room_type
 
 
@@ -133,6 +134,33 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		# Converting an in-house stay would also change the night already in service.
 		with self.assertRaises(frappe.ValidationError):
 			api.amend_stay_preview(stay.name, nowdate(), nowdate())
+
+	def test_daily_majlis_walk_in_posts_the_locked_discount_once(self):
+		today = nowdate()
+		room_type = make_room_type(self.property_name, code="PMJ-A", base_price=10_000)
+		room = make_room(self.property_name, room_type, "PMJ-A-101")
+		slot = {"check_in_time": "12:00", "check_out_time": "16:00"}
+		request = {"property": self.property_name, "room_type": room_type,
+		           "check_out_date": today, **slot}
+		allowed = api.booking_options(self.property_name)["receptionist_discount_policy"]
+		self.assertIn(room_type, allowed["daily_majlis"])
+		quote = api.get_quote(**request, check_in_date=today, reception_discount_amount=2500)
+		self.assertEqual(quote["amount_after_tax"], 7500)
+		self.assertEqual(quote["reception_discount"]["total"], 2500)
+		with self.assertRaises(frappe.ValidationError):
+			api.get_quote(**request, check_in_date=today, reception_discount_amount=2501)
+
+		out = api.walk_in(**request, room=room, guest_name="UT Daily Majlis", reception_discount_amount=2500)
+		stay = frappe.get_doc("Reservation", out["reservation"])
+		self.assertEqual(stay.status, "Checked In")
+		self.assertEqual(float(stay.amount_after_tax), 7500)
+		folio.post_remaining_nights(stay)
+		self.assertEqual(folio.post_remaining_nights(stay), 0)
+		bill = frappe.get_doc("Folio", out["folio"])
+		charges = [row for row in bill.charges if row.charge_type == "Room"]
+		self.assertEqual(len(charges), 1)
+		self.assertEqual(float(charges[0].amount), 7500)
+		self.assertEqual(float(charges[0].reception_discount_amount), 2500)
 
 	def test_group_keeps_each_rooms_own_discount(self):
 		rooms = [{"room_type": self.types["DBL"], "reception_discount_amount": 1875},

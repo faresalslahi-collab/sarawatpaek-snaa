@@ -3153,6 +3153,7 @@
   "API key / token": "مفتاح API / الرمز",
   "API secret": "سر API",
   "App settings > Basic. Required: inbound messages are signature-checked with it - stored encrypted": "إعدادات التطبيق > الأساسية. مطلوب: يتم التحقق من توقيع الرسائل الواردة به، ويُخزَّن مشفرًا",
+  "Applied to the bill": "مطبّق على الفاتورة",
   "Applied oldest bill first": "طُبّق على أقدم فاتورة أولًا",
   "Applied to a new function; each can be changed on the function.": "تُطبَّق على المناسبات الجديدة، ويمكن تغييرها في كل مناسبة.",
   "Applied to the folios you picked": "طُبِّق على الفواتير التي اخترتها",

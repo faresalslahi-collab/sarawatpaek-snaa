@@ -67,6 +67,8 @@ new Function("require", "exports", output)((name) => {
   // The default site has no property-specific wording overrides.
   if (name === "./sarawatRetail") return { retailLabel: () => undefined }
   if (name === "./locales") return { dictionaryFor: (key) => dictionaries[key] ?? {} }
+  // This suite exercises the ordinary dictionary path, outside a Sarawat host.
+  if (name === "./sarawatRetail") return { retailLabel: () => undefined }
   throw new Error(`Unexpected translator import: ${name}`)
 }, api)
 assert.equal(api.t("Phone"), "Phone")
@@ -84,6 +86,7 @@ const content = { message: "React content" }
 assert.equal(api.t(content), content)
 language = "ar"
 assert.equal(api.t("Phone"), "الهاتف")
+assert.equal(api.t("Applied to the bill"), "مطبّق على الفاتورة")
 language = "pt"
 assert.equal(api.t("Phone"), "Telefone")
 assert.equal(api.tn(2, "{n} night", "{n} nights"), "2 noites")
