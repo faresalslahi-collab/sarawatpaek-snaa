@@ -11,6 +11,8 @@ from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
 
 PROPERTY = "فندق ومنتجع السروات بارك"
 ROOM_CODES = frozenset({"DBL", "TWN", "TRP", "DLUX", "MSUT", "LSUT"})
+MAJLIS_CODES = frozenset({"PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G"})
+DAILY_TARIFF_CODES = ROOM_CODES | MAJLIS_CODES
 MIN_PERCENT = Decimal("12.5")
 MAX_PERCENT = Decimal("25")
 
@@ -34,7 +36,7 @@ def is_eligible_room(property, room_type):
 	if property != PROPERTY or not room_type:
 		return False
 	code = frappe.db.get_value("Room Type", {"name": room_type, "property": property}, "room_type_code")
-	return code in ROOM_CODES
+	return code in DAILY_TARIFF_CODES
 
 
 def policy_options(property, rooms):
@@ -42,7 +44,7 @@ def policy_options(property, rooms):
 		return None
 	return {
 		"min_percent": float(MIN_PERCENT), "max_percent": float(MAX_PERCENT),
-		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in ROOM_CODES},
+		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in DAILY_TARIFF_CODES},
 	}
 
 
