@@ -49,6 +49,7 @@ interface Outlet {
   gst_rate: number
   auto_kot?: 0 | 1
   kot_mode?: string
+  fixed_admission_prices?: boolean
   /** the outlet's levy (a service charge), added to every bill after discount */
   levy_label?: string | null
   levy_percent?: number | null
@@ -247,6 +248,7 @@ export default function POS({ activity }: { activity?: string }) {
   const [outlet, setOutlet] = useState("")
   const outletDoc = outlets.find((o) => o.name === outlet)
   const direct = outletDoc?.kot_mode === "No kitchen"
+  const fixedAdmissionPrices = !!outletDoc?.fixed_admission_prices
   const usesKitchen = !!outletDoc && !direct
   const grocery = sarawatRetail && outletDoc?.outlet_name === counterTitle("grocery")
   const DirectIcon = activityIcons.get(outletDoc?.outlet_name ?? "") ?? Receipt
@@ -602,7 +604,7 @@ export default function POS({ activity }: { activity?: string }) {
     setCart((c) => c.map((l) => l.key === key ? { ...l, instructions: v } : l))
 
   const newSubtotal = cart.reduce((s, l) => s + l.qty * unitOf(l), 0)
-  const disc = Math.min(Number(discount) || 0, selected ? Number.MAX_SAFE_INTEGER : newSubtotal)
+  const disc = fixedAdmissionPrices ? 0 : Math.min(Number(discount) || 0, selected ? Number.MAX_SAFE_INTEGER : newSubtotal)
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true); setError(null)
@@ -813,7 +815,7 @@ export default function POS({ activity }: { activity?: string }) {
   }
   /** The Complimentary tender: authorize the NC, then close the bill at zero. */
   async function settleNc() {
-    if (!selected) return
+    if (!selected || fixedAdmissionPrices) return
     await act(async () => {
       await call("kamra.pos.mark_nc", {
         order: selected, authorized_by: ncBy, note: ncNote, undo: 0,
@@ -854,7 +856,7 @@ export default function POS({ activity }: { activity?: string }) {
   }
 
   async function saveNc(undo = false) {
-    if (!selected) return
+    if (!selected || (fixedAdmissionPrices && !undo)) return
     await act(async () => {
       await call("kamra.pos.mark_nc", {
         order: selected, authorized_by: ncBy, note: ncNote, undo: undo ? 1 : 0,
@@ -864,6 +866,7 @@ export default function POS({ activity }: { activity?: string }) {
     })
   }
   async function applyDiscount() {
+    if (fixedAdmissionPrices) return
     if (!selected) { setDiscOpen(false); return } // new bill: applied at create
     await act(async () => {
       await call("kamra.pos.apply_discount", { order: selected, amount: Number(discount) || 0, reason: "" })
@@ -1941,7 +1944,11 @@ export default function POS({ activity }: { activity?: string }) {
             <div className="mb-2 flex items-end justify-between gap-2">
               <div className="min-w-0 text-[11px] leading-snug text-zinc-500">
                 <div>{t("Subtotal")} {cur()}{fmtAmount(fig.subtotal - fig.discount)}{levyAmt ? <> · {levyLabel} {cur()}{fmtAmount(fig.levy)}</> : null}{gstAmt ? <> · {loc.tax_label} {cur()}{fmtAmount(fig.taxes[0])}</> : null}{showRounding ? <> · {t("Rounding")} {cur()}{fmtAmount(fig.rounding)}</> : null}</div>
-                {discOpen ? (
+                {fixedAdmissionPrices ? (
+                  selected && detail && detail.discount_amount > 0 ? (
+                    <span>{t("Discount")}: −{cur()}{fmtAmount(detail.discount_amount)}</span>
+                  ) : null
+                ) : discOpen ? (
                   <span className="mt-1 flex items-center gap-1">
                     <input autoFocus className={inputCls + " !w-24 !py-0.5 text-xs"} placeholder={translate(`${cur()}`)} inputMode="numeric"
                       value={discount} onChange={(e) => setDiscount(e.target.value)}
@@ -1964,7 +1971,7 @@ export default function POS({ activity }: { activity?: string }) {
               </div>
             </div>
 
-            {ncOpen && selected && (
+            {!fixedAdmissionPrices && ncOpen && selected && (
               <div className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
                 <p className="mb-1 text-xs font-medium text-amber-800">{t("Complimentary (no charge) - who authorized?")}</p>
                 <div className="flex gap-1">
@@ -2012,12 +2019,14 @@ export default function POS({ activity }: { activity?: string }) {
                       className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-40">
                       <Scissors className="size-4 text-zinc-500" />{t("Split")}
                     </button>
-                    <button type="button"
-                      disabled={busy || !selected || !detail || detail.status === "Delivered"}
-                      onClick={() => { setBillMenuOpen(false); detail?.nc ? saveNc(true) : setNcOpen(true) }}
-                      className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-amber-800 hover:bg-amber-50 disabled:opacity-40">
-                      <Gift className="size-4" />{detail?.nc ? t("Undo NC") : t("Complimentary")}
-                    </button>
+                    {(!fixedAdmissionPrices || detail?.nc) && (
+                      <button type="button"
+                        disabled={busy || !selected || !detail || detail.status === "Delivered"}
+                        onClick={() => { setBillMenuOpen(false); detail?.nc ? saveNc(true) : setNcOpen(true) }}
+                        className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-amber-800 hover:bg-amber-50 disabled:opacity-40">
+                        <Gift className="size-4" />{detail?.nc ? t("Undo NC") : t("Complimentary")}
+                      </button>
+                    )}
                     <button type="button" disabled={busy || !!selected || cart.length === 0}
                       onClick={() => { setBillMenuOpen(false); hold() }}
                       className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-40">
@@ -2092,6 +2101,7 @@ export default function POS({ activity }: { activity?: string }) {
           postRoom={postRoom}
           onPostRoom={setPostRoom}
           onLoadRooms={loadRooms}
+          allowComplimentary={!fixedAdmissionPrices}
           sheetNc={sheetNc}
           ncBy={ncBy}
           ncNote={ncNote}

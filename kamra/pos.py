@@ -19,7 +19,7 @@ from frappe import _
 from frappe.utils import cint
 
 from kamra.authz import allowed_pos_records, assert_record_access, require_perm, strict_pos_property
-from kamra.sarawat_retail import retail_counters_only, is_retail_counter
+from kamra.sarawat_retail import admission_counter_has_fixed_prices, retail_counters_only, is_retail_counter
 
 POS_ROLES = ("Front Desk", "Finance", "F&B Manager", "Kamra Agent")
 # Menus written before coursing existed have no course; they behave as mains.
@@ -60,6 +60,8 @@ def outlets(property: str):
 		rows = [row for row in rows if is_retail_counter(row.outlet_name, row.kot_mode)]
 	for r in rows:
 		r["auto_kot"] = 1 if _auto_kot(property, r.kot_mode) else 0
+		r["fixed_admission_prices"] = admission_counter_has_fixed_prices(
+			r.name, r.outlet_name, r.kot_mode, property)
 	return rows
 
 

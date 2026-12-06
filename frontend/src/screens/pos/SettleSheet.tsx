@@ -38,6 +38,7 @@ export default function SettleSheet({
   postRoom,
   onPostRoom,
   onLoadRooms,
+  allowComplimentary = true,
   sheetNc,
   ncBy,
   ncNote,
@@ -62,6 +63,7 @@ export default function SettleSheet({
   postRoom: string
   onPostRoom: (room: string) => void
   onLoadRooms: () => void
+  allowComplimentary?: boolean
   sheetNc: boolean
   ncBy: string
   ncNote: string
@@ -216,7 +218,7 @@ export default function SettleSheet({
               <Gift className="size-5" />
               {t("Close complimentary bill")} · {zeroLabel}
             </Button>
-          ) : sheetNc ? (
+          ) : allowComplimentary && sheetNc ? (
             <div className="space-y-3">
               <p className="text-sm font-medium text-amber-800">
                 {t("Complimentary (no charge) - who authorized?")}
@@ -378,15 +380,17 @@ export default function SettleSheet({
                 </div>
               )}
 
-              <Button
-                variant="outline"
-                className="h-11 w-full text-amber-700"
-                disabled={busy}
-                onClick={() => onSheetNc(true)}
-              >
-                <Gift className="size-4" />
-                {t("Complimentary")} · {zeroLabel}
-              </Button>
+              {allowComplimentary && (
+                <Button
+                  variant="outline"
+                  className="h-11 w-full text-amber-700"
+                  disabled={busy}
+                  onClick={() => onSheetNc(true)}
+                >
+                  <Gift className="size-4" />
+                  {t("Complimentary")} · {zeroLabel}
+                </Button>
+              )}
             </>
           )}
         </div>
