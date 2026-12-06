@@ -140,6 +140,14 @@ class NamedTillRequiredTestCase(TillTestCase):
 				cashier.open_session(PROP_A, cashier_terminal=other)
 			self.assertFalse(frappe.db.exists("Cashier Session", {"cashier_terminal": other}))
 
+			for name, outlet in ((in_house["name"], None), (admission["name"], self.outlet)):
+				self.assertEqual(cashier.record_cashier_txn(
+					PROP_A, "Payment", "Cash", 10, session=name, outlet=outlet), name)
+				persisted = frappe.db.get_value("Cashier Transaction", {"session": name}, "outlet")
+				self.assertEqual(persisted or None, outlet)
+			cashier.close_session(in_house["name"], counted_cash=10)
+			self.assertEqual(cashier.current_session(PROP_A)["open_sessions"], [admission["name"]])
+
 	def test_rejects_mismatched_opening_and_keeps_historical_scope_when_closing(self):
 		reception = self.terminal("UT Guarded reception")
 		tickets = self.terminal("UT Guarded tickets", "Other", outlet=self.outlet)
