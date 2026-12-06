@@ -566,15 +566,29 @@ def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_h
 	from kamra.webhooks import emit_session_closed
 	emit_session_closed(doc)
 
-	# Shift Handover is shared by property and time slot. A restricted outlet
-	# cashier closes only their own session and cannot overwrite reception's row.
-	if sync_handover:
+	# A historical reception session with an outlet that its terminal never
+	# had can be counted and closed, but is not a valid property handover.
+	# Preserve both its historical outlet and any shared handover record.
+	if sync_handover and not _legacy_reception_outlet_mismatch(doc):
 		try:
 			_sync_shift_handover(doc)
 		except Exception:
 			frappe.log_error(title="shift handover sync failed")
 
 	return session_as_dict(doc.name)
+
+
+def _legacy_reception_outlet_mismatch(session) -> bool:
+	"""Detect only the old, malformed named front-desk session shape."""
+	if not (session.outlet and session.cashier_terminal and named_terminal_required(session.property)):
+		return False
+	terminal = frappe.db.get_value(
+		"Cashier Terminal", session.cashier_terminal, ["property", "kind", "outlet"], as_dict=True,
+	)
+	return bool(
+		terminal and terminal.property == session.property
+		and terminal.kind == "Front Desk" and not terminal.outlet
+	)
 
 
 def cash_count_rows(property: str, raw) -> list[dict]:

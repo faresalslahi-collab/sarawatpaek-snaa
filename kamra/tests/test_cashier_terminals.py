@@ -166,11 +166,27 @@ class NamedTillRequiredTestCase(TillTestCase):
 
 			# Model a historical mismatched record, without altering its attributed activity.
 			frappe.db.set_value("Cashier Session", row.name, "outlet", self.outlet)
-			cashier.close_session(row.name, counted_cash=0)
+			with patch.object(cashier, "_sync_shift_handover", wraps=cashier._sync_shift_handover) as handover:
+				cashier.close_session(row.name, counted_cash=0)
+				handover.assert_not_called()
 			closed = frappe.get_doc("Cashier Session", row.name)
+			self.assertEqual(closed.counted_cash, 0)
+			self.assertEqual(closed.variance, 0)
+			self.assertEqual(closed.closed_by, self.ONE)
 			self.assertEqual(closed.status, "Closed")
 			self.assertEqual(closed.cashier_terminal, reception)
 			self.assertEqual(closed.outlet, self.outlet)
+
+
+	def test_normal_named_reception_still_syncs_handover(self):
+		reception = self.terminal("UT Reception with valid scope")
+		self.as_user(self.ONE)
+		with patch.dict(frappe.conf, self.CONFIG):
+			session = cashier.open_session(PROP_A, cashier_terminal=reception)
+			with patch.object(cashier, "_sync_shift_handover") as handover:
+				cashier.close_session(session["name"], counted_cash=0)
+				handover.assert_called_once()
+				self.assertEqual(handover.call_args.args[0].name, session["name"])
 
 
 class TerminalSessionsTestCase(TillTestCase):
