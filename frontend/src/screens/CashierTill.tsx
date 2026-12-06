@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   ArrowDownToLine,
@@ -9,7 +9,7 @@ import {
   Unlock,
   Wallet,
 } from "lucide-react"
-import { call, getCurrentProperty } from "../lib/api"
+import { call, callOperationalRead, getCurrentProperty } from "../lib/api"
 import { isShishaCashier } from "../lib/sarawatRetail"
 import { useAuth } from "../lib/auth"
 import { serverError } from "../lib/resource"
@@ -101,13 +101,16 @@ export default function CashierTill() {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const readRequest = useRef(0)
   const load = useCallback(async (targetTerminal = viewTerminal) => {
+    const request = ++readRequest.current
     try {
       if (shishaShift) {
         const { session, terminal } = await call<{
           session: Session
           terminal: Omit<Terminal, "open_session">
         }>("kamra.sarawat_shisha_shift.current")
+        if (request !== readRequest.current) return
         setSession(session)
         setTerminals([{ ...terminal, open_session: null }])
         setTerminalSel(terminal.name)
@@ -116,21 +119,23 @@ export default function CashierTill() {
       }
       const property = getCurrentProperty()
       const [s, tl] = await Promise.all([
-        call<Session>("kamra.cashier.current_session", {
+        callOperationalRead<Session>("kamra.cashier.current_session", {
           property,
           cashier_terminal: targetTerminal,
         }),
-        call<Terminal[]>("kamra.cashier.terminals", { property }),
+        callOperationalRead<Terminal[]>("kamra.cashier.terminals", { property }),
       ])
+      if (request !== readRequest.current) return
       setSession(s)
       setTerminals(tl)
     } catch (e) {
-      setErr(serverError(e))
+      if (request === readRequest.current) setErr(serverError(e))
     }
   }, [viewTerminal, shishaShift])
 
   useEffect(() => {
     void load()
+    return () => { readRequest.current++ }
   }, [load])
 
   const act = async (fn: () => Promise<void>, reload = true) => {

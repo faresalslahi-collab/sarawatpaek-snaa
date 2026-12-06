@@ -1,3 +1,4 @@
+import { retryOperationalRead, type OperationalRead } from "./operationalReads"
 import type { ReceptionDiscountPolicy } from "./receptionDiscount"
 // Thin client for Kamra's whitelisted API. Session-cookie auth via
 // Frappe's /api/method/login; unauthenticated calls surface as 401/403
@@ -287,6 +288,20 @@ function offlineStore(): offline.Store | null {
   } catch {
     return null
   }
+}
+
+/** Live till and POS reads must not use an offline snapshot or enqueue anything. */
+export function callOperationalRead<T>(
+  method: OperationalRead,
+  params: Record<string, unknown>,
+): Promise<T> {
+  return retryOperationalRead(method, async () => {
+    const data = await frappeFetch<{ message: T }>(`/api/method/${method}`, {
+      method: "POST",
+      body: JSON.stringify(params),
+    })
+    return data.message
+  })
 }
 
 export async function call<T = unknown>(
