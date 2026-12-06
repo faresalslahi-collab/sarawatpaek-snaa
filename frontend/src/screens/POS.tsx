@@ -14,7 +14,7 @@ import MoveRoomBill from "./pos/MoveRoomBill"
 import ModifierSheet, { type ModGroup, extrasOf } from "./pos/ModifierSheet"
 import VoidApproval, { type VoidArgs } from "./pos/VoidApproval"
 import { useNavigate } from "react-router-dom"
-import { call, getCurrentProperty } from "../lib/api"
+import { call, callOperationalRead, getCurrentProperty } from "../lib/api"
 import { subscribeRealtime } from "../lib/realtime"
 import { serverError } from "../lib/resource"
 import type { OutletWaiterList } from "../components/OutletWaiters"
@@ -245,6 +245,7 @@ export default function POS({ activity }: { activity?: string }) {
   const detailRequest = useRef(0)
   const [outlets, setOutlets] = useState<Outlet[]>([])
   const [countersLoading, setCountersLoading] = useState(true)
+  const [counterReadAttempt, setCounterReadAttempt] = useState(0)
   const [outlet, setOutlet] = useState("")
   const outletDoc = outlets.find((o) => o.name === outlet)
   const direct = outletDoc?.kot_mode === "No kitchen"
@@ -339,8 +340,12 @@ export default function POS({ activity }: { activity?: string }) {
     useFloorFullscreen(rootRef)
 
   useEffect(() => {
-    call<Outlet[]>("kamra.pos.outlets", { property: getCurrentProperty() })
+    let current = true
+    setCountersLoading(true)
+    setError(null)
+    callOperationalRead<Outlet[]>("kamra.pos.outlets", { property: getCurrentProperty() })
       .then((rows) => {
+        if (!current) return
         const o = sarawatRetail ? rows.filter((row) => retailCounter(row.outlet_name, row.kot_mode)) : rows
         setOutlets(o)
         if (activity) {
@@ -361,10 +366,11 @@ export default function POS({ activity }: { activity?: string }) {
         setOutlet((cur) => active.some((x) => x.name === cur) ? cur
           : active.some((x) => x.name === saved) ? saved : (active[0]?.name ?? ""))
       })
-      .catch((e) => setError(serverError(e)))
-      .finally(() => setCountersLoading(false))
+      .catch((e) => { if (current) setError(serverError(e)) })
+      .finally(() => { if (current) setCountersLoading(false) })
     loadRooms()
-  }, [activity])
+    return () => { current = false }
+  }, [activity, counterReadAttempt])
 
   const [shift, setShift] = useState<OutletShift | null>(null)
   useEffect(() => {
@@ -372,7 +378,7 @@ export default function POS({ activity }: { activity?: string }) {
     if (!outlet) return
     let active = true
     const refresh = () => {
-      call<OutletShift>("kamra.pos.outlet_shift", { property: getCurrentProperty(), outlet })
+      callOperationalRead<OutletShift>("kamra.pos.outlet_shift", { property: getCurrentProperty(), outlet })
         .then(value => { if (active) setShift(value) })
         .catch(() => { if (active) setShift(null) })
     }
@@ -396,13 +402,13 @@ export default function POS({ activity }: { activity?: string }) {
   const loadMenu = useCallback(() => {
     if (!outlet) return
     const requested = outlet
-    call<{ categories: { category: string; items: MenuItem[] }[]; modifier_groups?: ModGroup[] }>("kamra.pos.pos_menu", { outlet })
+    callOperationalRead<{ categories: { category: string; items: MenuItem[] }[]; modifier_groups?: ModGroup[] }>("kamra.pos.pos_menu", { outlet })
       .then((m) => {
         if (currentOutlet.current !== requested) return
         setCats(m.categories); setCat("All")
         setGroups(Object.fromEntries((m.modifier_groups ?? []).map((g) => [g.name, g])))
       })
-      .catch((e) => setError(serverError(e)))
+      .catch((e) => { if (currentOutlet.current === requested) setError(serverError(e)) })
   }, [outlet])
   useEffect(() => { currentOutlet.current = outlet; loadMenu() }, [outlet, loadMenu])
   const loadWaiters = useCallback(() => {
@@ -1309,9 +1315,12 @@ export default function POS({ activity }: { activity?: string }) {
         </nav>
   )
   if (sarawatRetail && !outletDoc) return outletPicker || (
-    <p className="py-10 text-center text-sm text-zinc-600" role="status">
-      {error || t(countersLoading ? "Loading…" : "No sales counters are assigned to you.")}
-    </p>
+    <div className="py-10 text-center text-sm text-zinc-600">
+      <p role="status">{error || t(countersLoading ? "Loading…" : "No sales counters are assigned to you.")}</p>
+      {error && <Button className="mt-2" variant="outline" onClick={() => setCounterReadAttempt((n) => n + 1)}>
+        {t("Try again")}
+      </Button>}
+    </div>
   )
 
   return (
