@@ -5192,6 +5192,8 @@ Recent payments,Recent payments,المدفوعات الأخيرة,Pagos reciente
 Recent runs,Recent runs,تشغيلات حديثة,Ejecuciones recientes,Execuções recentes,最近运行,screens/Billing.tsx,,translated
 Recent transactions,Recent transactions,معاملات حديثة,Transacciones recientes,Transações recentes,最近交易,screens/CashierTill.tsx,,translated
 Reception,Reception,الاستقبال,Recepción,Recepção,前台,,,translated
+Reception discount applies only to eligible overnight hotel rooms.,Reception discount applies only to eligible overnight hotel rooms.,خصم الاستقبال يخص غرف الفندق المؤهلة لحجوزات المبيت فقط.,,,,components/BookingDialog.tsx,,needs_translation
+Reception discount is not available for this account.,Reception discount is not available for this account.,خصم الاستقبال غير متاح لهذا الحساب.,,,,components/BookingDialog.tsx,,needs_translation
 Reception discount included in the room price,Reception discount included in the room price,خصم الاستقبال المحتسب في سعر الغرفة,,,,components/BookingDialog.tsx,,needs_translation
 Reception discounts included in room rates,Reception discounts included in room rates,خصومات الاستقبال المحتسبة ضمن أسعار الليالي المرحّلة,,,,screens/Reports.tsx,,needs_translation
 "Reception or duty manager, day and night.","Reception or duty manager, day and night.",الاستقبال أو المدير المناوب، نهاراً وليلاً.,"Recepción o gerente de turno, de día y de noche.","Gerente de recepção ou plantão, dia e noite.",前台或值班经理，日夜值守。,,,translated
