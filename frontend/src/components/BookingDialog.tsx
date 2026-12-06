@@ -18,7 +18,7 @@ import {
   type GuestHit,
   type Quote,
 } from "../lib/api"
-import { pickDefaultRoomType } from "../lib/bookingDefaults"
+import { pickDefaultRoomType, receptionDiscountVisibility } from "../lib/bookingDefaults"
 import { Button } from "./ui/button"
 import { cur, useLocale, fmtAmount } from "../lib/money"
 import { isPhoneComplete } from "../lib/phone"
@@ -191,14 +191,19 @@ export function BookingDialog(props: {
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>([])
-  const policy = dayUse ? null : options?.receptionist_discount_policy
-  const discount = receptionDiscount(policy, form.room_type, form.discountDraft)
+  const policy = options?.receptionist_discount_policy
+  const dailyMajlis = !!options?.daily_majlis_type_names?.includes(form.room_type)
+  const discount = receptionDiscount(policy, form.room_type, form.discountDraft, dayUse)
+  const discountNotice = receptionDiscountVisibility(
+    !dayUse || dailyMajlis, form.room_type, options?.hotel_room_type_defaults
+      ? [...options.hotel_room_type_defaults, ...(options.daily_majlis_type_names ?? [])] : null, !!policy,
+  )
   const tariffs = options?.receptionist_discount_policy?.tariffs
   const restricted = !!tariffs && (Object.hasOwn(tariffs, form.room_type) ||
     moreRooms.some((r) => Object.hasOwn(tariffs, r.room_type)))
   const customPricesAllowed = !!options && !restricted
   const plans = (options?.rate_plans ?? []).filter((plan) =>
-    customPricesAllowed || (dayUse && (plan.billing_basis === "Hourly" || plan.billing_basis === "Block")))
+    customPricesAllowed || (dayUse && !dailyMajlis && (plan.billing_basis === "Hourly" || plan.billing_basis === "Block")))
   const ratePlan = plans.some((plan) => plan.name === form.rate_plan) ? form.rate_plan : undefined
   const voucher = customPricesAllowed ? form.voucher_code || undefined : undefined
   const hasInvalidDiscount = discount?.valid === false || moreRooms.some((r) =>
@@ -470,8 +475,11 @@ export function BookingDialog(props: {
     if (!autoRoomType.current || !options?.room_types.length || badDate) return
     let live = true
     const types = options.room_types
+    const preferred = dayUse ? null : options.hotel_room_type_defaults
+    const preferredTypes = preferred?.length ? types.filter((rt) => preferred.includes(rt.name)) : []
+    const availabilityTypes = preferredTypes.length ? preferredTypes : types
     Promise.all(
-      types.map((rt) =>
+      availabilityTypes.map((rt) =>
         call<FreeRoom[]>("kamra.api.available_rooms", {
           property: getCurrentProperty(),
           room_type: rt.name,
@@ -485,13 +493,13 @@ export function BookingDialog(props: {
     ).then((hits) => {
       if (!live || !autoRoomType.current) return
       const counts = Object.fromEntries(hits.map((h) => [h.name, h.n]))
-      const pick = pickDefaultRoomType(types, counts)
+      const pick = pickDefaultRoomType(types, counts, preferred)
       setForm((f) => (f.room_type === pick ? f : { ...f, room_type: pick, discountDraft: null }))
     })
     return () => {
       live = false
     }
-  }, [options, form.check_in_date, checkOut, walkIn, badDate])
+  }, [options, form.check_in_date, checkOut, walkIn, dayUse, badDate])
 
   // a blacklisted guest needs an explicit, reasoned confirmation (Hotel
   // Admin only - the server enforces it); a multi-room group can't override
@@ -1452,6 +1460,9 @@ export function BookingDialog(props: {
                       }))
                     }}
                   >
+                    {!form.room_type && options?.hotel_room_type_defaults?.length ? (
+                      <option value="" disabled>{t("Room type")}</option>
+                    ) : null}
                     {options?.room_types.map((rt) => (
                       <option key={rt.name} value={rt.name}>
                         {rt.room_type_name} · {policy?.tariffs[rt.name] ? t("Official nightly rate") : t("BAR")} {cur()}
@@ -1832,8 +1843,15 @@ export function BookingDialog(props: {
                   </Field>}
                 </div>
 
+                {discountNotice && (
+                  <p className="text-sm text-zinc-500">
+                    {discountNotice === "ineligible"
+                      ? t("Reception discount applies only to eligible hotel rooms or private majlis bookings.")
+                      : t("Reception discount is not available for this account.")}
+                  </p>
+                )}
                 {discount && (
-                  <ReceptionDiscount discount={discount} draft={form.discountDraft}
+                  <ReceptionDiscount discount={discount} draft={form.discountDraft} daily={dayUse}
                     onChange={(amount) => setForm((old) => ({ ...old, discountDraft: amount }))} />
                 )}
                 {customPricesAllowed && form.room_type && (

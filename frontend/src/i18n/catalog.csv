@@ -1,4 +1,9 @@
 ﻿key,english,arabic,spanish,portuguese,chinese,sources,placeholders,status
+Reception discount applies only to eligible hotel rooms or private majlis bookings.,Reception discount applies only to eligible hotel rooms or private majlis bookings.,خصم الاستقبال يخص غرف الفندق المؤهلة وحجوزات المجالس الخاصة فقط.,,,,components/BookingDialog.tsx,,needs_translation
+An official daily rate is required for this majlis.,An official daily rate is required for this majlis.,يلزم تحديد السعر اليومي المعتمد لهذا المجلس.,,,,components/ReceptionDiscount.tsx,,needs_translation
+Official daily rate,Official daily rate,السعر اليومي المعتمد,,,,components/ReceptionDiscount.tsx,,needs_translation
+Discount for this majlis booking,Discount for this majlis booking,مبلغ الخصم لحجز هذا المجلس,,,,components/ReceptionDiscount.tsx,,needs_translation
+Daily rate after discount,Daily rate after discount,السعر اليومي بعد الخصم,,,,components/ReceptionDiscount.tsx,,needs_translation
  - {n} row(s) skipped: , - {n} row(s) skipped: , - تم تخطي {n} صف: , — Filas omitidas: {n}: , - {n} linha(s) ignorada(s): , - 已跳过 {n} 行：,screens/settings/cards.tsx,n,translated
  - add the first item., - add the first item., - أضف العنصر الأول., — agregue el primer artículo., - adicione o primeiro item., - 添加第一项。,screens/Laundry.tsx,,translated
  - choose {v0}, - choose {v0}, - اختر {v0}, : elegir {v0}, - escolha {v0}, - 选择 {v0},screens/BanquetDocument.tsx,v0,translated
@@ -5192,6 +5197,8 @@ Recent payments,Recent payments,المدفوعات الأخيرة,Pagos reciente
 Recent runs,Recent runs,تشغيلات حديثة,Ejecuciones recientes,Execuções recentes,最近运行,screens/Billing.tsx,,translated
 Recent transactions,Recent transactions,معاملات حديثة,Transacciones recientes,Transações recentes,最近交易,screens/CashierTill.tsx,,translated
 Reception,Reception,الاستقبال,Recepción,Recepção,前台,,,translated
+Reception discount applies only to eligible overnight hotel rooms.,Reception discount applies only to eligible overnight hotel rooms.,خصم الاستقبال يخص غرف الفندق المؤهلة لحجوزات المبيت فقط.,,,,components/BookingDialog.tsx,,needs_translation
+Reception discount is not available for this account.,Reception discount is not available for this account.,خصم الاستقبال غير متاح لهذا الحساب.,,,,components/BookingDialog.tsx,,needs_translation
 Reception discount included in the room price,Reception discount included in the room price,خصم الاستقبال المحتسب في سعر الغرفة,,,,components/BookingDialog.tsx,,needs_translation
 Reception discounts included in room rates,Reception discounts included in room rates,خصومات الاستقبال المحتسبة ضمن أسعار الليالي المرحّلة,,,,screens/Reports.tsx,,needs_translation
 "Reception or duty manager, day and night.","Reception or duty manager, day and night.",الاستقبال أو المدير المناوب، نهاراً وليلاً.,"Recepción o gerente de turno, de día y de noche.","Gerente de recepção ou plantão, dia e noite.",前台或值班经理，日夜值守。,,,translated

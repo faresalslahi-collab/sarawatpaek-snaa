@@ -6961,7 +6961,7 @@ def _reprice_preview(res, **changes) -> dict:
 	current = float(res.amount_after_tax or 0)
 	old_key = res.get("rate_lock_key")
 	if "check_in_date" in changes or "check_out_date" in changes:
-		from kamra.sarawat_reception_discount import booking_terms, is_eligible_room, is_scoped_receptionist
+		from kamra.sarawat_reception_discount import booking_terms, is_eligible_room, is_majlis, is_scoped_receptionist
 		first = changes.get("check_in_date") or res.check_in_date
 		last = changes.get("check_out_date") or res.check_out_date
 		old_overnight = getdate(res.check_in_date) < getdate(res.check_out_date)
@@ -6970,11 +6970,14 @@ def _reprice_preview(res, **changes) -> dict:
 			if res.status != "Confirmed":
 				frappe.throw(_("يمكن تغيير نوع الإقامة بين الاستخدام النهاري والمبيت قبل تسجيل الوصول."))
 			changes["is_day_use"] = int(getdate(first) == getdate(last))
-			terms = booking_terms(res.property, res.room_type, first, last,
-			                      rate_plan=res.get("rate_plan"), voucher=res.get("voucher"),
-			                      company=res.get("company"), group_booking=res.get("group_booking"))
-			changes.update(reception_tariff=0, reception_discount_amount=0)
-			changes.update(terms)
+			# An eligible private majlis keeps its booked tariff and concession
+			# across a confirmed day-use/overnight change; both modes use it.
+			if not (res.get("reception_tariff") and is_majlis(res.property, res.room_type)):
+				terms = booking_terms(res.property, res.room_type, first, last,
+				                      rate_plan=res.get("rate_plan"), voucher=res.get("voucher"),
+				                      company=res.get("company"), group_booking=res.get("group_booking"))
+				changes.update(reception_tariff=0, reception_discount_amount=0)
+				changes.update(terms)
 	for k, v in changes.items():
 		res.set(k, v)
 	out = {"current_amount": current, "new_amount": current,
@@ -7287,7 +7290,7 @@ def set_late_arrival(reservation: str, late_arrival: int = 1,
 def booking_options(property: str):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
-	from kamra.sarawat_reception_discount import policy_options
+	from kamra.sarawat_reception_discount import MAJLIS_CODES, ROOM_CODES, is_scoped_property, policy_options
 	rooms = frappe.get_all(
 		"Room Type", filters={"property": property, "disabled": 0},
 		fields=["name", "room_type_code", "room_type_name", "base_price",
@@ -7298,6 +7301,10 @@ def booking_options(property: str):
 	return {
 		"room_types": rooms,
 		"receptionist_discount_policy": policy_options(property, rooms),
+		"hotel_room_type_defaults": ([r.name for r in rooms if r.room_type_code in ROOM_CODES]
+		                            if is_scoped_property(property) else None),
+		"daily_majlis_type_names": ([r.name for r in rooms if r.room_type_code in MAJLIS_CODES]
+		                           if is_scoped_property(property) else None),
 		"meal_plans": frappe.get_all(
 			"Meal Plan", filters={"property": property, "disabled": 0},
 			fields=["name", "code", "label", "price_per_adult", "is_default"],

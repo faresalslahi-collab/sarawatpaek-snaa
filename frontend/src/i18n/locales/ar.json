@@ -1,4 +1,11 @@
 {
+  "Reception discount applies only to eligible hotel rooms or private majlis bookings.": "خصم الاستقبال يخص غرف الفندق المؤهلة وحجوزات المجالس الخاصة فقط.",
+  "An official daily rate is required for this majlis.": "يلزم تحديد السعر اليومي المعتمد لهذا المجلس.",
+  "Official daily rate": "السعر اليومي المعتمد",
+  "Discount for this majlis booking": "مبلغ الخصم لحجز هذا المجلس",
+  "Daily rate after discount": "السعر اليومي بعد الخصم",
+  "Reception discount applies only to eligible overnight hotel rooms.": "خصم الاستقبال يخص غرف الفندق المؤهلة لحجوزات المبيت فقط.",
+  "Reception discount is not available for this account.": "خصم الاستقبال غير متاح لهذا الحساب.",
   "An official nightly rate is required for this room type.": "يلزم تحديد سعر الليلة المعتمد لهذا النوع قبل الحجز.",
   "Reception discount included in the room price": "خصم الاستقبال المحتسب في سعر الغرفة",
   "Nightly rate after discount": "سعر الليلة بعد الخصم",
