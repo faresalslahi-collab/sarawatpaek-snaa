@@ -132,12 +132,37 @@ def till_state(property: str) -> dict[str, Any]:
 	"""What a money screen needs to know about the caller's till: is one
 	needed, is it open, and can this user open it here (open_session)."""
 	required = tills_required(property)
-	session = None if _agent_bypass() else _pick_session(
-		_open_session_names(property, frappe.session.user))
-	is_open = bool(session) or _agent_bypass() or not required
+	bypass = _agent_bypass()
 	can_open = can_open_till()
 	named_required = named_terminal_required(property)
-	filters = _opening_terminal_filters(property) if named_required and can_open and not is_open else None
+	business_date = get_business_date(property)
+	opening_terminals = []
+	if named_required and required and not bypass:
+		# Booking and guided arrival/departure use this state, not the
+		# outlet register. A ticket till must not hide the reception opener.
+		filters = _opening_terminal_filters(property)
+		if filters is not None:
+			filters.update({"kind": "Front Desk", "outlet": ["is", "not set"]})
+			terminals = frappe.get_all(
+				"Cashier Terminal", filters=filters, fields=["name", "terminal_name"],
+				order_by="terminal_name")
+		else:
+			terminals = []
+		ids = [row["name"] for row in terminals]
+		occupied = frappe.get_all("Cashier Session", filters={
+			"property": property, "status": "Open", "cashier_terminal": ["in", ids],
+		}, fields=["name", "user", "outlet", "business_date", "cashier_terminal"],
+			order_by="opened_at desc, creation desc") if ids else []
+		session = next((row["name"] for row in occupied
+		                if row["user"] == frappe.session.user and not row["outlet"]
+		                and str(row["business_date"]) == str(business_date)), None)
+		if can_open and not session:
+			occupied_ids = {row["cashier_terminal"] for row in occupied}
+			opening_terminals = [row for row in terminals if row["name"] not in occupied_ids]
+	else:
+		session = None if bypass else _pick_session(
+			_open_session_names(property, frappe.session.user))
+	is_open = bool(session) or bypass or not required
 	return {
 		"property": property,
 		"required": required,
@@ -145,11 +170,9 @@ def till_state(property: str) -> dict[str, Any]:
 		"session": session,
 		"can_open": can_open,
 		"named_terminal_required": named_required,
-		"opening_terminals": frappe.get_all(
-			"Cashier Terminal", filters=filters, fields=["name", "terminal_name"],
-			order_by="terminal_name") if filters is not None else [],
+		"opening_terminals": opening_terminals,
 		"who_can_open": ["Front Desk", "Finance", "Hotel Admin"],
-		"business_date": str(get_business_date(property) or ""),
+		"business_date": str(business_date or ""),
 	}
 
 

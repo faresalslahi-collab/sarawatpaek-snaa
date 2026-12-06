@@ -148,6 +148,31 @@ class NamedTillRequiredTestCase(TillTestCase):
 			cashier.close_session(in_house["name"], counted_cash=10)
 			self.assertEqual(cashier.current_session(PROP_A)["open_sessions"], [admission["name"]])
 
+	def test_booking_till_state_requires_current_and_authorized_reception(self):
+		reception = self.terminal("UT Booking reception")
+		tickets = self.terminal("UT Booking tickets", "Other", outlet=self.outlet)
+		other = self.terminal("UT Booking other reception")
+		for allow, value in (("Cashier Terminal", reception), ("Cashier Terminal", tickets),
+		                     ("POS Outlet", self.outlet)):
+			frappe.get_doc({"doctype": "User Permission", "user": self.ONE,
+			                "allow": allow, "for_value": value,
+			                "apply_to_all_doctypes": 1}).insert(ignore_permissions=True)
+		self.as_user(self.ONE)
+		with patch.dict(frappe.conf, {**self.CONFIG, "kamra_strict_pos_property": PROP_A}):
+			admission = cashier.open_session(PROP_A, cashier_terminal=tickets)
+			guest_till = cashier.my_till(PROP_A)
+			self.assertFalse(guest_till["open"])
+			self.assertEqual([row["name"] for row in guest_till["opening_terminals"]], [reception])
+			self.assertNotIn(other, [row["name"] for row in guest_till["opening_terminals"]])
+			session = cashier.open_session(PROP_A, cashier_terminal=reception)
+			self.assertEqual(cashier.my_till(PROP_A)["session"], session["name"])
+			frappe.db.set_value("Cashier Session", session["name"], "outlet", self.outlet)
+			guest_till = cashier.my_till(PROP_A)
+			self.assertFalse(guest_till["open"])
+			self.assertEqual(guest_till["opening_terminals"], [])
+			self.assertEqual(cashier.current_session(PROP_A, tickets)["name"], admission["name"])
+
+
 	def test_rejects_mismatched_opening_and_keeps_historical_scope_when_closing(self):
 		reception = self.terminal("UT Guarded reception")
 		tickets = self.terminal("UT Guarded tickets", "Other", outlet=self.outlet)
