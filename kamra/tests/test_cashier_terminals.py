@@ -114,6 +114,57 @@ class NamedTillRequiredTestCase(TillTestCase):
 			self.assertFalse(any(t["is_default"] for t in cashier.tills_board(PROP_A)["tills"]))
 
 
+	def test_two_assigned_tills_keep_distinct_outlets_and_hide_other_tills(self):
+		reception = self.terminal("UT Own reception")
+		tickets = self.terminal("UT Own tickets", "Other", outlet=self.outlet)
+		other = self.terminal("UT Other cashier reception")
+		for allow, for_value in (("Cashier Terminal", reception), ("Cashier Terminal", tickets),
+		                         ("POS Outlet", self.outlet)):
+			frappe.get_doc({"doctype": "User Permission", "user": self.ONE,
+			                "allow": allow, "for_value": for_value,
+			                "apply_to_all_doctypes": 1}).insert(ignore_permissions=True)
+		self.as_user(self.ONE)
+		with patch.dict(frappe.conf, {**self.CONFIG, "kamra_strict_pos_property": PROP_A}):
+			self.assertCountEqual([row["name"] for row in cashier.terminals(PROP_A)], [reception, tickets])
+			admission = cashier.open_session(PROP_A, cashier_terminal=tickets)
+			self.assertEqual(admission["outlet"], self.outlet)
+			in_house = cashier.open_session(PROP_A, cashier_terminal=reception)
+			self.assertFalse(in_house["outlet"])
+			self.assertCountEqual(cashier.current_session(PROP_A)["open_sessions"],
+			                      [admission["name"], in_house["name"]])
+			with self.assertRaises(frappe.ValidationError):
+				cashier.require_open_session(PROP_A, till_only=True)
+			self.assertEqual(cashier.require_open_session(PROP_A, till_only=True, session=admission["name"]), admission["name"])
+			self.assertEqual(cashier.require_open_session(PROP_A, till_only=True, session=in_house["name"]), in_house["name"])
+			with self.assertRaises(frappe.PermissionError):
+				cashier.open_session(PROP_A, cashier_terminal=other)
+			self.assertFalse(frappe.db.exists("Cashier Session", {"cashier_terminal": other}))
+
+	def test_rejects_mismatched_opening_and_keeps_historical_scope_when_closing(self):
+		reception = self.terminal("UT Guarded reception")
+		tickets = self.terminal("UT Guarded tickets", "Other", outlet=self.outlet)
+		self.as_user(self.ONE)
+		with patch.dict(frappe.conf, self.CONFIG):
+			session = cashier.open_session(PROP_A, cashier_terminal=reception)
+			row = frappe.get_doc("Cashier Session", session["name"])
+			copy = frappe.copy_doc(row)
+			copy.outlet = self.outlet
+			with self.assertRaises(frappe.ValidationError):
+				copy.insert(ignore_permissions=True)
+			row.cashier_terminal = tickets
+			with self.assertRaises(frappe.ValidationError):
+				row.save(ignore_permissions=True)
+			self.assertEqual(frappe.db.get_value("Cashier Session", row.name, "cashier_terminal"), reception)
+
+			# Model a historical mismatched record, without altering its attributed activity.
+			frappe.db.set_value("Cashier Session", row.name, "outlet", self.outlet)
+			cashier.close_session(row.name, counted_cash=0)
+			closed = frappe.get_doc("Cashier Session", row.name)
+			self.assertEqual(closed.status, "Closed")
+			self.assertEqual(closed.cashier_terminal, reception)
+			self.assertEqual(closed.outlet, self.outlet)
+
+
 class TerminalSessionsTestCase(TillTestCase):
 
 	def test_a_terminal_has_one_open_session(self):
