@@ -335,6 +335,11 @@ def record_cashier_txn(
 	bd = get_business_date(property)
 	from kamra.card_network import clean as clean_card
 	card_network, card_last4 = clean_card(mode, card_network, card_last4)
+	session_outlet = outlet or frappe.db.get_value("Cashier Session", sess, "outlet")
+	# An empty front-desk outlet is intentional. None lets Frappe copy the
+	# cashier's sole permitted POS outlet into this unrelated transaction.
+	if not session_outlet and named_terminal_required(property):
+		session_outlet = ""
 	frappe.get_doc({
 		"doctype": "Cashier Transaction",
 		"session": sess,
@@ -345,7 +350,7 @@ def record_cashier_txn(
 		"business_date": bd,
 		"folio": folio,
 		"pos_order": pos_order,
-		"outlet": outlet or frappe.db.get_value("Cashier Session", sess, "outlet"),
+		"outlet": session_outlet,
 		"reference": (reference or "")[:140] or None,
 		"card_network": card_network,
 		"card_last4": card_last4,
@@ -453,7 +458,10 @@ def _open_session(property: str, opening_float, terminal, cashier_terminal):
 		"business_date": bd,
 		"terminal": (term.terminal_name if term else terminal) or "",
 		"cashier_terminal": term.name if term else None,
-		"outlet": term.outlet if term else None,
+		# Keep a named front-desk till empty even when Frappe defaults a Link
+		# to the cashier's sole permitted POS outlet (for example tickets).
+		"outlet": (term.outlet or "") if term and named_terminal_required(property)
+		          else term.outlet if term else None,
 		"status": "Open",
 		"opening_float": opening,
 		"opened_at": now_datetime(),
