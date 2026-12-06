@@ -173,7 +173,7 @@ def _require_outlet_session(property: str, outlet: str, session: str | None = No
 
 
 def require_open_session(property: str, outlet: str | None = None,
-                         till_only: bool = False) -> str | None:
+                         till_only: bool = False, session: str | None = None) -> str | None:
 	"""Return open session name, or None when agents bypass. Throws otherwise.
 
 	`outlet`: which till to take when the user holds several.
@@ -181,7 +181,28 @@ def require_open_session(property: str, outlet: str | None = None,
 	payments without one: None comes back instead of a refusal, unless
 	`till_only` (a paid-out, drop, petty cash or exchange, which only make
 	sense against a till)."""
-	from kamra.authz import strict_pos_property
+	from kamra.authz import assert_pos_access, strict_pos_property
+
+	if session:
+		row = frappe.db.get_value(
+			"Cashier Session", session,
+			["property", "user", "status", "business_date", "cashier_terminal", "outlet"],
+			as_dict=True, for_update=True)
+		if (not row or row.property != property or row.user != frappe.session.user
+		        or row.status != "Open" or str(row.business_date) != str(get_business_date(property))):
+			frappe.throw(frappe._("Choose your own open till for the current business date."), frappe.PermissionError)
+		if row.cashier_terminal:
+			assert_pos_access("Cashier Terminal", row.cashier_terminal, property)
+		if row.outlet:
+			assert_pos_access("POS Outlet", row.outlet, property)
+		if named_terminal_required(property):
+			till = frappe.db.get_value("Cashier Terminal", row.cashier_terminal,
+			                           ["property", "outlet", "disabled"], as_dict=True)
+			if (not till or till.property != property or till.disabled
+			        or (till.outlet or "") != (row.outlet or "")):
+				frappe.throw(frappe._("This shift must be reconciled before recording cash movements."))
+		return session
+
 	if outlet and strict_pos_property(property):
 		return _require_outlet_session(property, outlet)
 	if _agent_bypass():
@@ -190,7 +211,13 @@ def require_open_session(property: str, outlet: str | None = None,
 			pluck="name", order_by="opened_at desc, creation desc",
 		)
 		return _pick_session(names, outlet)
-	sess = _pick_session(_open_session_names(property, frappe.session.user), outlet)
+	names = _open_session_names(property, frappe.session.user)
+	if till_only and not outlet and named_terminal_required(property):
+		if len(names) > 1:
+			frappe.throw(frappe._("Select the till for this cash movement."))
+		if names:
+			return require_open_session(property, till_only=True, session=names[0])
+	sess = _pick_session(names, outlet)
 	if not sess:
 		if not till_only and not tills_required(property):
 			return None
@@ -308,6 +335,11 @@ def record_cashier_txn(
 	bd = get_business_date(property)
 	from kamra.card_network import clean as clean_card
 	card_network, card_last4 = clean_card(mode, card_network, card_last4)
+	session_outlet = outlet or frappe.db.get_value("Cashier Session", sess, "outlet")
+	# An empty front-desk outlet is intentional. None lets Frappe copy the
+	# cashier's sole permitted POS outlet into this unrelated transaction.
+	if not session_outlet and named_terminal_required(property):
+		session_outlet = ""
 	frappe.get_doc({
 		"doctype": "Cashier Transaction",
 		"session": sess,
@@ -318,7 +350,7 @@ def record_cashier_txn(
 		"business_date": bd,
 		"folio": folio,
 		"pos_order": pos_order,
-		"outlet": outlet or frappe.db.get_value("Cashier Session", sess, "outlet"),
+		"outlet": session_outlet,
 		"reference": (reference or "")[:140] or None,
 		"card_network": card_network,
 		"card_last4": card_last4,
@@ -426,7 +458,10 @@ def _open_session(property: str, opening_float, terminal, cashier_terminal):
 		"business_date": bd,
 		"terminal": (term.terminal_name if term else terminal) or "",
 		"cashier_terminal": term.name if term else None,
-		"outlet": term.outlet if term else None,
+		# Keep a named front-desk till empty even when Frappe defaults a Link
+		# to the cashier's sole permitted POS outlet (for example tickets).
+		"outlet": (term.outlet or "") if term and named_terminal_required(property)
+		          else term.outlet if term else None,
 		"status": "Open",
 		"opening_float": opening,
 		"opened_at": now_datetime(),
@@ -612,7 +647,7 @@ def _sync_shift_handover(sess) -> None:
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "operate_till")
 def post_paid_out(property: str, amount: float, reason: str,
-                  payee: str | None = None, pin: str | None = None):
+                  payee: str | None = None, pin: str | None = None, session: str | None = None):
 	"""Cash leaving the drawer (vendor / guest paid-out)."""
 	if float(amount) <= 0:
 		frappe.throw("Amount must be positive.")
@@ -620,7 +655,7 @@ def post_paid_out(property: str, amount: float, reason: str,
 		frappe.throw("A reason is required.")
 	from kamra.authz import require_cashier_pin
 	require_cashier_pin(property, pin)
-	sess = require_open_session(property, till_only=True)
+	sess = require_open_session(property, till_only=True, session=session)
 	record_cashier_txn(
 		property, "Paid Out", "Cash", -abs(float(amount)),
 		reference=(payee or "")[:80] or None,
@@ -633,7 +668,8 @@ def post_paid_out(property: str, amount: float, reason: str,
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "operate_till")
 def cash_drop(property: str, amount: float, location: str | None = None,
-              pin: str | None = None, to_terminal: str | None = None):
+              pin: str | None = None, to_terminal: str | None = None,
+              session: str | None = None):
 	"""Move cash from the till to a drop safe / general cashier.
 
 	`to_terminal` names a Cash Office terminal: the drop is then a pending
@@ -652,7 +688,7 @@ def cash_drop(property: str, amount: float, location: str | None = None,
 			frappe.throw("That cash office is not available at this property.")
 		if office.kind != "Cash Office":
 			frappe.throw(f"{office.terminal_name} is not a cash office.")
-	sess = require_open_session(property, till_only=True)
+	sess = require_open_session(property, till_only=True, session=session)
 	where = office.terminal_name if office else (location or "safe")
 	record_cashier_txn(
 		property, "Drop", "Cash", -abs(float(amount)),

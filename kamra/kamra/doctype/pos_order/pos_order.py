@@ -3,6 +3,7 @@
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 from frappe.model.document import Document
 
 from kamra.localization import money_text
@@ -18,6 +19,7 @@ class POSOrder(Document):
 			frappe.throw(_("تُسجّل مبيعات المغسلة المباشرة في نقطة بيع المغسلة في ERPNext."), frappe.ValidationError)
 
 	def validate(self):
+		self.guard_admission_discount()
 		subtotal = 0.0
 		for it in self.items:
 			it.amount = 0.0 if it.voided else float(it.qty or 1) * float(it.rate or 0)
@@ -32,6 +34,28 @@ class POSOrder(Document):
 		self.guard_room_posting()
 		self.guard_bill_close()
 		self.stamp_cashier()
+
+	def guard_admission_discount(self):
+		amount = float(self.discount_amount or 0)
+		no_charge = bool(cint(self.nc))
+		if not (amount or no_charge):
+			return
+		from kamra.sarawat_retail import admission_counter_has_fixed_prices
+		outlet = frappe.db.get_value(
+			"POS Outlet", self.outlet, ["outlet_name", "kot_mode", "property"], as_dict=True)
+		if not outlet or not admission_counter_has_fixed_prices(
+				self.outlet, outlet.outlet_name, outlet.kot_mode, outlet.property):
+			return
+		# Retain an unchanged historical adjustment on ordinary saves; a new
+		# bill or a different outlet must not inherit an old adjustment.
+		previous = self.get_doc_before_save() if not self.is_new() else None
+		if previous and previous.outlet == self.outlet:
+			if ((not amount or amount == float(previous.discount_amount or 0))
+					and (not no_charge or (cint(previous.nc)
+						and self.nc_authorized_by == previous.nc_authorized_by
+						and self.nc_note == previous.nc_note))):
+				return
+		frappe.throw(_("لا يُسمح بخصم أو تذكرة مجانية للمجالس العامة."), frappe.ValidationError)
 
 	def apply_levy(self, base: float) -> float:
 		"""The outlet's levy (a service charge) on the bill after discount, as one

@@ -2,7 +2,8 @@
 
 UAT_SITE = "sarawatpark-test.nvi.frappe.cloud"
 FINAL_SITE = "sarawatpark-final.frappe.cloud"
-COUNTERS = frozenset({"البقالة", "الشيش", "المغسلة", "المجالس العامة والتذاكر"})
+ADMISSION_COUNTER = "المجالس العامة والتذاكر"
+COUNTERS = frozenset({"البقالة", "الشيش", "المغسلة", ADMISSION_COUNTER})
 
 
 def retail_counters_only(site: str) -> bool:
@@ -22,6 +23,20 @@ def hall_rental_enabled() -> bool:
 
 def is_retail_counter(outlet_name: str, kitchen_mode: str) -> bool:
     return outlet_name in COUNTERS and kitchen_mode == "No kitchen"
+
+
+def admission_counter_has_fixed_prices(outlet, outlet_name, kitchen_mode, property_name):
+    """Only the dedicated Sarawat public-admission counter, not private majlis."""
+    import frappe
+    site = getattr(frappe.local, "site", None)
+    if (outlet_name != ADMISSION_COUNTER or kitchen_mode != "No kitchen"
+            or not retail_counters_only(site)):
+        return False
+    configured = frappe.conf.get("kamra_admission_outlet")
+    if configured and (outlet == configured or site != UAT_SITE):
+        return outlet == configured
+    strict_property = frappe.conf.get("kamra_strict_pos_property")
+    return bool(strict_property and property_name == strict_property)
 
 
 def erp_outlet_enabled(counter: str) -> bool:
