@@ -1,13 +1,11 @@
 """Keep a reception room-price concession on the booking that priced it."""
 
 import frappe
-from frappe.utils import getdate
-
-from kamra.sarawat_reception_discount import is_eligible_room, is_scoped_receptionist
+from kamra.sarawat_reception_discount import eligible_stay, room_code, is_scoped_receptionist
 
 
 def booking_discount_only(doc, reservation: str | None = None) -> bool:
-	"""Account-only bills and day-use services keep their normal billing controls."""
+	"""Account-only bills and ineligible day-use services keep their normal billing controls."""
 	if not is_scoped_receptionist(doc.property):
 		return False
 	if reservation:
@@ -21,6 +19,6 @@ def booking_discount_only(doc, reservation: str | None = None) -> bool:
 		return False
 	stays = frappe.get_all(
 		"Reservation", filters={"property": doc.property, "name": ("in", list(reservations))},
-		fields=["room_type", "check_in_date", "check_out_date", "is_day_use"])
-	return any(not stay.is_day_use and getdate(stay.check_out_date) > getdate(stay.check_in_date)
-	           and is_eligible_room(doc.property, stay.room_type) for stay in stays)
+		fields=["room_type", "check_in_date", "check_out_date"])
+	return any(eligible_stay(room_code(doc.property, stay.room_type), stay.check_in_date, stay.check_out_date)
+	           for stay in stays)

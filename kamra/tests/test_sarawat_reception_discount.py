@@ -7,7 +7,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, nowdate
 
-from kamra import api, sarawat_reception_discount as policy
+from kamra import api, folio, sarawat_reception_discount as policy
 from kamra.tests.audit_fixtures import AuditTestCase, ensure_user, make_property, make_room, make_room_type
 
 
@@ -137,6 +137,64 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		# Converting an in-house stay would also change the night already in service.
 		with self.assertRaises(frappe.ValidationError):
 			api.amend_stay_preview(stay.name, nowdate(), nowdate())
+
+	def test_all_verified_majlis_codes_are_explicit_and_never_default_hotel_rooms(self):
+		for code in ("PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G"):
+			room_type = make_room_type(self.property_name, code=code, base_price=20_000)
+			opts = api.booking_options(self.property_name)
+			self.assertIn(room_type, opts["daily_majlis_type_names"])
+			self.assertIn(room_type, opts["receptionist_discount_policy"]["daily_majlis"])
+			self.assertNotIn(room_type, opts["hotel_room_type_defaults"])
+			self.assertEqual(opts["receptionist_discount_policy"]["tariffs"][room_type], 20_000)
+		for code in ("PMJ-Z", "705", "808", "EVENT-HALL"):
+			room_type = make_room_type(self.property_name, code=code, base_price=20_000)
+			opts = api.booking_options(self.property_name)
+			self.assertNotIn(room_type, opts["receptionist_discount_policy"]["tariffs"])
+			with self.assertRaises(frappe.PermissionError):
+				api.get_quote(**self.stay(room_type=room_type, reception_discount_amount=3000))
+
+	def test_confirmed_same_day_private_majlis_uses_same_quote_and_no_second_discount(self):
+		room_type = make_room_type(self.property_name, code="VMJ-B", base_price=20_000)
+		make_room(self.property_name, room_type, "VMJ-B-101")
+		request = self.stay(room_type=room_type, check_out_date=self.ci, check_in_time="12:00",
+		                    check_out_time="16:00", reception_discount_amount=3000)
+		quote = api.get_quote(**request)
+		self.assertEqual((quote["amount_after_tax"], quote["reception_discount"]["total"]), (17_000, 3000))
+		out = api.create_booking(**request, guest_name="UT Same-day Majlis Unpaid")
+		stay = frappe.get_doc("Reservation", out["reservation"])
+		self.assertTrue(stay.is_day_use)
+		self.assertEqual(float(stay.amount_after_tax), 17_000)
+		stay.save()
+		stay.reload()
+		self.assertEqual(float(stay.amount_after_tax), 17_000)
+
+	def test_same_day_private_majlis_walk_in_posts_discount_once_without_payment(self):
+		today = nowdate()
+		room_type = make_room_type(self.property_name, code="PMJ-A", base_price=10_000)
+		room = make_room(self.property_name, room_type, "PMJ-A-101")
+		request = {"property": self.property_name, "room_type": room_type, "check_out_date": today,
+		           "check_in_time": "12:00", "check_out_time": "16:00"}
+		quote = api.get_quote(**request, check_in_date=today, reception_discount_amount=2500)
+		self.assertEqual((quote["amount_after_tax"], quote["reception_discount"]["total"]), (7500, 2500))
+		with self.assertRaises(frappe.ValidationError):
+			api.walk_in(**request, room=room, guest_name="UT Daily Majlis", reception_discount_amount=2501)
+		out = api.walk_in(**request, room=room, guest_name="UT Daily Majlis Unpaid",
+		                  reception_discount_amount=2500, payment_amount=0)
+		stay = frappe.get_doc("Reservation", out["reservation"])
+		self.assertEqual(stay.status, "Checked In")
+		self.assertEqual(float(stay.amount_after_tax), 7500)
+		folio.post_remaining_nights(stay)
+		self.assertEqual(folio.post_remaining_nights(stay), 0)
+		bill = frappe.get_doc("Folio", out["folio"])
+		self.assertFalse(bill.payments)
+		charges = [row for row in bill.charges if row.charge_type == "Room"]
+		self.assertEqual(len(charges), 1)
+		charge = charges[0]
+		self.assertAlmostEqual(float(charge.amount), quote["amount_before_tax"], places=5)
+		self.assertEqual(float(charge.gst_rate), quote["tax_percent"])
+		self.assertEqual(float(charge.reception_discount_amount), 2500)
+		with self.assertRaises(frappe.PermissionError):
+			api.post_discount(out["folio"], kind="Amount", value=100, reason="Do not stack this discount")
 
 	def test_group_keeps_each_rooms_own_discount(self):
 		rooms = [{"room_type": self.types["DBL"], "reception_discount_amount": 1875},
