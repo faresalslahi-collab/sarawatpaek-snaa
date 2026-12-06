@@ -1646,8 +1646,10 @@ export default function FolioView() {
                           reason_code: allowance.reason_code || undefined,
                           pin: allowancePin || undefined,
                         })).catch((e) => {
-                          // the manager approves their own allowance: ask for their PIN
-                          if (serverError(e).includes("SUPERVISOR_PIN_REQUIRED")) {
+                          // A cached "unlocked" banner can outlast the server session.
+                          // The server rejects missing PIN before posting; ask for it
+                          // in this form, then let the user explicitly submit again.
+                          if (/\b(?:SUPERVISOR_)?PIN_REQUIRED:/.test(serverError(e))) {
                             setAllowancePin("")
                             return null
                           }
@@ -1667,7 +1669,7 @@ export default function FolioView() {
                   </Button>
                 </div>
                 {allowancePin !== null && (
-                  <p className="mt-2 text-xs text-zinc-600">{t("Your PIN signs this allowance, like the paper voucher.")}</p>
+                  <p className="mt-2 text-xs text-zinc-600">{t("Enter your PIN to continue.")}</p>
                 )}
                 {allowanceNote && <p className="mt-2 text-xs text-amber-700">{allowanceNote}</p>}
                 <div className="mt-2">
