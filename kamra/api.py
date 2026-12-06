@@ -7287,7 +7287,7 @@ def set_late_arrival(reservation: str, late_arrival: int = 1,
 def booking_options(property: str):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
-	from kamra.sarawat_reception_discount import policy_options
+	from kamra.sarawat_reception_discount import ROOM_CODES, is_scoped_property, policy_options
 	rooms = frappe.get_all(
 		"Room Type", filters={"property": property, "disabled": 0},
 		fields=["name", "room_type_code", "room_type_name", "base_price",
@@ -7298,6 +7298,8 @@ def booking_options(property: str):
 	return {
 		"room_types": rooms,
 		"receptionist_discount_policy": policy_options(property, rooms),
+		"hotel_room_type_defaults": ([r.name for r in rooms if r.room_type_code in ROOM_CODES]
+		                            if is_scoped_property(property) else None),
 		"meal_plans": frappe.get_all(
 			"Meal Plan", filters={"property": property, "disabled": 0},
 			fields=["name", "code", "label", "price_per_adult", "is_default"],

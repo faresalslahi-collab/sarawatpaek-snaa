@@ -69,7 +69,9 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		        "check_in_date": self.ci, "check_out_date": self.co, **kwargs}
 
 	def test_options_include_only_eligible_room_tariffs_for_front_desk(self):
-		allowed = api.booking_options(self.property_name)["receptionist_discount_policy"]
+		options = api.booking_options(self.property_name)
+		allowed = options["receptionist_discount_policy"]
+		self.assertEqual(set(options["hotel_room_type_defaults"]), set(allowed["tariffs"]))
 		self.assertEqual(allowed["tariffs"], {self.types["LSUT"]: 40_000,
 		                                     self.types["DLUX"]: 20_000,
 		                                     self.types["DBL"]: 15_000,
@@ -78,7 +80,9 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		                                     self.types["TRP"]: 26_000})
 		self.assertEqual((allowed["min_percent"], allowed["max_percent"]), (12.5, 25))
 		frappe.set_user("Administrator")
-		self.assertIsNone(api.booking_options(self.property_name).get("receptionist_discount_policy"))
+		admin_options = api.booking_options(self.property_name)
+		self.assertIsNone(admin_options["receptionist_discount_policy"])
+		self.assertEqual(admin_options["hotel_room_type_defaults"], options["hotel_room_type_defaults"])
 
 	def test_quote_and_booking_lock_the_same_discount_across_nights(self):
 		request = self.stay("DLUX", reception_discount_amount=3000)
