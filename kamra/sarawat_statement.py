@@ -7,6 +7,8 @@ from frappe.utils import getdate
 
 from kamra.authz import assert_property_access
 from kamra.business_date import get_business_date
+from kamra.sarawat_daily_attendance import attendance_text, punches_text
+from kamra.sarawat_daily_attendance import snapshot as attendance_snapshot
 from kamra.sarawat_reception_discount import PROPERTY, is_scoped_property
 
 OUTLETS = ("المجالس العامة والتذاكر", "الشيش", "المغسلة", "البقالة")
@@ -122,19 +124,13 @@ def build(day=None):
     """, args)[0]
     gross = sum(tenders.values())
     expenses = outflows["Paid Out"] + outflows["Petty Cash"]
-    names = None
-    attendance_count = 0
-    if frappe.db.exists("DocType", "Attendance"):
-        filters = {"company":company,"attendance_date":day,"docstatus":1}
-        attendance_count = frappe.db.count("Attendance", filters)
-        if attendance_count:
-            names = frappe.get_all("Attendance", filters={**filters, "status":"Absent"},
-                pluck="employee_name", order_by="employee_name")
+    hr = attendance_snapshot(company, day)
     return dict(day=str(day), occupancy=occupancy(day), sales=sales, posts=room_posts,
         tenders=tenders, boxes=dict(boxes), gross=gross, advance=kinds.get("Advance",0),
         settlement=kinds.get("Payment",0), deposit=kinds.get("Security Deposit",0),
         reconciliation=reconcile_cash(args, txns, conf), discounts=sum(discounts), expenses=expenses, refunds=outflows["Refund"],
-        net=gross-expenses-outflows["Refund"], vouchers=vouchers, absent=names, fmt=fmt)
+        net=gross-expenses-outflows["Refund"], vouchers=vouchers, fmt=fmt,
+        attendance_summary=attendance_text(hr['attendance']), punches_summary=punches_text(hr['punches']))
 
 
 def transfer_provider(txn):
