@@ -286,7 +286,8 @@ def _deposit(res) -> dict:
 	from kamra.deposit import deposit_satisfied, deposit_state
 	sec = deposit_state(res)
 	adv = _deposit_state(res)
-	sec_applies = flt(sec.get("required")) > 0 and sec.get("status") != "None"
+	sec_applies = (not sec.get("hide_from_workflow") and flt(sec.get("required")) > 0
+	               and sec.get("status") != "None")
 	adv_due = flt(adv.get("due")) if adv.get("can_take") else 0.0
 	return {
 		"applies": bool(sec_applies or adv_due > 0.009),

@@ -1681,6 +1681,9 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			out["idempotent_replay"] = 1
 			return out
 	doc = frappe.get_doc("Folio", folio)
+	if kind == "Security Deposit":
+		from kamra.deposit import assert_security_collection_enabled
+		assert_security_collection_enabled(doc.property)
 	from kamra.localization import assert_payment_mode
 	assert_payment_mode(doc.property, mode)
 	from kamra.card_network import clean as clean_card
@@ -3701,8 +3704,10 @@ def folio_invoice(folio: str):
 		"transaction_code": p.get("transaction_code"),
 		"gl_code": p.get("gl_code"), "refund_of": p.get("refund_of"),
 	} for p in doc.payments]
+	from kamra.deposit import security_collection_disabled
 	from kamra.sarawat_folio_discount import booking_discount_only
 	return {
+		"security_collection_disabled": security_collection_disabled(doc.property),
 		"folio": doc.as_dict(),
 		"booking_discount_only": booking_discount_only(doc),
 		"lines": lines,
