@@ -1,0 +1,10 @@
+# Historical cash correction acceptance (draft)
+ 
+A cash recording correction is not a new receipt, a payout, a price override, or an allowance. A correction must be source-linked, idempotent, supervised and transactional. Do not merge this draft as a repair: its preview has no production write implementation.
+ 
+- An advance is recorded larger than the cash actually received, then the stay price is corrected to the actual amount: credit against the folio, expected till cash, and any posted held liability must each decrease by the erroneous difference. There is zero physical cash movement. The corrected receipt is the only eligible funding for the future sales invoice.
+- A general cash refund was booked for more than a security deposit that was actually returned: reverse the general refund in the original folio and till; register the evidenced, already-completed security return against that deposit only, without disbursing again. If the original general refund never posted to ERPNext, do not create a phantom ERP reversal; only the real security return belongs there.
+ 
+Integration guard: the native held-fund settlement currently matches the submitted ERP journal amount exactly to the original Folio Payment and the applied Guest ledger credit. An isolated ERP journal adjustment, or just editing the Folio Payment, does not update all those matching sources. The write implementation must make the same native logic read the source-linked net amount, or atomically and visibly reverse and reissue those linked records. It must not fall through to the ordinary refund hook or the guest messaging flow.
+ 
+Before production, prove with synthetic reservations on an isolated Frappe/ERPNext site: exact identity/property/currency/date/till matching, rejection on missing or already applied linkage, opposing postings on original accounts, unchanged cash handover, zero balance after a corrected fully paid night, one-time sales invoice and held-fund application, rollback on failure, no payout, no guest notification, and no effects on other folios or closed shifts. Do not include live identifiers in public artifacts.
