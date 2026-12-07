@@ -24,6 +24,14 @@ class CashCorrectionPreviewTest(unittest.TestCase):
                          (-700000, -700000, -700000))
         self.assertEqual((p.checkout_balance, p.physical_cash_to_move), (700000, 0))
 
+    def test_already_corrected_tariff_leaves_no_balance_and_only_real_advance(self):
+        p = preview_excess_advance(recorded=2500000, actual_received=1800000,
+                                  erp_recorded=2500000, checkout_due=-700000)
+        self.assertEqual(p.checkout_balance, 0)
+        self.assertEqual(p.advance_available_to_apply, 1800000)
+        self.assertEqual(p.erp_expected_cash_delta, -700000)
+        self.assertEqual(p.physical_cash_to_move, 0)
+
     def test_refuses_non_matching_erp_receipt(self):
         with self.assertRaisesRegex(ValueError, "exact ERPNext"):
             preview_excess_advance(recorded=2500000, actual_received=1800000,
