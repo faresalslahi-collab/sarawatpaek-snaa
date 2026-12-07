@@ -46,7 +46,7 @@ def _policy_amount(property: str) -> float:
 def security_collection_disabled(property: str) -> bool:
 	"""Sarawat's explicit zero-security policy; other properties keep manual collection."""
 	from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
-	return (getattr(frappe.local, "site", None) in (FINAL_SITE, UAT_SITE)
+	return (getattr(getattr(frappe, "local", None), "site", None) in (FINAL_SITE, UAT_SITE)
 	        and property == "فندق ومنتجع السروات بارك"
 	        and _policy_amount(property) == 0)
 
