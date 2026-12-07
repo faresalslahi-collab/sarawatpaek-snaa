@@ -18,6 +18,8 @@ class CorrectionPreview:
     checkout_balance: int
     erp_expected_cash_delta: int
     physical_cash_to_move: int = 0
+    # Only this proven amount may later be applied against room receivables.
+    advance_available_to_apply: int | None = None
 
 
 def _check_ints(values):
@@ -36,7 +38,8 @@ def preview_excess_advance(*, recorded, actual_received, erp_recorded, checkout_
     if erp_recorded != recorded:
         raise ValueError("Review exact ERPNext posting before correcting the advance")
     delta = actual_received - recorded
-    return CorrectionPreview(delta, delta, delta, 0, checkout_due - delta, delta)
+    return CorrectionPreview(delta, delta, delta, 0, checkout_due - delta, delta,
+                             advance_available_to_apply=actual_received)
 
 
 def preview_refund_reclassification(*, general_refund, returned_security,
