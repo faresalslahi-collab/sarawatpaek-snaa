@@ -18,6 +18,7 @@ import { Button } from "./ui/button"
 
 
 export interface SecurityDepositState {
+  hide_from_workflow?: boolean
   name: string | null
   status: "None" | "Required" | "Waived" | "Collected" | "Held" | "Withheld" | "Refunded"
   policy_amount: number

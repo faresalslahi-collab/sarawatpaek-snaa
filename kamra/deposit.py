@@ -43,6 +43,19 @@ def _policy_amount(property: str) -> float:
 	                                   "security_deposit_amount") or 0)
 
 
+def security_collection_disabled(property: str) -> bool:
+	"""Sarawat's explicit zero-security policy; other properties keep manual collection."""
+	from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
+	return (getattr(getattr(frappe, "local", None), "site", None) in (FINAL_SITE, UAT_SITE)
+	        and property == "فندق ومنتجع السروات بارك"
+	        and _policy_amount(property) == 0)
+
+
+def assert_security_collection_enabled(property: str) -> None:
+	if security_collection_disabled(property):
+		frappe.throw(_("Security deposit collection is disabled for this property."))
+
+
 def ensure_deposit_for_reservation(reservation, amount: float = 0) -> str | None:
 	"""The stay's Security Deposit row, created on first need. The amount
 	comes from the property's policy; with no policy, a desk-agreed amount
@@ -146,6 +159,7 @@ def collect_deposit(reservation: str, amount: float, *, mode: str = "Cash",
 			state["idempotent_replay"] = 1
 			return state
 	res = _reservation(reservation)
+	assert_security_collection_enabled(res.property)
 	if res.status not in COLLECT_STATUSES:
 		frappe.throw(_("A security deposit can't be taken on a {0} booking.")
 		             .format(res.status))
@@ -356,6 +370,7 @@ def deposit_state(res) -> dict:
 	if isinstance(res, str):
 		res = frappe.get_doc("Reservation", res)
 	policy = _policy_amount(res.property)
+	collection_disabled = security_collection_disabled(res.property)
 	row = frappe.db.get_value(
 		"Security Deposit", {"reservation": res.name},
 		["name", "status", "required_amount", "collected_amount",
@@ -393,7 +408,12 @@ def deposit_state(res) -> dict:
 			history.append({"kind": "Withheld", "date": str(c.posting_date),
 			                "amount": flt(c.amount),
 			                "note": c.description.split(":", 1)[-1].strip()})
+	# Keep historical money visible even after collection is switched off.
+	hide_from_workflow = collection_disabled and not history and not any(
+		(held, collected, flt(row.withheld_amount), flt(row.refunded_amount))
+		if row else (held, collected))
 	return {
+		"hide_from_workflow": hide_from_workflow,
 		"name": row.name if row else None,
 		"status": status,
 		"policy_amount": policy,
@@ -408,8 +428,8 @@ def deposit_state(res) -> dict:
 		"folio": folio.name if folio else None,
 		"folio_credit": max(0.0, -flt(folio.balance)) if folio else 0.0,
 		"history": history,
-		"can_collect": in_play and status not in ("Waived", "Refunded"),
-		"can_waive": in_play and collected <= 0 and status != "Waived"
+		"can_collect": in_play and not collection_disabled and status not in ("Waived", "Refunded"),
+		"can_waive": in_play and not hide_from_workflow and collected <= 0 and status != "Waived"
 			and required > 0,
 		"can_withhold": held > 0 and folio_open,
 		"can_refund": held > 0 and folio_open,

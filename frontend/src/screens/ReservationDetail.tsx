@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useRealtime } from "../lib/realtime"
+import { useAuth } from "../lib/auth"
+import { hideBookingSecurityDeposit } from "../lib/sarawatBookingDisplay"
 import {
   BedDouble,
   CalendarDays,
@@ -193,6 +195,7 @@ export default function ReservationDetail({
   onClose: () => void
 }) {
   useUILanguage()
+  const { roles, isAdministrator } = useAuth()
   const name = String(row.name)
   const [d, setD] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -402,7 +405,14 @@ export default function ReservationDetail({
         />
       )}
 
-      {d.security_deposit && (
+      {d.security_deposit && !d.security_deposit.hide_from_workflow && !hideBookingSecurityDeposit({
+        property: d.property,
+        roomType: d.room_type,
+        reservationStatus: d.status,
+        roles,
+        isAdministrator,
+        deposit: d.security_deposit,
+      }) && (
         <SecurityDepositPanel
           reservation={d.name}
           deposit={d.security_deposit}
