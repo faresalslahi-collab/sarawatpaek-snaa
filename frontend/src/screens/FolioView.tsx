@@ -31,6 +31,7 @@ const inr = (n: unknown) =>
 
 interface InvoiceData {
   booking_discount_only: boolean
+  security_collection_disabled?: boolean
   folio: {
     name: string
     property?: string
@@ -1743,7 +1744,7 @@ export default function FolioView() {
                 title={t("What this money is: against the bill, an advance, or a refundable deposit")}
                 onChange={(e) => setPayment({ ...payment, kind: e.target.value })}
               >
-                {["Payment", "Advance", ...(fxRate ? [] : ["Security Deposit"])].map((k) => (
+                {["Payment", "Advance", ...(fxRate || data?.security_collection_disabled ? [] : ["Security Deposit"])].map((k) => (
                   <option key={k} value={k}>{t(k)}</option>
                 ))}
               </select>

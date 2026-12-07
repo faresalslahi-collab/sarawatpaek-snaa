@@ -405,7 +405,7 @@ export default function ReservationDetail({
         />
       )}
 
-      {d.security_deposit && !hideBookingSecurityDeposit({
+      {d.security_deposit && !d.security_deposit.hide_from_workflow && !hideBookingSecurityDeposit({
         property: d.property,
         roomType: d.room_type,
         reservationStatus: d.status,

@@ -997,7 +997,7 @@ export default function CheckInDialog(props: {
               {!flow.deposit.satisfied && (
                 <TillCard till={flow.till} onOpened={load} purpose={t("to take the deposit")} />
               )}
-              {flow.deposit.security.status !== "None" && (
+              {!flow.deposit.security.hide_from_workflow && flow.deposit.security.status !== "None" && (
                 <SecurityDepositPanel
                   reservation={r.name}
                   deposit={flow.deposit.security}
@@ -1013,7 +1013,7 @@ export default function CheckInDialog(props: {
                   onChanged={() => load()}
                 />
               )}
-              {flow.deposit.satisfied ? (
+              {flow.deposit.security.hide_from_workflow ? null : flow.deposit.satisfied ? (
                 <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
                   {flow.deposit.security.status === "Waived"
                     ? t("Security deposit waived. Continue.")
