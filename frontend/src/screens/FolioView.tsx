@@ -445,6 +445,27 @@ export default function FolioView() {
 
   return (
     <div>
+      {open && folio.property === "فندق ومنتجع السروات بارك" && (
+        <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
+          <h2 className="mb-3 text-sm font-semibold">ملخص الحساب قبل الإغلاق</h2>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["صافي الفاتورة", folio.grand_total],
+              ["صافي المدفوعات", folio.payments_total],
+              ["المتبقي على النزيل", Math.max(0, folio.balance)],
+              ["رصيد لصالح النزيل", Math.max(0, -folio.balance)],
+            ].map(([label, amount]) => (
+              <div key={String(label)} className="rounded-lg border border-zinc-200 p-3">
+                <p className="text-xs text-zinc-500">{label}</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{cur()}{inr(amount)}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-zinc-600">
+            {folio.balance > 0 ? "توجد مستحقات على النزيل" : folio.balance < 0 ? "يوجد رصيد لصالح النزيل" : "الرصيد مسدد"}
+          </p>
+        </section>
+      )}
       <div className="mb-4 flex items-center justify-between print:hidden">
         <Link
           to="/billing"
