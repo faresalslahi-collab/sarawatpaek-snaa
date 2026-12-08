@@ -62,7 +62,7 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.ci = str(add_days(nowdate(), 10))
 		self.co = str(add_days(nowdate(), 12))
 		self.reception = ensure_user("reception-discounts@example.invalid", ["Front Desk"])
-		frappe.set_user(self.reception)
+		frappe.set_user(self.reception)  # nosemgrep: frappe-setuser -- synthetic test role switching only
 
 	def stay(self, code="LSUT", **kwargs):
 		return {"property": self.property_name, "room_type": self.types[code],
@@ -79,7 +79,7 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		                                     self.types["TWN"]: 15_000,
 		                                     self.types["TRP"]: 26_000})
 		self.assertEqual((allowed["min_percent"], allowed["max_percent"]), (12.5, 25))
-		frappe.set_user("Administrator")
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		admin_options = api.booking_options(self.property_name)
 		self.assertIsNone(admin_options["receptionist_discount_policy"])
 		self.assertEqual(admin_options["hotel_room_type_defaults"], options["hotel_room_type_defaults"])
@@ -222,13 +222,13 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.assertEqual(float(stay.amount_after_tax), 70_000)
 
 	def test_older_booking_can_be_edited_without_changing_its_confirmed_rate(self):
-		frappe.set_user("Administrator")
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		out = api.create_booking(**self.stay(), guest_name="UT Existing Rate",
 		                         night_prices=[{"date": self.ci, "price": 30_000}])
 		stay = frappe.get_doc("Reservation", out["reservation"])
 		original = float(stay.amount_after_tax)
 		self.assertFalse(stay.reception_tariff)
-		frappe.set_user(self.reception)
+		frappe.set_user(self.reception)  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		stay.special_requests = "Late arrival"
 		stay.save()
 		stay.reload()
@@ -237,10 +237,10 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 
 	def test_extension_keeps_the_original_tariff_after_a_rate_card_update(self):
 		out = api.create_booking(**self.stay("DBL", reception_discount_amount=1875), guest_name="UT Extension")
-		frappe.set_user("Administrator")
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		frappe.db.set_value("Room Type", self.types["DBL"], "base_price", 20_000)
 		frappe.clear_document_cache("Room Type", self.types["DBL"])
-		frappe.set_user(self.reception)
+		frappe.set_user(self.reception)  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		longer = str(add_days(self.co, 1))
 		preview = api.amend_stay_preview(out["reservation"], self.ci, longer)
 		self.assertEqual(preview["new_amount"], 39_375)
@@ -282,7 +282,7 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.assertEqual(float(stay.amount_after_tax), 80_000)
 
 	def test_registered_day_rate_remains_available_without_other_discounts(self):
-		frappe.set_user("Administrator")
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		hourly = frappe.get_doc({
 			"doctype": "Rate Plan", "property": self.property_name,
 			"rate_plan_name": "UT Reception Hourly", "code": "UT-HOURLY", "modifier_type": "Percent",
@@ -292,7 +292,7 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 			"doctype": "Rate Plan", "property": self.property_name, "rate_plan_name": "UT Overnight",
 			"code": "UT-NIGHT", "modifier_type": "Percent", "modifier_value": -50,
 		}).insert()
-		frappe.set_user(self.reception)
+		frappe.set_user(self.reception)  # nosemgrep: frappe-setuser -- synthetic test role switching only
 		day_use = self.stay(check_out_date=self.ci, check_in_time="10:00", check_out_time="14:00")
 		self.assertEqual(api.get_quote(**day_use, rate_plan=hourly.name)["amount_after_tax"], 4000)
 		with self.assertRaises(frappe.PermissionError):
