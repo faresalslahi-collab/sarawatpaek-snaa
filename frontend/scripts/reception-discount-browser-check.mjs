@@ -14,7 +14,7 @@ try {
     name, room_type_name, base_price, adults_capacity: 2, children_capacity: 0,
   })
   const roomTypes = [room("pmj", "Private majlis", 10000), room("dbl", "Double room", 15000),
-    room("lsut", "Luxury suite", 40000)]
+    room("lsut", "Luxury suite", 40000), room("hall", "Event hall", 50000)]
   let policyAvailable = true
   const quotes = []
   const availability = []
@@ -31,9 +31,9 @@ try {
     if (method === "kamra.rates.rate_options") message = { nights: [], plain: { room_total: 15000, amount_after_tax: 15000 }, plans: [], voucher: null }
     if (method === "kamra.api.booking_options") {
       message = {
-        room_types: roomTypes, hotel_room_type_defaults: ["dbl", "lsut"],
+        room_types: roomTypes, hotel_room_type_defaults: ["dbl", "lsut"], daily_majlis_type_names: ["pmj"],
         receptionist_discount_policy: policyAvailable ? {
-          min_percent: 12.5, max_percent: 25, tariffs: { dbl: 15000, lsut: 40000 },
+          min_percent: 12.5, max_percent: 25, tariffs: { pmj: 10000, dbl: 15000, lsut: 40000 }, daily_majlis: ["pmj"],
         } : null,
         meal_plans: [], rate_plans: [], companies: [], travel_agents: [], experiences: [],
         property: { country: "Yemen", checkin_time: "14:00", checkout_time: "12:00" },
@@ -65,12 +65,29 @@ try {
   await discount.check()
   await page.waitForFunction(() => !!document.querySelector('input[type="number"][min="1875"]'))
   assert.equal(await page.locator('input[type="number"][min="1875"]').inputValue(), "1875")
-  await roomType.selectOption("pmj")
-  await page.getByText("Reception discount applies only to eligible overnight hotel rooms.").waitFor()
+  await roomType.selectOption("hall")
+  await page.getByText("Reception discount applies only to eligible hotel rooms or private majlis bookings.").waitFor()
   assert.equal(await discount.count(), 0)
+  await roomType.selectOption("pmj")
+  await page.getByRole("radio", { name: "Day use" }).click()
+  await page.getByText("Official daily rate").waitFor()
+  await discount.check()
+  const dailyAmount = page.getByLabel("Discount for this majlis booking")
+  assert.equal(await dailyAmount.inputValue(), "1250")
+  const [request] = await Promise.all([
+    page.waitForRequest((req) => req.url().endsWith("kamra.api.get_quote") &&
+      req.postDataJSON().room_type === "pmj" && req.postDataJSON().reception_discount_amount === 2500),
+    dailyAmount.fill("2500"),
+  ])
+  const params = request.postDataJSON()
+  assert.equal(params.check_in_date, params.check_out_date)
   await page.getByRole("radio", { name: "Walk-in" }).click()
   assert.equal(await roomType.inputValue(), "pmj", "an explicit majlis choice is not overwritten")
-  assert.equal(await discount.count(), 0)
+  assert.equal(await dailyAmount.inputValue(), "2500")
+  assert.equal(await discount.count(), 1)
+  await page.getByText("Daily rate after discount").waitFor()
+  await roomType.selectOption("dbl")
+  assert.equal(await discount.count(), 0, "same-day hotel room is not a private-majlis booking")
 
   await openBooking()
   await discount.waitFor()

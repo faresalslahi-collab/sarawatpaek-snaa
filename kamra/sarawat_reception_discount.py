@@ -1,4 +1,4 @@
-"""Sarawat's room-tariff policy for overnight reservations made at reception."""
+"""Sarawat's room-tariff policy for room and private-majlis reservations made at reception."""
 
 from decimal import Decimal, InvalidOperation
 
@@ -11,6 +11,8 @@ from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
 
 PROPERTY = "فندق ومنتجع السروات بارك"
 ROOM_CODES = frozenset({"DBL", "TWN", "TRP", "DLUX", "MSUT", "LSUT"})
+MAJLIS_CODES = frozenset({"PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G"})
+RECEPTION_CODES = ROOM_CODES | MAJLIS_CODES
 MIN_PERCENT = Decimal("12.5")
 MAX_PERCENT = Decimal("25")
 
@@ -30,11 +32,25 @@ def is_scoped_receptionist(property):
 	return "Front Desk" in roles and not roles.intersection((*ADMIN, "Revenue Manager"))
 
 
+def room_code(property, room_type):
+	if property == PROPERTY and room_type:
+		return frappe.db.get_value("Room Type", {"name": room_type, "property": property}, "room_type_code")
+	return None
+
+
 def is_eligible_room(property, room_type):
-	if property != PROPERTY or not room_type:
+	return room_code(property, room_type) in RECEPTION_CODES
+
+
+def is_majlis(property, room_type):
+	return room_code(property, room_type) in MAJLIS_CODES
+
+
+def eligible_stay(code, first, last):
+	if code not in RECEPTION_CODES or not first or not last:
 		return False
-	code = frappe.db.get_value("Room Type", {"name": room_type, "property": property}, "room_type_code")
-	return code in ROOM_CODES
+	first, last = getdate(first), getdate(last)
+	return first < last or (first == last and code in MAJLIS_CODES)
 
 
 def policy_options(property, rooms):
@@ -42,7 +58,8 @@ def policy_options(property, rooms):
 		return None
 	return {
 		"min_percent": float(MIN_PERCENT), "max_percent": float(MAX_PERCENT),
-		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in ROOM_CODES},
+		"daily_majlis": [r.name for r in rooms if r.room_type_code in MAJLIS_CODES],
+		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in RECEPTION_CODES},
 	}
 
 
@@ -82,16 +99,17 @@ def _day_plan(property, rate_plan):
 def booking_terms(property, room_type, first, last, amount=None, *, night_prices=None,
                   rate_plan=None, voucher=None, company=None, group_booking=None, ota_total=0):
 	"""Return pricing inputs for a covered booking. Every endpoint checks before writing."""
-	if not (is_scoped_receptionist(property) and is_eligible_room(property, room_type)):
+	code = room_code(property, room_type) if is_scoped_receptionist(property) else None
+	if code not in RECEPTION_CODES:
 		if amount not in (None, "", 0, "0"):
 			_no_custom_price()
 		return {}
-	overnight = getdate(first) < getdate(last)
-	explicit_plan = rate_plan if overnight or not _day_plan(property, rate_plan) else None
+	covered = eligible_stay(code, first, last)
+	explicit_plan = rate_plan if covered or not _day_plan(property, rate_plan) else None
 	if (night_prices not in (None, "", [], {}, "[]") or flt(ota_total) != 0
 			or _conflicting_terms(property, room_type, explicit_plan, voucher, company, group_booking)):
 		_no_custom_price()
-	if not overnight:
+	if not covered:
 		if amount not in (None, "", 0, "0"):
 			_no_custom_price()
 		return {}
@@ -135,9 +153,10 @@ def prepare_reservation(doc):
 		         ("reception_tariff", "reception_discount_amount")):
 			_no_custom_price()
 		return
-	eligible = is_eligible_room(doc.property, doc.room_type)
-	overnight = getdate(doc.check_in_date) < getdate(doc.check_out_date)
-	if old and old.get("reception_tariff") and (not eligible or not overnight):
+	code = room_code(doc.property, doc.room_type)
+	eligible = code in RECEPTION_CODES
+	covered = eligible_stay(code, doc.check_in_date, doc.check_out_date)
+	if old and old.get("reception_tariff") and not covered:
 		doc.reception_tariff = doc.reception_discount_amount = 0
 	if not eligible:
 		if doc.get("reception_tariff") or doc.get("reception_discount_amount"):
@@ -155,24 +174,25 @@ def prepare_reservation(doc):
 				       ("amount_before_tax", "tax_amount", "amount_after_tax", "discount_amount"))
 				or _locked_rows(doc) != _locked_rows(old)):
 			_no_custom_price()
-		if (overnight and flt(doc.get("reception_tariff")) != flt(old.get("reception_tariff"))
-				and doc.room_type == old.room_type and getdate(old.check_in_date) < getdate(old.check_out_date)):
+		if (covered and flt(doc.get("reception_tariff")) != flt(old.get("reception_tariff"))
+				and doc.room_type == old.room_type and eligible_stay(code, old.check_in_date, old.check_out_date)):
 			_no_custom_price()
 		# Non-price edits to historical manual or negotiated stays keep their rate source.
 		if (not old.get("reception_tariff") and not doc.get("reception_tariff") and doc.room_type == old.room_type
-				and overnight == (getdate(old.check_in_date) < getdate(old.check_out_date))
+				and (getdate(doc.check_in_date) < getdate(doc.check_out_date))
+				    == (getdate(old.check_in_date) < getdate(old.check_out_date))
 				and not doc.get("reception_discount_amount")
 				and not any(_changed(doc, old, k) for k in
 					("auto_price", "agreed_rate", "rate_plan", "voucher", "company", "group_booking"))):
 			return
 	plan = doc.get("rate_plan")
-	explicit_plan = plan if overnight or not _day_plan(doc.property, plan) else None
+	explicit_plan = plan if covered or not _day_plan(doc.property, plan) else None
 	if (not cint(doc.auto_price) or flt(doc.get("agreed_rate")) != 0
 			or _conflicting_terms(doc.property, doc.room_type, explicit_plan, doc.get("voucher"),
 			                      doc.get("company"), doc.get("group_booking"))
 			or (not old and doc.get("night_rates"))):
 		_no_custom_price()
-	if not overnight:
+	if not covered:
 		if doc.get("reception_tariff") or doc.get("reception_discount_amount"):
 			_no_custom_price()
 		return

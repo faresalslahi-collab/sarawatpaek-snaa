@@ -24,4 +24,10 @@ for (const [type, min, max] of [["suite", 5000, 10000], ["deluxe", 2500, 5000], 
 assert.equal(receptionDiscount({ ...policy, tariffs: { unpriced: 0 } }, "unpriced").valid, false)
 assert.equal(receptionDiscount(policy, "majlis", "800"), null)
 assert.equal(receptionDiscount(null, "suite", "8000"), null)
+const majlisPolicy = { ...policy, tariffs: { ...policy.tariffs, majlis: 10000 }, daily_majlis: ["majlis"] }
+assert.equal(receptionDiscount(majlisPolicy, "majlis", "2500", true).valid, true)
+assert.equal(receptionDiscount(majlisPolicy, "majlis", "2501", true).valid, false)
+assert.equal(receptionDiscount(majlisPolicy, "majlis", "2500", false).valid, true)
+assert.equal(receptionDiscount(majlisPolicy, "double", "1875", true), null)
+assert.equal(receptionDiscount(majlisPolicy, "ticket-705", "2500", true), null)
 console.log("reception-discount-check: ok")

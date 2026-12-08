@@ -72,7 +72,7 @@ class ReceptionDiscountPostingTests(AuditTestCase):
 	def test_controlled_room_discounts_and_billing_adjustments(self):
 		folio.post_room_night(self.stay, TODAY)
 		with patch("kamra.sarawat_folio_discount.is_scoped_receptionist", return_value=True), \
-		     patch("kamra.sarawat_folio_discount.is_eligible_room", return_value=True):
+		     patch("kamra.sarawat_folio_discount.room_code", return_value="DBL"):
 			self.assertTrue(api.folio_invoice(self.bill)["booking_discount_only"])
 			with self.assertRaises(frappe.PermissionError):
 				api.post_discount(self.bill, kind="Percent", value=30, preview=1)

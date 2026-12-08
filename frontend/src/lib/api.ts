@@ -475,6 +475,7 @@ export interface CalendarData {
 export interface BookingOptions {
   receptionist_discount_policy?: ReceptionDiscountPolicy | null
   hotel_room_type_defaults?: string[] | null
+  daily_majlis_type_names?: string[] | null
   room_types: {
     name: string
     room_type_name: string
