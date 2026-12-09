@@ -41,11 +41,16 @@ class RefundCase(AuditTestCase):
 		settings.save_settings(PROP_A, "finance", {"use_cashier_tills": on})
 
 	def open_till(self, user="Administrator"):
+		property_name = frappe.db.get_value("POS Outlet", self.outlet, "property")
+		terminal = cashier.save_terminal(
+			property_name, f"{self.outlet} {user} test till",
+			kind="Restaurant", outlet=self.outlet)["name"]
+		previous = frappe.session.user
 		frappe.set_user(user)  # nosemgrep: frappe-setuser -- test opens a till as this user
 		try:
-			return cashier.open_session(PROP_A, opening_float=0)["name"]
+			return cashier.open_session(property_name, opening_float=0, cashier_terminal=terminal)["name"]
 		finally:
-			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- back to the test user
+			frappe.set_user(previous)  # nosemgrep: frappe-setuser -- restore the test user
 
 	def bill(self, *items, **extra):
 		return pos.create_order(
@@ -55,8 +60,13 @@ class RefundCase(AuditTestCase):
 
 	def paid_bill(self, mode="Cash", *items):
 		order = self.bill(*items)
-		pos.pay_order(order, mode)
+		self.pay(order, mode)
 		return order
+
+	def pay(self, order, mode):
+		if mode in cashier.CASH_MODES or mode == "Bank Transfer":
+			self.open_till(frappe.session.user)
+		return pos.pay_order(order, mode)
 
 	def field(self, order, name):
 		return frappe.db.get_value("POS Order", order, name)
@@ -152,6 +162,8 @@ class TestThePatch(RefundCase):
 
 	def test_without_a_record_it_needs_a_property_without_tills(self):
 		order = self.paid_bill()
+		# Simulate a historical paid order without the pre-migration till row.
+		frappe.db.delete("Cashier Transaction", {"pos_order": order, "kind": "Payment"})
 		self.forget(order)
 		self.run_patch()
 		self.assertEqual(self.field(order, "paid_amount"), 0)
@@ -213,7 +225,7 @@ class TestTheMoney(Refunding):
 	def test_a_discount_is_shared_too(self):
 		order = self.bill()
 		pos.apply_discount(order, 6000, "regular")
-		pos.pay_order(order, "Cash")
+		self.pay(order, "Cash")
 		self.assertEqual(self.field(order, "paid_amount"), 65340)
 		self.assertEqual(self.items(order, self.pick(order, self.latte))["amount"], 27225)
 
@@ -328,7 +340,7 @@ class TestCurrencyDigits(Refunding):
 		dishes = self.counter(Ribs=72727.272727, Shake=27272.727273, Cookies=29090.909091)
 		order = self.bill(*((dish, 1) for dish in dishes))
 		pos.apply_discount(order, 10000, "regular")
-		pos.pay_order(order, "Cash")
+		self.pay(order, "Cash")
 		self.assertEqual(self.field(order, "paid_amount"), 131000)
 		return order, dishes
 
@@ -337,7 +349,7 @@ class TestCurrencyDigits(Refunding):
 		rounded to whole rupiah (#753)."""
 		dishes = self.counter(levy_percent=5, Tea=10890, Rice=54545.454545)
 		order = self.bill(*((dish, 1) for dish in dishes))
-		pos.pay_order(order, "Cash")
+		self.pay(order, "Cash")
 		self.assertEqual(self.field(order, "paid_amount"), paid)
 		return order, dishes
 
@@ -571,8 +583,11 @@ class TestTheTill(Refunding):
 			fields=["session", "mode", "amount"])
 
 	def test_only_your_own_open_till(self):
-		self.open_till(SUPERVISOR)
-		order = self.paid_bill()
+		self.as_user(SUPERVISOR)
+		try:
+			order = self.paid_bill()
+		finally:
+			self.as_user("Administrator")
 		with self.assertRaisesRegex(frappe.ValidationError, "NO_OPEN_SESSION"):
 			self.refund(order)
 		mine = self.open_till()
@@ -589,7 +604,10 @@ class TestTheTill(Refunding):
 
 	def test_without_tills_the_record_is_the_money_record(self):
 		self.tills(0)
+		opened = self.open_till()
 		order = self.paid_bill()
+		# No till is available at the time of the refund in this scenario.
+		frappe.db.set_value("Cashier Session", opened, "status", "Closed")
 		out = self.refund(order)
 		self.assertEqual(self.till_rows(order), [])
 		self.assertIsNone(frappe.db.get_value("POS Refund", out["refund"], "cashier_session"))
@@ -614,7 +632,7 @@ class TestChoices(Refunding):
 		order = pos.create_order(
 			self.outlet, [{"menu_item": self.latte, "qty": 1, "modifiers": [oat]},
 			              {"menu_item": self.latte, "qty": 1}], table_no="T1")["order"]
-		pos.pay_order(order, "Cash")
+		self.pay(order, "Cash")
 		lines = pos_refunds.refund_options(order)["lines"]
 		self.assertEqual([(x["item_name"], x["choices"]) for x in lines],
 		                 [("UT Latte", ["Oat milk"]), ("UT Latte", [])])
