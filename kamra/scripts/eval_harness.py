@@ -1945,7 +1945,8 @@ def t_kitchen_paid_tickets():
 	from kamra import pos
 	outlet, dish = _eval_bill_outlet("Eval Pay First")
 	o = pos.send_order(outlet, [{"menu_item": dish, "qty": 1}], order_type="Takeaway")
-	pos.pay_order(o["order"], "Cash")
+	with _outlet_till(P, outlet):
+		pos.pay_order(o["order"], "Cash")
 
 	def states():
 		return [i["state"] for t in pos.kitchen_queue(P, outlet=outlet)
@@ -12728,7 +12729,8 @@ def t_pos_menu_prices_include():
 	assert (doc.items[0].menu_rate, round(doc.items[0].rate, 2)) == (50000, 41322.31), doc.items[0].as_dict()
 	pos.apply_discount(order, 15000, "regular")
 	assert pos.bill_data(order)["grand_total"] == 135000, pos.bill_data(order)
-	pos.pay_order(order, "Cash")
+	with _outlet_till(P7, outlet):
+		pos.pay_order(order, "Cash")
 	assert frappe.db.get_value("POS Order", order, "paid_amount") == 135000
 
 	frappe.db.set_value("POS Outlet", outlet, {"prices_include_tax": 0, "prices_include_levy": 0})
@@ -13386,7 +13388,8 @@ def t_unsent_lines_take_stock():
 		order = pos.create_order(outlet, [{"menu_item": dish, "qty": 2, "modifiers": [shot]}],
 		                         table_no="H1")["order"]
 		assert shelf() == 500, "an unsent bill took stock before it closed"
-		pos.pay_order(order, "Cash")
+		with _outlet_till(P, outlet):
+			pos.pay_order(order, "Cash")
 		assert shelf() == 500 - 2 * (18 + 10), ("held then paid left", shelf())
 	finally:
 		st.save_settings(P, "finance", {"use_cashier_tills": tills})
@@ -13405,28 +13408,29 @@ def t_pos_refunds():
 	st.save_settings(P, "finance", {"use_cashier_tills": 0})
 	frappe.db.set_value("Property", P, "require_cashier_pin", 0)
 	try:
-		order = pos.create_order(outlet, [{"menu_item": dish, "qty": 3}], table_no="R1")["order"]
-		pos.pay_order(order, "Cash")
-		paid = frappe.db.get_value("POS Order", order, "paid_amount")
-		assert paid > 0 and shelf() == 7, (paid, shelf())
-		row = frappe.get_doc("POS Order", order).items[0].name
+		with _outlet_till(P, outlet):
+			order = pos.create_order(outlet, [{"menu_item": dish, "qty": 3}], table_no="R1")["order"]
+			pos.pay_order(order, "Cash")
+			paid = frappe.db.get_value("POS Order", order, "paid_amount")
+			assert paid > 0 and shelf() == 7, (paid, shelf())
+			row = frappe.get_doc("POS Order", order).items[0].name
 
-		def give(kind="whole", **kw):
-			return pos_refunds.refund_bill(order, kind, "Cash", "POS-REF-WRONG",
-			                               idempotency_key=frappe.generate_hash(length=16), **kw)
+			def give(kind="whole", **kw):
+				return pos_refunds.refund_bill(order, kind, "Cash", "POS-REF-WRONG",
+				                               idempotency_key=frappe.generate_hash(length=16), **kw)
 
-		# someone who may approve, where the property asks no PIN: nothing to type
-		first = give("items", lines=[{"row": row, "qty": 1, "back_to_stock": 1}])
-		assert abs(first["amount"] - round(paid / 3, 2)) < 0.005 and shelf() == 8, (first, shelf())
-		frappe.db.set_value("Property", P, "require_cashier_pin", 1)
-		frappe.db.delete("Cashier PIN", {"name": "Administrator"})
-		_refused(give)
-		frappe.db.set_value("Property", P, "require_cashier_pin", 0)
-		give()
-		given = sum(frappe.get_all("POS Refund", filters={"pos_order": order}, pluck="amount"))
-		assert abs(given - paid) < 0.005, ("gave back", given, "of", paid)
-		_refused(give)
-		assert shelf() == 8, "an unticked refund moved stock"
+			# someone who may approve, where the property asks no PIN: nothing to type
+			first = give("items", lines=[{"row": row, "qty": 1, "back_to_stock": 1}])
+			assert abs(first["amount"] - round(paid / 3, 2)) < 0.005 and shelf() == 8, (first, shelf())
+			frappe.db.set_value("Property", P, "require_cashier_pin", 1)
+			frappe.db.delete("Cashier PIN", {"name": "Administrator"})
+			_refused(give)
+			frappe.db.set_value("Property", P, "require_cashier_pin", 0)
+			give()
+			given = sum(frappe.get_all("POS Refund", filters={"pos_order": order}, pluck="amount"))
+			assert abs(given - paid) < 0.005, ("gave back", given, "of", paid)
+			_refused(give)
+			assert shelf() == 8, "an unticked refund moved stock"
 	finally:
 		frappe.db.set_value("Property", P, "require_cashier_pin", pins or 0)
 		st.save_settings(P, "finance", {"use_cashier_tills": tills})
@@ -13483,20 +13487,21 @@ def t_pos_refunds_whole_units():
 	frappe.db.set_value("Property", P, {"currency": "IDR", "require_cashier_pin": 0})
 	frappe.clear_document_cache("Property", P)
 	try:
-		order = pos.create_order(outlet, [{"menu_item": dish, "qty": 3}], table_no="R2")["order"]
-		pos.apply_discount(order, 50, "regular")
-		pos.pay_order(order, "Cash")
-		paid = frappe.db.get_value("POS Order", order, "paid_amount")
-		assert paid == 893, paid  # was 892.50: rupiah has no half (#753)
-		row = frappe.get_doc("POS Order", order).items[0].name
+		with _outlet_till(P, outlet):
+			order = pos.create_order(outlet, [{"menu_item": dish, "qty": 3}], table_no="R2")["order"]
+			pos.apply_discount(order, 50, "regular")
+			pos.pay_order(order, "Cash")
+			paid = frappe.db.get_value("POS Order", order, "paid_amount")
+			assert paid == 893, paid  # was 892.50: rupiah has no half (#753)
+			row = frappe.get_doc("POS Order", order).items[0].name
 
-		def give():
-			return pos_refunds.refund_bill(
-				order, "items", "Cash", "POS-REF-WRONG", lines=[{"row": row, "qty": 1}],
-				idempotency_key=frappe.generate_hash(length=16))["amount"]
+			def give():
+				return pos_refunds.refund_bill(
+					order, "items", "Cash", "POS-REF-WRONG", lines=[{"row": row, "qty": 1}],
+					idempotency_key=frappe.generate_hash(length=16))["amount"]
 
-		given = [give(), give(), give()]
-		assert given == [298, 298, 297], ("a third of 893 each time", given)
+			given = [give(), give(), give()]
+			assert given == [298, 298, 297], ("a third of 893 each time", given)
 	finally:
 		frappe.db.set_value("Property", P, {
 			"currency": was.currency, "require_cashier_pin": was.require_cashier_pin or 0})
