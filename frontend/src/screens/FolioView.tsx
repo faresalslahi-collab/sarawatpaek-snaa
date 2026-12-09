@@ -6,6 +6,7 @@ import EditableNationality from "../components/EditableNationality"
 import LinkedRecords from "../components/LinkedRecords"
 import AllowanceRequests from "../components/AllowanceRequests"
 import FolioDiscount from "../components/FolioDiscount"
+import SarawatAllowanceRefund from "../components/SarawatAllowanceRefund"
 import ChangeCompany from "../components/ChangeCompany"
 import { loadLocale, sellsAlcohol, taxRates, fmtAmount } from "../lib/money"
 import { serverError } from "../lib/resource"
@@ -45,6 +46,7 @@ interface InvoiceData {
       charge_type: string
       description: string
       allowance_serial?: string | null
+      reception_discount_amount?: number | null
       auto_posted?: number
       /** on a void's reversal line: the line it reverses (both stay on the bill) */
       reversal_of?: string | null
@@ -336,7 +338,7 @@ export default function FolioView() {
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   // Correct charged nights: Finance / Hotel Admin, when the property's
   // rate-change policy allows it (the dry run refuses otherwise)
-  const { roles } = useAuth()
+  const { roles, isAdministrator } = useAuth()
   const canCorrect = roles.some((r) =>
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const [toCorrect, setToCorrect] = useState<
@@ -366,6 +368,21 @@ export default function FolioView() {
       .then(setAdjustCodes).catch(() => {})
   }, [])
 
+  const [pendingAllowance, setPendingAllowance] = useState<number | null>(null)
+  const sarawatFolio = data?.folio.property === "فندق ومنتجع السروات بارك"
+  const folioProperty = data?.folio.property
+  useEffect(() => {
+    if (!name || !sarawatFolio || !folioProperty) return
+    let current = true
+    setPendingAllowance(null)
+    call<{ requests: { amount: number }[] }>("kamra.api.allowance_requests", {
+      property: folioProperty, folio: name, status: "Pending",
+    }).then((result) => {
+      if (current) setPendingAllowance(result.requests.reduce((sum, row) => sum + Number(row.amount || 0), 0))
+    }).catch(() => {})
+    return () => { current = false }
+  }, [allowanceKey, name, sarawatFolio, folioProperty, data?.folio.grand_total])
+
   const balanceNow = data?.folio.balance
   useEffect(() => {
     if (!showIn || !name) return setShown(null)
@@ -380,7 +397,7 @@ export default function FolioView() {
     if (!canCorrect || !stayRes) return
     call<{ nights: { date: string; charged: number; new: number }[] }>(
       "kamra.api.correct_charged_nights", { reservation: stayRes, dry_run: 1 })
-      .then((r) => setToCorrect(r.nights))
+      .then((r) => setToCorrect(r.nights ?? []))
       .catch(() => setToCorrect([]))  // policy off or nothing charged
   }, [canCorrect, stayRes, grand])
 
@@ -442,9 +459,69 @@ export default function FolioView() {
   const taxed = Number(folio.tax_total) !== 0 ||
     folio.charges.some((c) => Number(c.gst_rate) !== 0 || Number(c.gst_amount) !== 0)
   const open = folio.status === "Open"
+  const roomCharges = folio.charges.filter((line) => line.charge_type === "Room")
+  const receptionDiscount = roomCharges.reduce((sum, line) => sum + Number(line.reception_discount_amount || 0), 0)
+  const roomAfterDiscount = roomCharges.reduce((sum, line) => sum + Number(line.amount || 0), 0)
+  const postedDiscount = -folio.charges.filter((line) => line.charge_type === "Allowance")
+    .reduce((sum, line) => sum + Number(line.amount || 0), 0)
+  const services = folio.charges.filter((line) => line.charge_type !== "Room" && line.charge_type !== "Allowance")
+    .reduce((sum, line) => sum + Number(line.amount || 0), 0)
+  const netByMethod = new Map<string, number>()
+  for (const p of folio.payments) {
+    const method = p.mode || "Other"
+    netByMethod.set(method, (netByMethod.get(method) ?? 0) + Number(p.amount || 0))
+  }
+  const linkedCredit = sarawatFolio && open && folio.balance < 0
+    && folio.charges.some((line) => line.charge_type === "Allowance" && !!line.allowance_serial
+      && !line.reversal_of && Number(line.amount) < 0)
+  const canRecordLinkedCredit = isAdministrator || roles.includes("System Manager")
 
   return (
     <div>
+      {open && sarawatFolio && (
+        <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
+          <h2 className="mb-3 text-sm font-semibold">ملخص الحساب قبل الإغلاق</h2>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["صافي الفاتورة", folio.grand_total],
+              ["صافي المدفوعات", folio.payments_total],
+              ["المتبقي على النزيل", Math.max(0, folio.balance)],
+              ["رصيد لصالح النزيل", Math.max(0, -folio.balance)],
+            ].map(([label, amount]) => (
+              <div key={String(label)} className="rounded-lg border border-zinc-200 p-3">
+                <p className="text-xs text-zinc-500">{label}</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{cur()}{inr(amount)}</p>
+              </div>
+            ))}
+          </div>
+          <dl className="mt-3 grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
+            {[
+              ["رسوم الإقامة قبل خصم الاستقبال", roomAfterDiscount + receptionDiscount],
+              ["خصم الاستقبال المسجّل", receptionDiscount],
+              ["خصم إضافي مرحّل على الفاتورة", postedDiscount],
+              ["الخدمات الأخرى قبل الضريبة", services],
+            ].map(([label, amount]) => (
+              <div key={String(label)}><dt>{label}</dt><dd className="font-medium">{cur()}{inr(amount)}</dd></div>
+            ))}
+          </dl>
+          {pendingAllowance !== null && pendingAllowance > 0 && (
+            <p className="mt-2 text-xs text-amber-800">خصومات بانتظار الاعتماد: {cur()}{inr(pendingAllowance)}. ليست ضمن الصافي.</p>
+          )}
+          {netByMethod.size > 0 && (
+            <div className="mt-2 text-xs">
+              <p>صافي المقبوض حسب طريقة الدفع بعد المرتجعات</p>
+              <ul className="mt-1 flex flex-wrap gap-3">
+                {[...netByMethod].map(([method, amount]) => (
+                  <li key={method}>{translate(method)}: <bdi>{cur()}{inr(amount)}</bdi></li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="mt-3 text-xs text-zinc-600">
+            {folio.balance > 0 ? "توجد مستحقات على النزيل" : folio.balance < 0 ? "يوجد رصيد لصالح النزيل" : "الرصيد مسدد"}
+          </p>
+        </section>
+      )}
       <div className="mb-4 flex items-center justify-between print:hidden">
         <Link
           to="/billing"
@@ -1367,7 +1444,7 @@ export default function FolioView() {
               <p className="text-zinc-500">
                 {t("Paid")}: {cur()}{inr(folio.payments_total)} ·{" "}
                 {/* paid more than charged so far: that money is the guest's advance */}
-                {folio.balance < 0 ? t("Advance") : t("Balance")}:{" "}
+                {folio.balance < 0 ? (sarawatFolio ? "رصيد لصالح النزيل" : t("Advance")) : t("Balance")}:{" "}
                 <span
                   className={
                     folio.balance > 0
@@ -1410,7 +1487,11 @@ export default function FolioView() {
                   </li>
                 ))}
               </ul>
-              {refund ? (
+              {linkedCredit ? (
+                canRecordLinkedCredit ? (
+                  <SarawatAllowanceRefund key={folio.name} folio={folio.name} onChanged={load} />
+                ) : <p className="mt-2 text-xs text-amber-800 print:hidden">يتطلب رد رصيد الخصم مراجعة المستخدم المخوّل.</p>
+              ) : refund ? (
                 <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2">
                   <input className={`${inputCls} w-24`} type="number" placeholder={translate(cur())}
                     value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value })} />
@@ -1437,7 +1518,7 @@ export default function FolioView() {
                    owes settles first (the server refuses it too) */
                 <button className="mt-1 text-xs font-medium text-rose-600 hover:underline"
                   onClick={() => setRefund({ amount: String(-folio.balance), mode: "Cash", reason: "" })}>
-                  {t("Refund money (deposit return / over-collection)")}
+                  {data.security_collection_disabled ? "رد مبلغ زائد" : t("Refund money (deposit return / over-collection)")}
                 </button>
               )}
             </div>
@@ -1741,7 +1822,7 @@ export default function FolioView() {
               <select
                 className={inputCls}
                 value={payment.kind}
-                title={t("What this money is: against the bill, an advance, or a refundable deposit")}
+                title={data.security_collection_disabled ? "اختر دفعة على الفاتورة أو عربونًا" : t("What this money is: against the bill, an advance, or a refundable deposit")}
                 onChange={(e) => setPayment({ ...payment, kind: e.target.value })}
               >
                 {["Payment", "Advance", ...(fxRate || data?.security_collection_disabled ? [] : ["Security Deposit"])].map((k) => (

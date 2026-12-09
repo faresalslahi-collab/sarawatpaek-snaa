@@ -1,0 +1,37 @@
+name: Sarawat internal invoice and refund browser check
+on:
+  pull_request:
+    paths:
+      - 'frontend/src/screens/FolioView.tsx'
+      - 'frontend/src/components/SarawatAllowanceRefund.tsx'
+      - 'frontend/scripts/sarawat-folio-refund-browser-check.mjs'
+      - '.github/workflows/sarawat-folio-refund-browser.yml'
+permissions:
+  contents: read
+jobs:
+  folio-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Check the cashier folio in Chromium against a synthetic API
+        run: |
+          npx vite --host 127.0.0.1 --port 5182 --strictPort > /tmp/sarawat-folio-vite.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; cat /tmp/sarawat-folio-vite.log' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:5182/ > /dev/null; then break; fi
+            sleep 1
+          done
+          node scripts/sarawat-folio-refund-browser-check.mjs
