@@ -586,11 +586,12 @@ class TestTheTill(Refunding):
 			fields=["session", "mode", "amount"])
 
 	def test_only_your_own_open_till(self):
-		self.as_user(SUPERVISOR)
+		previous = frappe.session.user
+		frappe.set_user(SUPERVISOR)  # nosemgrep: frappe-setuser -- pay at the other cashier's test till
 		try:
 			order = self.paid_bill()
 		finally:
-			self.as_user("Administrator")
+			frappe.set_user(previous)  # nosemgrep: frappe-setuser -- restore the refunding test user
 		with self.assertRaisesRegex(frappe.ValidationError, "NO_OPEN_SESSION"):
 			self.refund(order)
 		mine = self.open_till()
