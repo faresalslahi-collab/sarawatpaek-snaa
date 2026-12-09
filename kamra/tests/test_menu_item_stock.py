@@ -9,7 +9,7 @@ from frappe.utils import add_days
 
 from kamra import inventory, menu_modifiers, pos
 from kamra.tests.audit_fixtures import (
-	PROP_A, PROP_B, TODAY, make_reservation, make_room, make_room_type)
+	PROP_A, PROP_B, TODAY, make_reservation, make_room, make_room_type, open_outlet_till)
 from kamra.tests.test_rbac import _grant, _user
 from kamra.tests.test_stock_cost import StockCostTestCase
 
@@ -135,6 +135,7 @@ class AtTheTill(TrackCase):
 
 	def setUp(self):
 		super().setUp()
+		open_outlet_till(PROP_A, self.cafe)
 		self.water = self.dish()
 		self.bottle = inventory.track_item_stock(self.water, uom="bottle")["ingredient"]
 		inventory.receive_stock(PROP_A, self.cafe, [{"ingredient": self.bottle, "qty": 10}])

@@ -22,6 +22,7 @@ from kamra.tests.audit_fixtures import (
 	make_reservation,
 	make_room,
 	make_room_type,
+	open_outlet_till,
 )
 
 
@@ -39,6 +40,7 @@ class PricesIncludeCase(AuditTestCase):
 			"outlet_type": "Restaurant", "gst_rate": 10, "levy_label": "Service charge",
 			"levy_percent": 10, "levy_taxable": 1,
 		}).insert(ignore_permissions=True).name
+		open_outlet_till(PROP_A, self.outlet)
 
 	def switches(self, tax=1, levy=1, **fields):
 		doc = frappe.get_doc("POS Outlet", self.outlet)
@@ -309,7 +311,6 @@ class TestMoneyAfterwards(PricesIncludeCase):
 
 	def test_the_till_takes_the_menu_price_and_refunds_give_it_back(self):
 		settings.save_settings(PROP_A, "finance", {"use_cashier_tills": 1})
-		cashier.open_session(PROP_A, opening_float=0)
 		self.switches(1, 1)
 		order = self.order((50000, 1), (22000, 1))
 		pos.pay_order(order, "Cash")

@@ -15,13 +15,14 @@ from frappe.utils import add_days, add_to_date, now_datetime
 
 from kamra import pos
 from kamra.tests.audit_fixtures import (
-	PROP_A, TODAY, make_reservation, make_room, make_room_type)
+	PROP_A, TODAY, make_reservation, make_room, make_room_type, open_outlet_till)
 from kamra.tests.test_pos_refunds import Refunding
 
 
 class KitchenCase(Refunding):
 	def setUp(self):
 		super().setUp()
+		open_outlet_till(PROP_A, self.outlet)
 		frappe.db.set_value("POS Outlet", self.outlet, "kot_mode", "Kitchen presses Start")
 		self.dosa = self.dish("UT Dosa", 20000, prep_station="Kitchen")
 		self.lime = self.dish("UT Lime", 8000, prep_station="Bar")
