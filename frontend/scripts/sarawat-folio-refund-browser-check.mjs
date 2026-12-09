@@ -23,6 +23,7 @@ try {
     if (method === "kamra.api.whoami") message = {
       user: "test-cashier@example.invalid", roles: systemManager ? ["System Manager"] : ["Front Desk"],
     }
+    if (method === "kamra.api.linked_records") message = { folios: [], reservations: [] }
     if (method === "kamra.api.correct_charged_nights") message = { nights: [] }
     if (method === "kamra.api.my_properties") message = [{ name: property }]
     if (method === "kamra.api.csrf_token") message = "test"
