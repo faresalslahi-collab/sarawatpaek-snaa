@@ -42,9 +42,12 @@ class RefundCase(AuditTestCase):
 
 	def open_till(self, user="Administrator"):
 		property_name = frappe.db.get_value("POS Outlet", self.outlet, "property")
-		terminal = cashier.save_terminal(
-			property_name, f"{self.outlet} {user} test till",
-			kind="Restaurant", outlet=self.outlet)["name"]
+		label = f"{self.outlet} {user} test till"
+		terminal = frappe.db.get_value(
+			"Cashier Terminal", {"property": property_name, "terminal_name": label})
+		if not terminal:
+			terminal = cashier.save_terminal(
+				property_name, label, kind="Restaurant", outlet=self.outlet)["name"]
 		previous = frappe.session.user
 		frappe.set_user(user)  # nosemgrep: frappe-setuser -- test opens a till as this user
 		try:
