@@ -19,12 +19,15 @@ import {
   type Quote,
 } from "../lib/api"
 import { pickDefaultRoomType, receptionDiscountVisibility } from "../lib/bookingDefaults"
+import { freeCounts, saleState, sellableRooms, type RoomSales } from "../lib/roomsToSell"
 import { Button } from "./ui/button"
+import { TimeSelect } from "./TimeSelect"
 import { cur, useLocale, fmtAmount } from "../lib/money"
 import { isPhoneComplete } from "../lib/phone"
 import { nightsBetween, parseDate, shiftDate } from "../lib/stay"
 import { typedNights, type NightPrice } from "../lib/nightPrices"
 import PhoneInput from "./PhoneInput"
+import { CountInput } from "./CountInput"
 import { clampGuests, sleeps } from "../lib/occupancy"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { petChargeBasis } from "../lib/pets"
@@ -72,7 +75,7 @@ const inputCls =
 function Field(props: { label: string; children: React.ReactNode }) {
   useUILanguage()
   return (
-    <label className="block">
+    <label className="block min-w-0">
       <span className="mb-1.5 block text-sm font-medium text-zinc-600">
         {translate(props.label)}
       </span>
@@ -173,6 +176,7 @@ export function BookingDialog(props: {
     over_capacity_guests: 0,
     over_capacity_charge: 0,
     pets: 0,
+    levy_exempt: false,
     company: "",
     travel_agent: "",
     market_segment: "",
@@ -186,7 +190,11 @@ export function BookingDialog(props: {
   const [offers, setOffers] = useState(false)
   // Day use (hourly): check in and out the same day, inside a time slot.
   // The server prices it (one billable date) - the quote shows that rate.
-  const [dayUse, setDayUse] = useState(false)
+  const [dayUsePicked, setDayUse] = useState(false)
+  // a hotel can turn day use off (Settings > Stay policies); an older server
+  // that does not send the flag still offers it
+  const dayUseOffered = options?.property?.offer_day_use !== 0
+  const dayUse = dayUsePicked && dayUseOffered
   const [slot, setSlot] = useState({ from: "10:00", to: "18:00" })
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -318,6 +326,8 @@ export function BookingDialog(props: {
   // the room clicked on the tape chart; dropped once the desk picks another type
   const pinnedRoom = !!props.initial.room && !walkIn && form.room_type === props.initial.room_type
   const [freeRooms, setFreeRooms] = useState<FreeRoom[] | null>(null)
+  // what can still be sold of each room type; null until the server answers
+  const [sales, setSales] = useState<RoomSales | null>(null)
   const [walk, setWalk] = useState({
     room: "",
     id_type: "",
@@ -471,35 +481,32 @@ export function BookingDialog(props: {
     if (moreRooms.length === 0) setPricesOpen([])
   }, [moreRooms.length])
 
+  // by the rules a save applies, so a type sold to stays with no room number
+  // does not look free
   useEffect(() => {
-    if (!autoRoomType.current || !options?.room_types.length || badDate) return
+    setSales(null)
+    if (badDate) return
     let live = true
-    const types = options.room_types
-    const preferred = dayUse ? null : options.hotel_room_type_defaults
-    const preferredTypes = preferred?.length ? types.filter((rt) => preferred.includes(rt.name)) : []
-    const availabilityTypes = preferredTypes.length ? preferredTypes : types
-    Promise.all(
-      availabilityTypes.map((rt) =>
-        call<FreeRoom[]>("kamra.api.available_rooms", {
-          property: getCurrentProperty(),
-          room_type: rt.name,
-          check_in_date: form.check_in_date,
-          check_out_date: checkOut,
-          ...(walkIn ? { ready_now: 1 } : {}),
-        })
-          .then((rs) => ({ name: rt.name, n: rs.length }))
-          .catch(() => ({ name: rt.name, n: 0 })),
-      ),
-    ).then((hits) => {
-      if (!live || !autoRoomType.current) return
-      const counts = Object.fromEntries(hits.map((h) => [h.name, h.n]))
-      const pick = pickDefaultRoomType(types, counts, preferred)
-      setForm((f) => (f.room_type === pick ? f : { ...f, room_type: pick, discountDraft: null }))
+    call<RoomSales>("kamra.api.rooms_to_sell", {
+      property: getCurrentProperty(),
+      check_in_date: form.check_in_date,
+      check_out_date: checkOut,
+      ...(walkIn ? { ready_now: 1 } : {}),
     })
+      .then((answer) => live && setSales(answer))
+      // unknown: no counts are shown and the first type is picked
+      .catch(() => live && setSales({}))
     return () => {
       live = false
     }
-  }, [options, form.check_in_date, checkOut, walkIn, dayUse, badDate])
+  }, [form.check_in_date, checkOut, walkIn, badDate])
+
+  useEffect(() => {
+    if (!autoRoomType.current || !options?.room_types.length || !sales) return
+    const preferred = dayUse ? null : options.hotel_room_type_defaults
+    const pick = pickDefaultRoomType(options.room_types, freeCounts(sales), preferred)
+    setForm((f) => (f.room_type === pick ? f : { ...f, room_type: pick, discountDraft: null }))
+  }, [options, sales, dayUse])
 
   // a blacklisted guest needs an explicit, reasoned confirmation (Hotel
   // Admin only - the server enforces it); a multi-room group can't override
@@ -545,6 +552,7 @@ export function BookingDialog(props: {
         voucher_code: voucher,
         over_capacity_charge: extraCharge || undefined,
         pets: form.pets || undefined,
+        levy_exempt: form.levy_exempt ? 1 : undefined,
         ...priceParams,
       })
         .then((q) => {
@@ -577,7 +585,12 @@ export function BookingDialog(props: {
     form.over_capacity_charge,
     form.over_capacity_guests,
     form.pets,
+    form.levy_exempt,
     checkOut,
+    // a new day-use slot re-quotes its hours
+    dayUse,
+    slot.from,
+    slot.to,
     // a typed price re-quotes: the totals, tax and advance follow it
     JSON.stringify(nightPricesArg),
   ])
@@ -655,6 +668,27 @@ export function BookingDialog(props: {
     }
   }, [walkIn, form.room_type, form.check_in_date, checkOut])
 
+  // a walk-in is offered no room of a type with nothing left to sell, however
+  // empty its rooms look
+  const walkRooms = freeRooms && sellableRooms(freeRooms, sales?.[form.room_type])
+  useEffect(() => {
+    if (!walkIn || !walkRooms) return
+    setWalk((w) =>
+      walkRooms.some((r) => r.name === w.room)
+        ? w
+        : { ...w, room: walkRooms[0]?.name ?? "" },
+    )
+  }, [walkIn, form.room_type, freeRooms, sales])
+
+  function saleSuffix(roomType: string): string {
+    const sale = sales?.[roomType]
+    const state = saleState(sale)
+    if (!state) return ""
+    if (state === "without_room") return ` · ${t("No room to assign")}`
+    if (state === "sold_out") return ` · ${t("Sold out")}`
+    return ` · ${t("{n} left", { n: String(sale?.free ?? 0) })}`
+  }
+
   function shortErr(e: unknown): string {
     const body = (e as { body?: string }).body
     if (body) {
@@ -691,6 +725,7 @@ export function BookingDialog(props: {
           rate_plan: ratePlan,
           voucher_code: voucher,
           pets: form.pets || undefined,
+          levy_exempt: form.levy_exempt ? 1 : undefined,
           company: form.company || undefined,
           waitlist: 1,
           ...priceParams,
@@ -774,6 +809,7 @@ export function BookingDialog(props: {
         rate_plan: ratePlan,
         voucher_code: voucher,
         pets: form.pets || undefined,
+        levy_exempt: form.levy_exempt ? 1 : undefined,
         company: form.company || undefined,
         travel_agent: form.travel_agent || undefined,
         booking_type: form.company ? "Corporate" : undefined,
@@ -859,6 +895,12 @@ export function BookingDialog(props: {
         guest: profile?.name,
         adults: form.adults,
         children: form.children,
+        // the party that was quoted is the party that is saved
+        over_capacity_reason: form.over_capacity_reason || undefined,
+        over_capacity_guests: form.over_capacity_guests || undefined,
+        over_capacity_charge: extraCharge || undefined,
+        pets: form.pets || undefined,
+        levy_exempt: form.levy_exempt ? 1 : undefined,
         meal_plan: form.meal_plan || undefined,
         rate_plan: ratePlan,
         company: form.company || undefined,
@@ -932,7 +974,7 @@ export function BookingDialog(props: {
     if (!quote) return 0
     const addonsGross = Object.entries(addonQty).reduce((s, [n, q]) => {
       const x = options?.experiences.find((e) => e.name === n)
-      return x && q > 0 ? s + q * x.price * (1 + x.gst_rate / 100) : s
+      return x && q > 0 ? s + q * ((form.levy_exempt ? x.exempt_gross : x.levy_gross) ?? x.price * (1 + x.gst_rate / 100)) : s
     }, 0)
     // the OTA's sold price covers every room of the booking
     return (
@@ -973,6 +1015,7 @@ export function BookingDialog(props: {
     badPhone ||
     badSlot ||
     !walk.room ||
+    extraNeedsReason || // as on a new booking
     payAmount < 0 ||
     (payAmount > 0 && !!cardProblem(walk.pay_mode, walk.pay_network, walk.pay_last4)) ||
     (!!walk.id_number.trim() && !walk.id_type)
@@ -1001,7 +1044,7 @@ export function BookingDialog(props: {
 
   const addonsGross = Object.entries(addonQty).reduce((s, [n, q]) => {
     const x = options?.experiences.find((e) => e.name === n)
-    return x && q > 0 ? s + q * x.price * (1 + x.gst_rate / 100) : s
+    return x && q > 0 ? s + q * ((form.levy_exempt ? x.exempt_gross : x.levy_gross) ?? x.price * (1 + x.gst_rate / 100)) : s
   }, 0)
 
   return (
@@ -1467,6 +1510,7 @@ export function BookingDialog(props: {
                       <option key={rt.name} value={rt.name}>
                         {rt.room_type_name} · {policy?.tariffs[rt.name] ? t("Official nightly rate") : t("BAR")} {cur()}
                         {inr(policy?.tariffs[rt.name] ?? rt.base_price)}/{t("night")}
+                        {saleSuffix(rt.name)}
                       </option>
                     ))}
                   </select>
@@ -1492,15 +1536,15 @@ export function BookingDialog(props: {
                     <select
                       className={inputCls}
                       value={walk.room}
-                      disabled={!freeRooms?.length}
+                      disabled={!walkRooms?.length}
                       onChange={(e) => setW("room", e.target.value)}
                     >
-                      {freeRooms === null ? (
+                      {walkRooms === null ? (
                         <option value="">{t("Loading…")}</option>
-                      ) : freeRooms.length === 0 ? (
+                      ) : walkRooms.length === 0 ? (
                         <option value="">{t("No free room tonight")}</option>
                       ) : (
-                        freeRooms.map((r) => (
+                        walkRooms.map((r) => (
                           <option key={r.name} value={r.name}>
                             {r.room_number}
                             {r.housekeeping_status
@@ -1510,13 +1554,13 @@ export function BookingDialog(props: {
                         ))
                       )}
                     </select>
-                    {freeRooms?.length === 0 && (
+                    {walkRooms?.length === 0 && (
                       <p className="mt-1.5 text-xs text-rose-600">
                         {t("This type is full tonight - try another room type.")}
                       </p>
                     )}
                     {(() => {
-                      const r = freeRooms?.find((x) => x.name === walk.room)
+                      const r = walkRooms?.find((x) => x.name === walk.room)
                       return r?.housekeeping_status &&
                         !["Clean", "Inspected"].includes(r.housekeeping_status) ? (
                         <p className="mt-1.5 text-xs text-amber-700">
@@ -1530,7 +1574,7 @@ export function BookingDialog(props: {
                 )}
                 </div>
 
-                <div
+                {dayUseOffered && <div
                   role="radiogroup"
                   aria-label={t("Stay type")}
                   className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-sm"
@@ -1558,9 +1602,9 @@ export function BookingDialog(props: {
                       {du ? t("Day use") : t("Overnight")}
                     </button>
                   ))}
-                </div>
+                </div>}
 
-                <div className={"grid grid-cols-2 gap-3 " + (dayUse ? "sm:grid-cols-4" : "sm:grid-cols-5")}>
+                <div className={"grid grid-cols-2 gap-3 " + (dayUse ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
                   <Field label={t("Check-in")}>
                     <input
                       type="date"
@@ -1586,22 +1630,20 @@ export function BookingDialog(props: {
                     <div className="col-span-2 min-w-0 sm:col-span-3">
                       <Field label={t("Time slot")}>
                         <div className="flex min-w-0 items-center gap-1">
-                          <input
-                            type="time"
+                          <TimeSelect
                             aria-label={t("From")}
                             className={inputCls + " min-w-0 flex-1 px-2"}
                             value={slot.from}
-                            onChange={(e) => setSlot((x) => ({ ...x, from: e.target.value }))}
+                            onChange={(v) => setSlot((x) => ({ ...x, from: v }))}
                           />
                           <span className="shrink-0 text-zinc-400" aria-hidden>
                             -
                           </span>
-                          <input
-                            type="time"
+                          <TimeSelect
                             aria-label={t("To")}
                             className={inputCls + " min-w-0 flex-1 px-2"}
                             value={slot.to}
-                            onChange={(e) => setSlot((x) => ({ ...x, to: e.target.value }))}
+                            onChange={(v) => setSlot((x) => ({ ...x, to: v }))}
                           />
                         </div>
                         {badSlot && (
@@ -1638,47 +1680,34 @@ export function BookingDialog(props: {
                         )}
                       </Field>
                       <Field label={t("Nights")}>
-                        <input
-                          type="number"
+                        <CountInput
                           min={1}
-                          className={inputCls}
+                          inputClassName={inputCls}
                           value={form.nights}
-                          onChange={(e) => {
+                          onChange={(n) => {
                             setOutDraft(null)
-                            set("nights", Math.max(1, Number(e.target.value)))
+                            set("nights", n)
                           }}
                         />
                       </Field>
                     </>
                   )}
                   <Field label={t("Adults")}>
-                    <input
-                      type="number"
+                    <CountInput
                       min={1}
-                      max={adultsCap || undefined}
-                      className={inputCls}
+                      max={adultsCap}
+                      inputClassName={inputCls}
                       value={form.adults}
-                      onChange={(e) =>
-                        set(
-                          "adults",
-                          clampGuests(Number(e.target.value), 1, adultsCap),
-                        )
-                      }
+                      onChange={(n) => set("adults", n)}
                     />
                   </Field>
                   <Field label={t("Children")}>
-                    <input
-                      type="number"
+                    <CountInput
                       min={0}
-                      max={childrenCap || undefined}
-                      className={inputCls}
+                      max={childrenCap}
+                      inputClassName={inputCls}
                       value={form.children}
-                      onChange={(e) =>
-                        set(
-                          "children",
-                          clampGuests(Number(e.target.value), 0, childrenCap),
-                        )
-                      }
+                      onChange={(n) => set("children", n)}
                     />
                   </Field>
                 </div>
@@ -1686,19 +1715,17 @@ export function BookingDialog(props: {
                 {!dayUse && !walkIn && (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <Field label={t("Arrival time")}>
-                      <input
-                        type="time"
+                      <TimeSelect
                         className={inputCls}
                         value={stayIn}
-                        onChange={(e) => setStayTimes((x) => ({ ...x, from: e.target.value }))}
+                        onChange={(v) => setStayTimes((x) => ({ ...x, from: v }))}
                       />
                     </Field>
                     <Field label={t("Departure time")}>
-                      <input
-                        type="time"
+                      <TimeSelect
                         className={inputCls}
                         value={stayOut}
-                        onChange={(e) => setStayTimes((x) => ({ ...x, to: e.target.value }))}
+                        onChange={(v) => setStayTimes((x) => ({ ...x, to: v }))}
                       />
                     </Field>
                     <p className="col-span-2 self-end pb-2 text-xs text-zinc-500">
@@ -1730,6 +1757,19 @@ export function BookingDialog(props: {
                   </div>
                 ) : null}
 
+                {options?.property.has_levy ? (
+                  <label className="flex items-center gap-2 text-sm text-zinc-700">
+                    <input
+                      type="checkbox"
+                      checked={form.levy_exempt}
+                      onChange={(e) => setForm((f) => ({ ...f, levy_exempt: e.target.checked }))}
+                    />
+                    {t("Exempt this stay from the {levy}", {
+                      levy: options.property.room_levy_label,
+                    })}
+                  </label>
+                ) : null}
+
                 {selectedRt && extraBeds > 0 && (
                   <div
                     className={
@@ -1750,18 +1790,12 @@ export function BookingDialog(props: {
                         <span className="mb-1 block text-xs font-medium">
                           {t("Extra guests")}
                         </span>
-                        <input
-                          type="number"
+                        <CountInput
                           min={0}
                           max={extraBeds}
-                          className={inputCls}
+                          inputClassName={inputCls}
                           value={form.over_capacity_guests}
-                          onChange={(e) =>
-                            set(
-                              "over_capacity_guests",
-                              clampGuests(Number(e.target.value), 0, extraBeds),
-                            )
-                          }
+                          onChange={(n) => set("over_capacity_guests", n)}
                         />
                       </label>
                       {form.over_capacity_guests > 0 && (
@@ -1985,6 +2019,7 @@ export function BookingDialog(props: {
                       {options?.room_types.map((rt) => (
                         <option key={rt.name} value={rt.name}>
                           {rt.room_type_name}
+                          {saleSuffix(rt.name)}
                         </option>
                       ))}
                     </select>
@@ -2029,26 +2064,16 @@ export function BookingDialog(props: {
                         }
                       />
                     )}
-                    <input
-                      type="number"
+                    <CountInput
                       min={1}
-                      max={sleeps(rt, "adults") || undefined}
+                      max={sleeps(rt, "adults")}
                       aria-label={translate("Room {v0} adults", { v0: String(i + 2) })}
-                      className={`${inputCls} !w-16`}
+                      className="!w-32 shrink-0"
+                      inputClassName={inputCls}
                       value={r.adults}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         setMoreRooms((rs) =>
-                          rs.map((x, j) =>
-                            j === i
-                              ? {
-                                  ...x,
-                                  adults: clampGuests(
-                                    Number(e.target.value), 1,
-                                    sleeps(rt, "adults"),
-                                  ),
-                                }
-                              : x,
-                          ),
+                          rs.map((x, j) => (j === i ? { ...x, adults: n } : x)),
                         )
                       }
                     />
@@ -2332,7 +2357,7 @@ export function BookingDialog(props: {
                                     }
                                   >
                                     {x.experience_name} · {cur()}
-                                    {inr(x.price)}
+                                    {inr((form.levy_exempt ? x.exempt_gross : x.levy_gross) ?? x.price)}
                                   </button>
                                 )
                               })}
@@ -2622,6 +2647,15 @@ export function BookingDialog(props: {
                         <span className="tabular-nums">
                           −{cur()}
                           {inr(quote.long_stay.amount)}
+                        </span>
+                      </div>
+                    )}
+                    {quote.levy_on_extras && (
+                      <div className="flex justify-between text-zinc-600">
+                        <span>{quote.levy_label}</span>
+                        <span className="tabular-nums">
+                          {cur()}
+                          {inr((quote.room_levy ?? 0) + (quote.extras_levy ?? 0))}
                         </span>
                       </div>
                     )}

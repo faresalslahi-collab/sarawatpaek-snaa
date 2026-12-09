@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react"
-import { ArrowLeft, ArrowRightLeft, Printer, Trash2, X } from "lucide-react"
+import { ArrowLeft, ArrowRightLeft, Download, Printer, Trash2, X } from "lucide-react"
+import { invoiceFileName, printAs } from "../lib/invoiceFile"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { call, getCurrentProperty, newIdempotencyKey } from "../lib/api"
 import EditableNationality from "../components/EditableNationality"
@@ -7,6 +8,7 @@ import LinkedRecords from "../components/LinkedRecords"
 import AllowanceRequests from "../components/AllowanceRequests"
 import FolioDiscount from "../components/FolioDiscount"
 import SarawatAllowanceRefund from "../components/SarawatAllowanceRefund"
+import { pickedRate } from "../lib/pickedRate"
 import ChangeCompany from "../components/ChangeCompany"
 import { loadLocale, sellsAlcohol, taxRates, fmtAmount } from "../lib/money"
 import { serverError } from "../lib/resource"
@@ -33,6 +35,8 @@ const inr = (n: unknown) =>
 interface InvoiceData {
   booking_discount_only: boolean
   security_collection_disabled?: boolean
+  /** the levy's name where it can be chosen per charge, else null */
+  levy?: string | null
   folio: {
     name: string
     property?: string
@@ -44,6 +48,8 @@ interface InvoiceData {
       name: string
       posting_date: string
       charge_type: string
+      /** shared by an extra's charge and its levy line */
+      levy_link?: string | null
       description: string
       allowance_serial?: string | null
       reception_discount_amount?: number | null
@@ -184,7 +190,7 @@ interface InvoiceData {
 
 const CHARGE_TYPES = [
   "Food & Beverage", "Minibar", "Laundry", "Spa", "Taxi",
-  "Early Check-in", "Late Checkout", "Pet Charge", "Discount", "Misc",
+  "Early Check-in", "Late Checkout", "Pet Charge", "Stolen / Damaged Items", "Misc",
 ]
 
 const inputCls =
@@ -288,7 +294,7 @@ export default function FolioView() {
 
   const [charge, setCharge] = useState({
     charge_type: "Food & Beverage", description: "", amount: "", gst_rate: "5",
-    is_alcohol: false,
+    is_alcohol: false, levy: true,
   })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [voidFor, setVoidFor] = useState<string | null>(null)
@@ -416,6 +422,8 @@ export default function FolioView() {
     !charge.is_alcohol && loc.fnb_tax_rate != null && fnbWords.some((w) => chargeText.includes(w))
       ? Number(loc.fnb_tax_rate)
       : null
+  // the rate the list shows ("" until picked) is the rate that is sent
+  const shownRate = pickedRate(charge.gst_rate, rates)
 
   /** Params helper kept for call sites; unlock happens in act(). */
   const withPin = (params: Record<string, unknown>) => params
@@ -451,6 +459,14 @@ export default function FolioView() {
 
   const { folio, property, stay, gst_summary } = data
   const doc = data.document
+  // a saved PDF is named after who the bill is made out to and its date
+  const fileName = invoiceFileName(data.bill_to?.name ?? data.guest?.name ?? folio.guest_name, doc?.date)
+  const printCopy = () => {
+    void call("kamra.ledger.record_folio_reprint", {
+      folio: folio.name,
+      document: folio.invoice_number ? "Guest Folio" : "Proforma",
+    }).finally(() => printAs(fileName))
+  }
   // the server sends charges enriched with their service code; fall back
   // to the raw folio rows so a cached older payload still renders
   const lines = data.lines ?? folio.charges.map((c) => ({ ...c, row: c.name, qty: 1, rate: c.amount, service_code: null }))
@@ -665,7 +681,7 @@ export default function FolioView() {
           <Button variant="outline" disabled={busy} onClick={() =>
               act(async () => {
                 await call("kamra.ledger.generate_proforma", { folio: folio.name })
-                window.print()
+                printAs(fileName)
               })
             }>
             {t("Proforma")}
@@ -691,15 +707,20 @@ export default function FolioView() {
               {t("Credit note")}
             </Button>
           ) : null}
-          <Button variant="outline" onClick={() => {
-            void call("kamra.ledger.record_folio_reprint", {
-              folio: folio.name,
-              document: folio.invoice_number ? "Guest Folio" : "Proforma",
-            }).finally(() => window.print())
-          }}>
+          <Button variant="outline" onClick={printCopy}>
             <Printer className="size-4" aria-hidden />
             {folio.invoice_number ? t("Print invoice") : t("Print folio")}
           </Button>
+          {folio.invoice_number && (
+            <Button
+              variant="outline"
+              title={`${t("Choose Save as PDF in the print dialog")} · ${fileName}.pdf`}
+              onClick={printCopy}
+            >
+              <Download className="size-4" aria-hidden />
+              {t("Download PDF")}
+            </Button>
+          )}
           {open &&
             folio.balance === 0 &&
             folio.charges.length > 0 && (
@@ -816,7 +837,9 @@ export default function FolioView() {
         const bills = siblings.filter((s) => s.bill_to_name && s.status === "Open" && s.name !== folio.name)
         const rows = selected.size
           ? folio.charges.filter((c) => selected.has(c.name))
-          : folio.charges.filter((c) => ["Room", "Meal Plan", "Room Levy"].includes(c.charge_type) && c.amount > 0)
+          : folio.charges.filter((c) => ["Room", "Meal Plan", "Room Levy"].includes(c.charge_type) && c.amount > 0
+              // an extra's levy is shared with its charge, not on its own
+              && !(c.charge_type === "Room Levy" && c.levy_link))
         const even = (100 / (bills.length + 1)).toFixed(2)
         const pct = (f: string) => shares[f] ?? even
         const total = bills.reduce((n, b) => n + Number(pct(b.name) || 0), 0)
@@ -964,7 +987,7 @@ export default function FolioView() {
               <span className="font-medium">
                 {data.guest?.name ?? folio.guest_name}
               </span>
-              {stay.company && (
+              {stay.company && data.bill_to && (
                 <span className="text-zinc-500"> · {stay.company}</span>
               )}
             </Fact>
@@ -1035,6 +1058,14 @@ export default function FolioView() {
                   const sel = folio.charges.filter((c) => selected.has(c.name))
                   const selTotal = sel.reduce((s, c) => s + (c.total || 0), 0)
                   const one = sel.length === 1 ? sel[0] : null
+                  // an extra and its levy move and split together, so what
+                  // goes includes the lines that share a ticked line's key
+                  const links = new Set(sel.map((c) => c.levy_link).filter(Boolean))
+                  const goingTotal = folio.charges
+                    .filter((c) => selected.has(c.name) || (
+                      !!c.levy_link && links.has(c.levy_link) && c.amount > 0 && !c.reversal_of
+                      && !folio.charges.some((r) => r.reversal_of === c.name)))
+                    .reduce((s, c) => s + (c.total || 0), 0)
                   const v = partVal.trim()
                   const isPct = v.endsWith("%")
                   const num = Number(v.replace("%", ""))
@@ -1043,10 +1074,11 @@ export default function FolioView() {
                     (isPct ? num < 100 : num < (one.amount || 0))
                   const partBad = !!one && !!v && !partOk
                   const movedTotal = !one || !partOk
-                    ? selTotal
-                    : isPct
+                    ? goingTotal
+                    : (isPct
                       ? ((one.total || 0) * num) / 100
-                      : num * (1 + (one.gst_rate || 0) / 100)
+                      : num * (1 + (one.gst_rate || 0) / 100))
+                      + (goingTotal - (one.total || 0)) * (isPct ? num / 100 : num / one.amount)
                   const moveTo = (to: string) =>
                     act(async () => {
                       if (one && partOk) {
@@ -1601,11 +1633,14 @@ export default function FolioView() {
                 <select
                   className={inputCls}
                   aria-label={t("{tax} rate", { tax: taxLabel() })}
-                  value={charge.gst_rate}
+                  value={shownRate}
                   onChange={(e) =>
                     setCharge({ ...charge, gst_rate: e.target.value })
                   }
                 >
+                  {shownRate === "" && (
+                    <option value="" disabled>{t("Pick {tax} rate", { tax: taxLabel() })}</option>
+                  )}
                   {rates.map((n) => String(n)).map((r) => (
                     <option key={r} value={r}>
                       {t("{tax} {rate}%", { tax: taxLabel(), rate: r })}
@@ -1625,20 +1660,32 @@ export default function FolioView() {
                 />
                 {t("Alcohol")}
               </label>)}
+              {data.levy && charge.charge_type !== "Stolen / Damaged Items" && (
+              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-brand-600"
+                  checked={charge.levy}
+                  onChange={(e) =>
+                    setCharge({ ...charge, levy: e.target.checked })
+                  }
+                />
+                {t("Add {levy}", { levy: data.levy })}
+              </label>)}
               <Button
-                disabled={busy || !charge.amount}
+                disabled={busy || !charge.amount || (fixedRate === null && shownRate === "")}
                 onClick={() =>
                   act(() =>
                     call("kamra.api.add_folio_charge", {
                       folio: folio.name,
                       ...charge,
                       amount: Number(charge.amount),
-                      gst_rate: noTax
-                        ? 0
-                        : fixedRate !== null && rates.includes(fixedRate)
-                          ? fixedRate
-                          : Number(charge.gst_rate),
+                      // a food rate that is not in the list is the server's to set
+                      gst_rate: noTax ? 0 : fixedRate !== null && rates.includes(fixedRate)
+                        ? fixedRate
+                        : Number(shownRate || (rates[0] ?? 0)),
                       is_alcohol: charge.is_alcohol ? 1 : 0,
+                      levy: charge.levy ? 1 : 0,
                     }),
                   )
                 }

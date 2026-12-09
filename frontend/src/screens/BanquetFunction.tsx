@@ -99,14 +99,22 @@ function FullBanquetFunction() {
   }, [])
 
   const act = useCallback(
-    async (work: () => Promise<unknown>) => {
+    async (
+      work: () => Promise<unknown>,
+      // When the storekeeper is looking at a sheet, the failure belongs
+      // there. Otherwise it stays on this page.
+      reportError?: (message: string | null) => void,
+    ) => {
       setBusy(true)
       setError(null)
+      reportError?.(null)
       try {
         await work()
         load()
       } catch (e) {
-        setError(serverError(e))
+        const message = serverError(e)
+        if (reportError) reportError(message)
+        else setError(message)
       } finally {
         setBusy(false)
       }
@@ -798,12 +806,14 @@ function DetailTab({
   useEffect(() => {
     listResource("Room", {
       fields: ["name", "room_number", "room_type"],
+      // only the rooms of the hotel the function is in
+      filters: [["property", "=", fn.property]],
       orderBy: "room_number asc",
-      limit: 300,
+      limit: 1000,
     })
       .then(setRooms)
       .catch(() => {})
-  }, [])
+  }, [fn.property])
 
   return (
     <div className="space-y-4">
@@ -1292,6 +1302,7 @@ function ItemsTab({
                     chargeable: 1,
                     is_alcohol: 0,
                     on_pack_list: 0,
+                    rates_include_tax: 0,
                     tax_exempt: 0,
                     amount: 0,
                     net_amount: 0,
@@ -1426,6 +1437,7 @@ function ItemsTab({
                       {chargesTax() && (
                       <td className="py-1.5 pr-2">
                         {l.chargeable ? (
+                          <div>
                           <input
                             type="number"
                             className={inputCls + " !py-1 text-right"}
@@ -1446,6 +1458,21 @@ function ItemsTab({
                               })
                             }}
                           />
+                          <label
+                            className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-zinc-500"
+                            title={translate("Agreed rate already includes tax")}
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-3 accent-brand-600"
+                              checked={Boolean(l.rates_include_tax)}
+                              onChange={(e) =>
+                                edit(i, { rates_include_tax: e.target.checked ? 1 : 0 })
+                              }
+                            />
+                            {translate("incl.")}
+                          </label>
+                          </div>
                         ) : (
                           <span className="block text-right text-zinc-400">-</span>
                         )}
@@ -2144,6 +2171,7 @@ function MoneyTab({
                   ? translate("Posts to {v0}'s master folio - one bill for the rooms and the function.", { v0: String(fn.group_detail.group_name) })
                   : translate("Tie this function to a group booking to bill it onto the group's master folio.")}
               </p>
+              <p className="text-sm text-zinc-500">{translate("The service charge and the money already received go on the bill too. Security deposits stay off it.")}</p>
               <GroupLinkField fn={fn} busy={busy} act={act} />
               <Button
                 disabled={busy || !fn.group_booking || fn.status === "Enquiry"}

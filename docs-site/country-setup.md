@@ -11,13 +11,20 @@ create the property selects its *localization pack*, and the pack decides:
 | Guests | the default nationality, the data-protection authority named in the privacy notice, the languages that notice is offered in (India: Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali), and whether a child's ID is kept (by default only for foreign nationals; Saudi Arabia: always, for Shomoos) |
 | Invoices | the invoice title and, where the law requires it, e-invoicing (Saudi Arabia: ZATCA) |
 
-Packs today: **Brazil, Germany, India, Indonesia, Malaysia, Nicaragua,
+Packs today: **Brazil, China (payment methods only), Germany, India, Indonesia, Malaysia, Nicaragua,
 Philippines, Saudi Arabia, Thailand and the United Arab Emirates**. Any
 other country runs on a simple flat-tax pack with the currency you enter.
 Germany charges 7% MwSt on short-term lodging and 19% on food, drink and
 other guest services. Invoices use MwSt wording and the USt-IdNr. The pack
 does not file DATEV and does not cover the small-business exemption
 (Kleinunternehmer).
+
+China adds **Alipay** and **WeChat Pay** as payment methods for folios,
+deposits and the POS; the till counts them apart from drawer cash. Record
+the payment after the guest has paid on your own merchant QR or terminal:
+Kamra does not collect it, and there are no online payment links for China
+yet. Tax stays the flat rate from your property settings, and no fapiao is
+issued.
 
 ## Choosing the country
 
@@ -37,6 +44,7 @@ does not file DATEV and does not cover the small-business exemption
 | Thailand | Thai ID Card, Passport, Driving License | Cash, Card, Bank Transfer |
 | Malaysia | MyKad, Passport, Driving License | Cash, Card, Bank Transfer |
 | Philippines | PhilSys National ID, Passport, Driver's License, UMID, SSS, PRC, PhilHealth, Postal ID, Senior Citizen ID, PWD ID, ACR I-Card | Cash, Card (incl. GCash and Maya), Bank Transfer |
+| China | Passport, National ID, Driving License | Cash, Card, Alipay, WeChat Pay, Bank Transfer |
 | Brazil | CPF, RG, Passport, Driving License (CNH) | Cash, Card, Bank Transfer |
 | Germany | Personalausweis, Passport, Residence Permit, Driving License | Cash, Card, Bank Transfer |
 | Nicaragua | National ID, Passport, Residence Card, Driving License | Cash, Card, Bank Transfer |
@@ -52,7 +60,7 @@ buttons are hidden and the API refuses the call.
 | --- | --- | --- | --- |
 | India | Razorpay, Cashfree | GSTR-1 (`gstr1_rows`) | Form C for foreign nationals (named in the privacy notice) |
 | Saudi Arabia | - | - | ZATCA e-invoicing (below); Shomoos guest registration (named in the privacy notice) |
-| Brazil, Germany, Indonesia, Malaysia, Nicaragua, Philippines, Thailand, UAE, Other | - | - | - |
+| Brazil, China, Germany, Indonesia, Malaysia, Nicaragua, Philippines, Thailand, UAE, Other | - | - | - |
 
 ### India: payment links
 
@@ -84,6 +92,26 @@ name a local levy.
 City business tax is paid by the hotel, not added to the guest's rate. If
 a city ordinance charges guests a fee, type its name and percent here, or
 post a flat fee as a charge.
+
+### City tax as a fixed amount
+
+Set **Levy is charged** to *Per person per night* or *Per night* and type the
+**Levy amount**. Optional rules, all off by default:
+
+- **Charge the levy for at most** N nights (e.g. 21 where the city taxes only
+  the first 21).
+- **Children pay no levy**, or **Children up to this age pay no levy**: a
+  child at or under that age is left out, going by the ages typed on the
+  stay's guests. A stay with no ages typed counts every child.
+- **A different amount for one room type** (a category the city taxes
+  differently): set **Levy amount** on the Room Type. It replaces the
+  property's amount for that type; 0 keeps the property's.
+- **A stay exempt from the levy**: tick it when booking, or later with
+  `set_levy_exempt` (reason required). Marking a stay exempt after nights
+  were billed voids their levy lines; lifting it posts the levy on those
+  nights again. Not possible once the folio is invoiced: post an allowance.
+  With **Levy applies to room only** off, an exempt stay's extras carry no
+  levy either, and lifting the exemption posts theirs too.
 
 ## Saudi Arabia: ZATCA e-invoicing
 

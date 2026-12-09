@@ -7,7 +7,12 @@ from frappe.model.document import Document
 
 
 class CashierSession(Document):
+	"""Written only by kamra.cashier, after its own checks (PIN, open till, who
+	may approve a variance). An edit of the record itself would let a cashier
+	approve their own shortage or change what the till expects."""
+
 	def validate(self):
+		self.guard_client_edit()
 		from kamra.cashier import named_terminal_required, require_named_terminal
 
 		prior = self.get_doc_before_save()
@@ -34,3 +39,12 @@ class CashierSession(Document):
 			frappe.throw(_("Choose an active till for this property."))
 		if (self.outlet or "") != (till.outlet or ""):
 			frappe.throw(_("The shift outlet must match the selected till."))
+
+	def on_trash(self):
+		self.guard_client_edit()
+
+	def guard_client_edit(self):
+		from kamra.authz import generic_edit
+		if generic_edit():
+			frappe.throw(_("The till's records are written by the till, not by editing them."),
+			             frappe.PermissionError)
