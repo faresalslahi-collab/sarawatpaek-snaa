@@ -338,7 +338,7 @@ export default function FolioView() {
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   // Correct charged nights: Finance / Hotel Admin, when the property's
   // rate-change policy allows it (the dry run refuses otherwise)
-  const { roles } = useAuth()
+  const { roles, isAdministrator } = useAuth()
   const canCorrect = roles.some((r) =>
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const [toCorrect, setToCorrect] = useState<
@@ -397,7 +397,7 @@ export default function FolioView() {
     if (!canCorrect || !stayRes) return
     call<{ nights: { date: string; charged: number; new: number }[] }>(
       "kamra.api.correct_charged_nights", { reservation: stayRes, dry_run: 1 })
-      .then((r) => setToCorrect(r.nights))
+      .then((r) => setToCorrect(r.nights ?? []))
       .catch(() => setToCorrect([]))  // policy off or nothing charged
   }, [canCorrect, stayRes, grand])
 
@@ -474,7 +474,7 @@ export default function FolioView() {
   const linkedCredit = sarawatFolio && open && folio.balance < 0
     && folio.charges.some((line) => line.charge_type === "Allowance" && !!line.allowance_serial
       && !line.reversal_of && Number(line.amount) < 0)
-  const canRecordLinkedCredit = roles.some((r) => ["System Manager", "Administrator"].includes(r))
+  const canRecordLinkedCredit = isAdministrator || roles.includes("System Manager")
 
   return (
     <div>

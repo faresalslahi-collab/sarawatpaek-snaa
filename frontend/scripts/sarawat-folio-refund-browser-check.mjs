@@ -14,6 +14,7 @@ let previews = 0
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
   page.setDefaultTimeout(15000)
+  page.on("pageerror", (error) => console.error(error.stack ?? error.message))
   await page.route("**/api/method/**", async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").pop()
     let payload = {}
@@ -22,6 +23,7 @@ try {
     if (method === "kamra.api.whoami") message = {
       user: "test-cashier@example.invalid", roles: systemManager ? ["System Manager"] : ["Front Desk"],
     }
+    if (method === "kamra.api.correct_charged_nights") message = { nights: [] }
     if (method === "kamra.api.my_properties") message = [{ name: property }]
     if (method === "kamra.api.csrf_token") message = "test"
     if (method === "kamra.api.cashier_pin_status") message = { required: false }
