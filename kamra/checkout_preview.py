@@ -22,6 +22,7 @@ class CheckoutPreview:
 
 	def add(self, doc):
 		# A future bill has no database ID. Never pass this key to a write API.
+		doc.folio_type = doc.folio_type or "Guest"
 		key = f"preview:{doc.folio_type}:{doc.get('group_booking') or doc.reservation}"
 		doc.name = key
 		self.docs[key] = doc
