@@ -1117,7 +1117,9 @@ def _template_steps(property: str, key: str) -> tuple[dict | None, list[dict]]:
 	# the SOP Template doctype is optional: without it (or before migrate)
 	# the in-code defaults drive the wizards
 	has_templates = bool(frappe.db.exists("DocType", "SOP Template"))
-	if has_templates:
+	# Checkout preview must use the read-only fallback. Preserve lazy setup
+	# for existing non-checkout callers (notably guided check-in).
+	if has_templates and key != "checkout":
 		ensure_default_sops(property)
 	name = frappe.db.get_value(
 		"SOP Template",

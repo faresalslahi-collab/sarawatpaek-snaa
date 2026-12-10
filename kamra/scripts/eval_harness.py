@@ -11033,7 +11033,7 @@ def t383():
 		assert not s["actions"]["can_checkout"]
 		_refused(api.check_out, res.name, exc=frappe.PermissionError)
 	assert api.checkout_context(res.name)["actions"]["can_check_out_role"]
-	# a deadlock drops the whole transaction, savepoint and all: the
+	# a deadlock drops the read transaction: the
 	# context is computed again instead of answering with a server error
 	from unittest.mock import patch
 	real, calls = checkout._checkout_context, []
@@ -11041,7 +11041,7 @@ def t383():
 	def flaky(name):
 		calls.append(name)
 		if len(calls) == 1:
-			raise checkout.SnapshotLost("kamra_checkout_ctx")
+			raise frappe.QueryDeadlockError("read transaction lost")
 		return real(name)
 	# the retry's full rollback is stubbed so the harness savepoint survives
 	with patch.object(checkout, "_checkout_context", side_effect=flaky), \

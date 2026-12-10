@@ -59,6 +59,7 @@ interface FolioRow {
   folio_type: string
   status: string
   invoice_number: string | null
+  projected_only?: boolean
   balance: number
   grand_total: number
   paid_total: number
@@ -1085,7 +1086,7 @@ export default function CheckOutDialog(props: {
                 {ctx.folios.map((f) => (
                   <li key={f.folio} className="flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      {t("{type} folio", { type: t(f.folio_type) })} · {f.folio}
+                      {t("{type} folio", { type: t(f.folio_type) })}{!f.projected_only && ` · ${f.folio}`}
                       {f.invoice_number ? ` · ${f.invoice_number}` : ""}
                       {" · "}
                       {f.side === "company"
@@ -1099,11 +1100,11 @@ export default function CheckOutDialog(props: {
                           : t("Billed to guest")}
                       {" · "}{f.balance < 0 ? t("Advance") : t("Balance")} {fmt(Math.abs(f.balance))}
                     </span>
-                    <a href={folioLink(f.folio)} target="_blank" rel="noreferrer"
+                    {!f.projected_only && <a href={folioLink(f.folio)} target="_blank" rel="noreferrer"
                       className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">
                       {t("Open folio")}
                       <ExternalLink className="size-3" aria-hidden />
-                    </a>
+                    </a>}
                   </li>
                 ))}
               </ul>
@@ -1476,7 +1477,7 @@ export default function CheckOutDialog(props: {
 
               <p className="text-xs text-zinc-500">
                 {t("Anything unusual (a split, an allowance, a correction)? Open the folio, then come back here.")}{" "}
-                {ctx.folios[0] && (
+                {ctx.folios[0] && !ctx.folios[0].projected_only && (
                   <a href={folioLink(ctx.folios[0].folio)} target="_blank" rel="noreferrer"
                     className="font-medium text-brand-700 hover:underline">
                     {t("Open folio")}
