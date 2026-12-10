@@ -1117,8 +1117,7 @@ def _template_steps(property: str, key: str) -> tuple[dict | None, list[dict]]:
 	# the SOP Template doctype is optional: without it (or before migrate)
 	# the in-code defaults drive the wizards
 	has_templates = bool(frappe.db.exists("DocType", "SOP Template"))
-	if has_templates:
-		ensure_default_sops(property)
+	# Reads use the in-code fallback below; only explicit setup may seed records.
 	name = frappe.db.get_value(
 		"SOP Template",
 		{"property": property, "key": key, "active": 1},
