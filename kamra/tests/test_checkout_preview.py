@@ -1,6 +1,7 @@
 """Projection and real checkout agree without any speculative writes."""
 
 from contextlib import ExitStack, contextmanager
+from decimal import Decimal
 from unittest.mock import patch
 
 import frappe
@@ -39,6 +40,8 @@ class CheckoutPreviewTests(AuditTestCase):
 		super().setUp()
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger", "kamra.api")
 		make_property(PROP_A, business_date=TODAY, country="Yemen", currency="YER")
+		# Isolate the zero-tax fixture from localization-pack defaults.
+		self.enterContext(patch("kamra.pricing.room_gst_rate", return_value=Decimal(0)))
 		self.rt = make_room_type(PROP_A, "STD", base_price=15000, tax_percent=0)
 		self.room = make_room(PROP_A, self.rt, "101")
 
@@ -51,10 +54,12 @@ class CheckoutPreviewTests(AuditTestCase):
 		name = guest_folio(res.name)
 		folio.post_room_night(res, d(-2))
 		api.add_folio_payment(name, "Cash", 25000)
+		cash_before = frappe.db.count("Cashier Transaction", {"property": PROP_A})
 		with _read_only():
 			first = api.checkout_context(res.name)
 			second = api.checkout_context(res.name)
 			today = api._stay_balances([res.name])[res.name]
+		self.assertEqual(frappe.db.count("Cashier Transaction", {"property": PROP_A}), cash_before)
 		self.assertEqual(first["bill_split"], second["bill_split"])
 		self.assertEqual(first["totals"]["paid"], 25000)
 		self.assertEqual(first["totals"]["owed"], 5000)
