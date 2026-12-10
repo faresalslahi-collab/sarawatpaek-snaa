@@ -1827,11 +1827,15 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 		frappe.throw("Allowance amount is required.")
 	if not (reason or "").strip():
 		frappe.throw("An allowance needs a reason - it goes on the record.")
+	from kamra.ledger import code_for_charge_type, save_folio
+
 	folio.append("charges", {
 		# the business date, like every other folio line: the calendar runs a
 		# day ahead between midnight and the audit
 		"posting_date": _business_date(folio.property),
 		"charge_type": "Allowance",
+		# The ERP approval hook validates the saved charge, not just its ledger row.
+		"transaction_code": code_for_charge_type("Allowance"),
 		"description": reason.strip(),
 		"allowance_serial": serial,
 		"qty": 1,
@@ -1840,7 +1844,6 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 		"gst_rate": float(gst_rate or 0),
 	})
 	_recalculate(folio)
-	from kamra.ledger import save_folio
 	save_folio(folio)
 	from kamra.localization import money_text
 	from kamra.savings import log_action
