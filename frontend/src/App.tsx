@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react"
 import {
+  Link,
   Navigate,
   Outlet,
   Route,
@@ -36,6 +37,8 @@ const TripConfirmation = lazy(() => import("./screens/TripConfirmation"))
 const Setup = lazy(() => import("./screens/Setup"))
 const GoLiveImport = lazy(() => import("./screens/GoLiveImport"))
 const HousekeepingBoard = lazy(() => import("./screens/HousekeepingBoard"))
+const RoomAssets = lazy(() => import("./screens/RoomAssets"))
+const HkRoomAssets = lazy(() => import("./screens/HkRoomAssets"))
 const Rooms = lazy(() => import("./screens/Rooms"))
 const Settings = lazy(() => import("./screens/settings/SettingsHub"))
 const FinishSetup = lazy(() => import("./screens/FinishSetup"))
@@ -56,6 +59,7 @@ const Marketplace = lazy(() => import("./screens/Marketplace"))
 const Reports = lazy(() => import("./screens/Reports"))
 const ReportsHub = lazy(() => import("./screens/ReportsHub"))
 const InHouse = lazy(() => import("./screens/InHouse"))
+const AllProperties = lazy(() => import("./screens/AllProperties"))
 const RateCalendar = lazy(() => import("./screens/RateCalendar"))
 const RevenueReports = lazy(() => import("./screens/RevenueReports"))
 const OpsSLA = lazy(() => import("./screens/OpsSLA"))
@@ -98,7 +102,8 @@ const FolioHistory = lazy(() => import("./screens/FolioHistory"))
 const CurrencyDesk = lazy(() => import("./screens/CurrencyDesk"))
 import ConnectionBanner from "./components/ConnectionBanner"
 import ErrorBoundary from "./components/ErrorBoundary"
-import { groceryERPNext, sarawatRetail } from "./lib/sarawatRetail"
+import { counterTitle, erpCounterURL, isShishaCashier, sarawatHallRental, sarawatRetail } from "./lib/sarawatRetail"
+const ShishaCounter = lazy(() => import("./screens/ShishaCounter"))
 
 
 function Splash() {
@@ -108,16 +113,23 @@ function Splash() {
 
 function SalesCounterRoute() {
   const { activity } = useParams()
-  const erpGrocery = sarawatRetail && activity === "grocery" && import.meta.env.PROD
-  useEffect(() => { if (erpGrocery) window.location.replace(groceryERPNext) }, [erpGrocery])
-  if (erpGrocery) return <a className="underline" href={groceryERPNext}>فتح البقالة في ERPNext</a>
+  const { roles } = useAuth()
+  const shishaCashier = isShishaCashier(roles)
+  if (shishaCashier) return activity === "shisha" ? <ShishaCounter /> : <Navigate to="/pos/shisha" replace />
+  const url = erpCounterURL(activity)
+  if (url && activity) return <OpenERPPointOfSale url={url} activity={activity} />
   return <POS key={activity ?? "all"} activity={activity} />
+}
+
+function OpenERPPointOfSale({ url, activity }: { url: string; activity: string }) {
+  useEffect(() => { window.location.replace(url) }, [url])
+  return <a className="underline" href={url}>فتح {counterTitle(activity)} في ERPNext</a>
 }
 
 /** Gate for the app shell: redirects to /login (remembering where you were)
  *  whenever there's no session, so the URL always matches the auth state. */
 function RequireAuth() {
-  const { status } = useAuth()
+  const { status, erpCounter } = useAuth()
   const location = useLocation()
   if (status === "loading") return <Splash />
   if (status === "anon")
@@ -128,6 +140,13 @@ function RequireAuth() {
         state={{ from: location.pathname + location.search }}
       />
     )
+  if (erpCounter && (location.pathname === "/" || location.pathname === "/pos" || location.pathname.startsWith("/pos/"))) {
+    if (location.pathname.startsWith("/pos/") && location.pathname !== "/pos/" + erpCounter) {
+      return <p className="p-4" dir="rtl">هذا المنفذ غير مسند إلى حسابك. <Link className="underline" to={"/pos/" + erpCounter}>فتح {counterTitle(erpCounter)}</Link></p>
+    }
+    const url = erpCounterURL(erpCounter)
+    if (url) return <OpenERPPointOfSale url={url} activity={erpCounter} />
+  }
   return <Outlet />
 }
 
@@ -140,6 +159,7 @@ const TODAY_ROLES = [
 
 function Home() {
   const { roles } = useAuth()
+  if (isShishaCashier(roles)) return <Navigate to="/pos/shisha" replace />
   if (roles.some((r) => TODAY_ROLES.includes(r))) return <Today />
   const first = visibleApps(roles)
     .flatMap((a) => a.items)
@@ -198,16 +218,14 @@ export default function App() {
       >
       <Routes>
         {/* public booking engine - no login; stay state lives in the URL
-            (/book/2026-07-10/2026-07-12/2/0) so links are shareable and
+            (/book/2026-07-10/2026-07-12/2/0 or .../2/0/2) so links are shareable and
             crawlable */}
-        <Route path="book" element={<PublicBooking />} />
         <Route
-          path="book/:checkin/:checkout?/:adults?/:children?"
+          path="book/:checkin?/:checkout?/:adults?/:children?/:rooms?"
           element={<PublicBooking />}
         />
-        <Route path="stay/:slug" element={<PublicListing />} />
         <Route
-          path="stay/:slug/:checkin/:checkout?/:adults?/:children?"
+          path="stay/:slug/:checkin?/:checkout?/:adults?/:children?/:rooms?"
           element={<PublicListing />}
         />
         {/* pre-arrival self check-in, tokenized per reservation */}
@@ -315,7 +333,7 @@ export default function App() {
           />
           <Route
             path="events"
-            element={<ConfiguredScreen config="venueBookingsConfig" />}
+            element={sarawatHallRental ? <Navigate to="/banquet" replace /> : <ConfiguredScreen config="venueBookingsConfig" />}
           />
           <Route
             path="venues"
@@ -326,16 +344,16 @@ export default function App() {
               quoted zero. The diary is its superset, and the only door. */}
           <Route
             path="venue-calendar"
-            element={<Navigate to="/banquet-diary" replace />}
+            element={<Navigate to={sarawatHallRental ? "/banquet-month" : "/banquet-diary"} replace />}
           />
           {/* banquets: the function business, enquiry → event order → bill */}
           <Route path="banquet" element={<Banquet />} />
-          <Route path="banquet-diary" element={<BanquetDiary />} />
+          <Route path="banquet-diary" element={sarawatHallRental ? <Navigate to="/banquet-month" replace /> : <BanquetDiary />} />
           <Route path="banquet-month" element={<BanquetMonth />} />
-          <Route path="banquet-registers" element={<BanquetRegisters />} />
-          <Route path="banquet-catalogue" element={<BanquetCatalogue />} />
+          <Route path="banquet-registers" element={sarawatHallRental ? <Navigate to="/banquet" replace /> : <BanquetRegisters />} />
+          <Route path="banquet-catalogue" element={sarawatHallRental ? <Navigate to="/banquet" replace /> : <BanquetCatalogue />} />
           <Route path="banquet/:name" element={<BanquetFunction />} />
-          <Route path="banquet/:name/:kind" element={<BanquetDocument />} />
+          <Route path="banquet/:name/:kind" element={sarawatHallRental ? <Navigate to=".." relative="path" replace /> : <BanquetDocument />} />
           <Route path="groups" element={<Groups />} />
           <Route
             path="lost-found"
@@ -348,6 +366,7 @@ export default function App() {
           <Route path="setup" element={<Setup />} />
           <Route path="go-live" element={<GoLiveImport />} />
           <Route path="settings" element={<Settings />} />
+          {sarawatHallRental && <Route path="settings/events" element={<Navigate to="/banquet" replace />} />}
           <Route path="settings/:section" element={<Settings />} />
           <Route path="health" element={<SystemHealth />} />
           <Route path="booking-settings" element={<BookingEngine />} />
@@ -382,6 +401,7 @@ export default function App() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="owner" element={<Owner />} />
           <Route path="crs" element={<CRS />} />
+          <Route path="all-properties" element={<AllProperties />} />
           <Route path="pos" element={<SalesCounterRoute />} />
           {sarawatRetail && <Route path="pos/:activity" element={<SalesCounterRoute />} />}
           <Route path="pos-dashboard" element={sarawatRetail ? <Navigate to="/pos" replace /> : <PosDashboard />} />
@@ -410,6 +430,8 @@ export default function App() {
           <Route path="recreation" element={<Recreation />} />
           <Route path="unit-owners" element={<UnitOwners />} />
           <Route path="housekeeping-board" element={<HousekeepingBoard />} />
+          <Route path="room-assets" element={<RoomAssets />} />
+          <Route path="hk-room-assets" element={<HkRoomAssets />} />
           <Route path="room-board" element={<Rooms />} />
           <Route
             path="housekeeping"

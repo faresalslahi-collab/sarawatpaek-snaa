@@ -3,7 +3,7 @@
  *  where they are done. Pages come from the app registry; settings come
  *  from the settings registry on the server; these are the in-between. */
 
-import { sarawatRetail } from "./sarawatRetail"
+import { sarawatHallRental, sarawatRetail } from "./sarawatRetail"
 
 export interface FeatureEntry {
   label: string
@@ -42,7 +42,9 @@ export const FEATURES: FeatureEntry[] = [
     { label: "Set up printers", to: "/printers", where: "F&B · Printers", keywords: ["kot printer", "bill printer", "receipt", "thermal"] },
     { label: "Edit the menu", to: "/menu-items", where: "F&B · Menu", keywords: ["dish", "price", "recipe", "item", "category"] },
   ]),
-  { label: "Book a banquet or function", to: "/banquet", where: "Events", keywords: ["wedding", "conference", "hall", "venue", "party"] },
+  sarawatHallRental
+    ? { label: "Hall bookings", to: "/banquet", where: "Wedding Hall", keywords: ["wedding", "hall", "venue", "قاعة", "حجز القاعة"] }
+    : { label: "Book a banquet or function", to: "/banquet", where: "Events", keywords: ["wedding", "conference", "hall", "venue", "party"] },
   { label: "Connect a channel manager", to: "/settings/front-desk", where: "Settings", keywords: ["ota", "booking.com", "makemytrip", "aiosell", "staah", "channel"] },
   { label: "Invite or manage staff", to: "/settings/staff", where: "Admin · Staff & Access", keywords: ["user", "role", "permission", "password", "pin"] },
   { label: "Turn the AI agent on", to: "/settings/ai", where: "Settings · AI", keywords: ["api key", "openai", "claude", "mcp", "assistant", "agent"] },

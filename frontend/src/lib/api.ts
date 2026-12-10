@@ -1,3 +1,5 @@
+import { retryOperationalRead, type OperationalRead } from "./operationalReads"
+import type { ReceptionDiscountPolicy } from "./receptionDiscount"
 // Thin client for Kamra's whitelisted API. Session-cookie auth via
 // Frappe's /api/method/login; unauthenticated calls surface as 401/403
 // and the shell shows the login screen.
@@ -288,6 +290,20 @@ function offlineStore(): offline.Store | null {
   }
 }
 
+/** Live till and POS reads must not use an offline snapshot or enqueue anything. */
+export function callOperationalRead<T>(
+  method: OperationalRead,
+  params: Record<string, unknown>,
+): Promise<T> {
+  return retryOperationalRead(method, async () => {
+    const data = await frappeFetch<{ message: T }>(`/api/method/${method}`, {
+      method: "POST",
+      body: JSON.stringify(params),
+    })
+    return data.message
+  })
+}
+
 export async function call<T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
@@ -374,6 +390,7 @@ export interface WhoAmI {
   user: string
   full_name: string
   roles: string[]
+  erp_counter?: "grocery" | "laundry" | null
   /** {doctype: [permission types]} from Frappe's role permissions
    *  (Role Permission Manager). Missing on an older server. */
   can?: Record<string, string[]>
@@ -456,6 +473,9 @@ export interface CalendarData {
 }
 
 export interface BookingOptions {
+  receptionist_discount_policy?: ReceptionDiscountPolicy | null
+  hotel_room_type_defaults?: string[] | null
+  daily_majlis_type_names?: string[] | null
   room_types: {
     name: string
     room_type_name: string
@@ -475,6 +495,7 @@ export interface BookingOptions {
     name: string
     rate_plan_name: string
     code: string
+    billing_basis?: string
     is_default?: 0 | 1
   }[]
   companies: {
@@ -494,9 +515,14 @@ export interface BookingOptions {
     category: string | null
     price: number
     gst_rate: number
+    /** what the guest pays for one, where extras carry the levy */
+    levy_gross?: number
+    exempt_gross?: number
   }[]
   property: {
     sell_message: string | null
+    /** 0 when the hotel sells no day-use (hourly) stays */
+    offer_day_use?: 0 | 1
     free_cancel_days: number
     cancellation_fee: "None" | "First Night" | "Full Stay"
     no_show_charge: "None" | "First Night" | "Full Stay"
@@ -505,6 +531,9 @@ export interface BookingOptions {
     pets_allowed: 0 | 1
     pet_charge: number
     pet_charge_basis: "Per stay" | "Per night"
+    /** the property charges a room levy (city tax) the desk can waive per stay */
+    has_levy: 0 | 1
+    room_levy_label: string
     /** the property's standard times, HH:MM */
     checkin_time: string
     checkout_time: string
@@ -523,7 +552,13 @@ export interface Quote {
   /** guests above the room's capacity, at the price agreed on the booking */
   over_capacity_total?: number
   pet_charge?: number
+  /** the levy on the room, and on the extras where they carry it */
+  room_levy?: number
+  extras_levy?: number
+  levy_on_extras?: boolean
+  levy_label?: string
   discount: number
+  reception_discount?: { tariff: number; amount_per_night: number; total: number } | null
   /** long-stay discount already taken off room_total */
   long_stay?: { rule: string; min_nights: number; percent: number; amount: number } | null
   /** advance the stay's dates ask for: a season's %, else the property's */
@@ -596,6 +631,7 @@ export const getBookingOptions = () =>
   })
 
 export interface QuoteParams {
+  reception_discount_amount?: number
   room_type: string
   check_in_date: string
   check_out_date: string
@@ -609,8 +645,13 @@ export interface QuoteParams {
   voucher_code?: string
   over_capacity_charge?: number
   pets?: number
+  /** 1 = this stay pays no room levy (city tax) */
+  levy_exempt?: number
   /** nights the desk priced by hand; the rest are priced by Kamra */
   night_prices?: NightPrice[]
+  /** a day-use slot (HH:MM): an Hourly or Block plan prices these hours */
+  check_in_time?: string
+  check_out_time?: string
 }
 
 export const getQuote = (params: QuoteParams) =>
@@ -742,6 +783,7 @@ export interface BanquetMenu {
   rate_per_pax: number
   min_pax: number
   gst_rate: number
+  rates_include_tax?: 0 | 1
   inclusions: string | null
   exclusions: string | null
   courses: BanquetMenuCourse[]
@@ -753,6 +795,7 @@ export interface BanquetService {
   uom: string
   rate: number
   gst_rate: number
+  rates_include_tax?: 0 | 1
   chargeable: 0 | 1
   is_alcohol: 0 | 1
   on_pack_list: 0 | 1
@@ -772,6 +815,7 @@ export interface BanquetVenue {
   hourly_rate: number
   min_hours: number
   gst_rate: number
+  rates_include_tax?: 0 | 1
   setup_styles: string | null
   amenities: string | null
 }
@@ -812,6 +856,7 @@ export interface FunctionItem {
   chargeable: 0 | 1
   is_alcohol: 0 | 1
   on_pack_list: 0 | 1
+  rates_include_tax?: 0 | 1
   tax_exempt: 0 | 1
   amount: number
   net_amount: number
@@ -1397,6 +1442,9 @@ export interface KitchenIndent {
     category: string | null
     uom: string
     required: number
+    /** What this function has already had off the shelf, and what is left. */
+    issued: number
+    to_issue: number
     on_hand: number
     short_by: number
     cost: number
@@ -1512,7 +1560,26 @@ const banquetCall = <T,>(method: string, params: Record<string, unknown> = {}) =
     ...params,
   })
 
+interface HallBookingResult {
+  function: string
+  status: FunctionStatus
+  grand_total: number
+  received: number
+  balance_due: number
+  receipt?: string
+}
+
 export const banquet = {
+  createHallBooking: (params: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.create_booking", { ...params, property: getCurrentProperty() }),
+  recoverHallBooking: (requestId: string) =>
+    call<{ function: string | null }>("kamra.sarawat_hall.recover_booking", { property: getCurrentProperty(), request_id: requestId }),
+  recordHallPayment: (fn: string, params: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.record_payment", { ...params, function: fn }),
+  confirmHallBooking: (fn: string) =>
+    call<HallBookingResult>("kamra.sarawat_hall.confirm_booking", { function: fn }),
+  updateHallBooking: (fn: string, fields: Record<string, unknown>) =>
+    call<HallBookingResult>("kamra.sarawat_hall.update_booking", { function: fn, ...fields }),
   catalogue: () => banquetCall<BanquetCatalogue>("banquet_catalogue"),
   saveMenu: (params: Record<string, unknown>) =>
     banquetCall<{ ok: boolean; name: string }>("save_banquet_menu", params),
@@ -1640,8 +1707,9 @@ export const banquet = {
     }>("kamra.banquet.compose_menu", { function: fn, menu, picks }),
 
   // the kitchen, and the night itself
-  indent: (fn: string) =>
-    call<KitchenIndent>("kamra.banquet.kitchen_indent", { function: fn }),
+  /** `outlet` counts on hand and short on that outlet's shelf only. */
+  indent: (fn: string, outlet?: string) =>
+    call<KitchenIndent>("kamra.banquet.kitchen_indent", { function: fn, ...(outlet ? { outlet } : {}) }),
   issueIndent: (fn: string, outlet: string) =>
     call<{ ok: boolean; issued: number }>("kamra.banquet.issue_indent", {
       function: fn,
@@ -1794,6 +1862,7 @@ export const banquet = {
       ok: boolean
       folio: string
       posted: { item_name: string; amount: number }[]
+      payments: { mode: string; amount: number; reference: string }[]
       settle_separately: { item_name: string; amount: number }[]
       note: string | null
     }>("kamra.banquet.post_to_folio", { function: fn, folio: folio ?? null }),

@@ -10,6 +10,7 @@ import {
 } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { cur, fmtAmount } from "../lib/money"
+import { freeCounts, type RoomSales } from "../lib/roomsToSell"
 import { useT } from "../lib/i18n"
 import { Button } from "./ui/button"
 import PhoneInput from "./PhoneInput"
@@ -133,6 +134,7 @@ export default function GroupBookingDialog(props: {
     phone: "",
   })
   const [blocks, setBlocks] = useState<BlockRow[]>([])
+  const maySetGroupRate = !!options && !options.receptionist_discount_policy
   const [free, setFree] = useState<Record<string, number>>({})
   // rooming list: one slot per blocked room, keyed "<room type>#<n>"
   const [rooming, setRooming] = useState<Record<string, Guest>>({})
@@ -171,7 +173,7 @@ export default function GroupBookingDialog(props: {
     .map((b) => ({
       room_type: b.room_type,
       rooms_blocked: peak(b),
-      block_rate: Number(b.rate) || 0,
+      block_rate: maySetGroupRate ? Number(b.rate) || 0 : 0,
       nightly_counts: perNight(b) ? Object.fromEntries(nights.map((d) => [d, b.nightly?.[d] ?? 0])) : undefined,
     }))
   const blockKey = JSON.stringify([blockPayload, g.check_in_date, g.check_out_date])
@@ -191,21 +193,23 @@ export default function GroupBookingDialog(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blockKey])
 
-  // how many rooms of each type are free on the group's dates
-  const types = [...new Set(blocks.map((b) => b.room_type).filter(Boolean))].join("|")
+  // how many rooms of each type can still be sold on the group's dates, the
+  // count the save holds the block to
   useEffect(() => {
-    if (!types) return
-    for (const rt of types.split("|")) {
-      call<{ name: string }[]>("kamra.api.available_rooms", {
-        property: getCurrentProperty(),
-        room_type: rt,
-        check_in_date: g.check_in_date,
-        check_out_date: g.check_out_date,
-      })
-        .then((rs) => setFree((f) => ({ ...f, [rt]: rs.length })))
-        .catch(() => {})
+    setFree({})
+    if (g.check_out_date <= g.check_in_date) return
+    let live = true
+    call<RoomSales>("kamra.api.rooms_to_sell", {
+      property: getCurrentProperty(),
+      check_in_date: g.check_in_date,
+      check_out_date: g.check_out_date,
+    })
+      .then((sales) => live && setFree(freeCounts(sales)))
+      .catch(() => {})
+    return () => {
+      live = false
     }
-  }, [types, g.check_in_date, g.check_out_date])
+  }, [g.check_in_date, g.check_out_date])
 
   const typeName = (rt: string) =>
     options?.room_types.find((x) => x.name === rt)?.room_type_name ?? rt
@@ -525,7 +529,7 @@ export default function GroupBookingDialog(props: {
                       <input type="number" min={1} className={inputCls} value={b.count} disabled={!!perNight(b)}
                         onChange={(e) => setBlock(i, { count: Math.max(0, Number(e.target.value) || 0) })} />
                     </label>
-                    {more || b.rate ? (
+                    {maySetGroupRate && (more || b.rate) ? (
                       <label className="block">
                         <span className="mb-1 block text-xs text-zinc-500">{t("Group rate / night")}</span>
                         <input type="number" min={0} className={inputCls} value={b.rate} placeholder={t("Normal price")}
@@ -572,11 +576,12 @@ export default function GroupBookingDialog(props: {
                   setBlocks((bs) => [...bs, { room_type: options?.room_types[0]?.name ?? "", count: 1, rate: "", nightly: null }])}>
                   <Plus className="size-4" />{t("Add room type")}
                 </Button>
-                <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMore((m) => !m)}>
+                {(maySetGroupRate || nights.length > 1) && <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMore((m) => !m)}>
                   {more ? t("Fewer options")
+                    : !maySetGroupRate ? t("Rooms per night")
                     : nights.length > 1 ? t("More options: group rate, different rooms per night")
                       : t("More options: group rate")}
-                </button>
+                </button>}
               </div>
               <div className="rounded-lg bg-zinc-50 px-4 py-2 text-sm text-zinc-600">
                 {Object.entries(blockedByType).map(([rt, n]) => `${typeName(rt)}: ${n}`).join(" · ")}

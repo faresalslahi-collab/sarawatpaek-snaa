@@ -38,12 +38,14 @@ from frappe import _
 from frappe.utils import (
 	add_days,
 	add_to_date,
+	escape_html,
 	getdate,
 	now_datetime,
 	nowdate,
 )
 
 from kamra.authz import require_perm
+from kamra.kamra.doctype.venue_booking.venue_booking import SERVICE_CHARGE_TYPES
 from kamra.localization import money_text
 from kamra.settings import get_setting
 
@@ -129,7 +131,7 @@ def banquet_catalogue(property: str):
 		filters={"property": property, "disabled": 0},
 		fields=["name", "menu_name", "menu_code", "meal_period", "food_type",
 		        "service_style", "cuisine", "rate_per_pax", "min_pax",
-		        "gst_rate", "inclusions", "exclusions"],
+		        "gst_rate", "rates_include_tax", "inclusions", "exclusions"],
 		order_by="meal_period, rate_per_pax")
 	for m in menus:
 		m["courses"] = frappe.get_all(
@@ -140,14 +142,15 @@ def banquet_catalogue(property: str):
 		"Banquet Service Item",
 		filters={"property": property, "disabled": 0},
 		fields=["name", "item_name", "category", "uom", "rate", "gst_rate",
-		        "chargeable", "is_alcohol", "on_pack_list", "description",
-		        "stock_qty"],
+		        "rates_include_tax", "chargeable", "is_alcohol",
+		        "on_pack_list", "description", "stock_qty"],
 		order_by="category, item_name")
 	venues = frappe.get_all(
 		"Venue", filters={"property": property, "disabled": 0},
 		fields=["name", "venue_name", "venue_code", "venue_type", "capacity",
 		        "min_capacity", "area_sqft", "base_price", "hourly_rate",
-		        "min_hours", "gst_rate", "setup_styles", "amenities"],
+		        "min_hours", "gst_rate", "rates_include_tax", "setup_styles",
+		        "amenities"],
 		order_by="venue_name")
 	return {"menus": menus, "services": services, "venues": venues}
 
@@ -170,8 +173,8 @@ def save_banquet_menu(property: str, menu_name: str, rate_per_pax: float,
 		"rate_per_pax": float(rate_per_pax),
 	})
 	for field in ("menu_code", "meal_period", "food_type", "service_style",
-	              "cuisine", "min_pax", "gst_rate", "inclusions", "exclusions",
-	              "disabled"):
+	              "cuisine", "min_pax", "gst_rate", "rates_include_tax",
+	              "inclusions", "exclusions", "disabled"):
 		if field in kw and kw[field] is not None:
 			doc.set(field, kw[field])
 	if courses is not None:
@@ -215,8 +218,8 @@ def save_service_item(property: str, item_name: str, category: str,
 		"property": property, "item_name": item_name.strip()[:140],
 		"category": category, "rate": float(rate or 0), "uom": uom,
 	})
-	for field in ("gst_rate", "chargeable", "is_alcohol", "on_pack_list",
-	              "description", "disabled", "stock_qty"):
+	for field in ("gst_rate", "rates_include_tax", "chargeable", "is_alcohol",
+	              "on_pack_list", "description", "disabled", "stock_qty"):
 		if field in kw and kw[field] is not None:
 			doc.set(field, kw[field])
 	doc.save(ignore_permissions=True)
@@ -284,7 +287,7 @@ def create_enquiry(property: str, venue: str, event_date: str,
 	if int(with_venue_line or 0):
 		v = frappe.db.get_value(
 			"Venue", venue, ["venue_name", "base_price", "hourly_rate",
-			                 "gst_rate"], as_dict=True)
+			                 "gst_rate", "rates_include_tax"], as_dict=True)
 		if v and (v.base_price or v.hourly_rate):
 			hourly = bool(start_time and end_time and v.hourly_rate
 			              and not v.base_price)
@@ -297,6 +300,7 @@ def create_enquiry(property: str, venue: str, event_date: str,
 				"rate": float(v.hourly_rate if hourly else v.base_price),
 				"chargeable": 1,
 				"gst_rate": float(v.gst_rate or 18),
+				"rates_include_tax": 1 if v.get("rates_include_tax") else 0,
 			})
 	doc.insert(ignore_permissions=True)
 	from kamra.savings import log_action
@@ -540,6 +544,7 @@ def add_menu(function: str, menu: str, qty=None, rate=None, chargeable: int = 1,
 		"cost_rate": _default_menu_cost(m),
 		"chargeable": 1 if int(chargeable or 0) else 0,
 		"gst_rate": float(m.gst_rate or 0),
+		"rates_include_tax": 1 if m.get("rates_include_tax") else 0,
 		"notes": notes,
 	})
 	doc.save(ignore_permissions=True)
@@ -575,6 +580,7 @@ def add_service(function: str, service_item: str, qty=None, rate=None,
 		"is_alcohol": 1 if s.is_alcohol else 0,
 		"on_pack_list": 1 if s.on_pack_list else 0,
 		"gst_rate": float(s.gst_rate or 0),
+		"rates_include_tax": 1 if s.get("rates_include_tax") else 0,
 		"notes": notes,
 	})
 	doc.save(ignore_permissions=True)
@@ -609,6 +615,7 @@ def save_items(function: str, items):
 			"chargeable": 1 if r.get("chargeable", 1) else 0,
 			"is_alcohol": 1 if r.get("is_alcohol") else 0,
 			"on_pack_list": 1 if r.get("on_pack_list") else 0,
+			"rates_include_tax": 1 if r.get("rates_include_tax") else 0,
 			"tax_exempt": 1 if r.get("tax_exempt") else 0,
 			"gst_rate": float(r.get("gst_rate") or 0),
 			"notes": r.get("notes"),
@@ -798,17 +805,20 @@ def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
                    receipt_date: str | None = None, settle_term: str | None = None):
 	"""Money in against the function. Pass `settle_term` to tick off the
 	payment-term row it pays, so the schedule and the ledger agree."""
+	return _record_receipt(_fn(function), amount, mode, kind, reference, receipt_date, settle_term)
+
+
+def _record_receipt(doc, amount, mode, kind, reference=None, receipt_date=None, settle_term=None):
 	if float(amount) <= 0:
 		frappe.throw(_("A receipt has to be a positive amount - use kind "
 		              "'Refund' to give money back."))
 	if kind not in ("Advance", "Payment", "Security Deposit", "Refund"):
 		frappe.throw(_("Unknown receipt kind: {0}").format(kind))
-	doc = _fn(function)
 	from kamra.localization import assert_payment_mode
 	assert_payment_mode(doc.property, mode)
 	from kamra.business_date import assert_transaction_date
 	rd = assert_transaction_date(doc.property, receipt_date, label="Receipt date")
-	doc.append("receipts", {
+	receipt = doc.append("receipts", {
 		"receipt_date": rd,
 		"kind": kind, "mode": mode, "amount": float(amount),
 		"reference": reference, "received_by": frappe.session.user,
@@ -821,12 +831,13 @@ def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
 		term.received_on = rd
 		term.reference = reference or term.reference
 	doc.save(ignore_permissions=True)
+	copy_to_bill(doc)
 	from kamra.savings import log_action
 	log_action("banquet_receipt", "Venue Booking", doc.name, doc.property,
 	           rationale=f"{kind} {money_text(doc.property, round(float(amount)))} ({mode}) for "
 	                     f"{doc.customer_name} - balance "
 	                     f"{money_text(doc.property, round(doc.balance_due or 0))}")
-	return {"ok": True, "received": doc.advance_received,
+	return {"ok": True, "receipt": receipt.name, "received": doc.advance_received,
 	        "balance_due": doc.balance_due}
 
 
@@ -883,7 +894,7 @@ def venue_availability(property: str, event_date: str,
 	venues = frappe.get_all(
 		"Venue", filters={"property": property, "disabled": 0},
 		fields=["name", "venue_name", "venue_type", "capacity", "min_capacity",
-		        "base_price", "hourly_rate", "min_hours", "setup_styles"],
+		        "base_price", "hourly_rate", "min_hours", "setup_styles", "gst_rate"],
 		order_by="capacity")
 	out = []
 	for v in venues:
@@ -1317,6 +1328,7 @@ def banquet_document(function: str, kind: str = "quote"):
 			"chargeable": bool(r.chargeable), "is_alcohol": bool(r.is_alcohol),
 			"on_pack_list": bool(r.on_pack_list),
 			"amount": r.amount, "net_amount": r.net_amount,
+			"rates_include_tax": bool(r.get("rates_include_tax")),
 			"gst_rate": r.gst_rate, "gst_amount": r.gst_amount,
 			"total": r.total, "notes": r.notes,
 			"banquet_menu": r.banquet_menu,
@@ -1565,15 +1577,20 @@ _FOLIO_CHARGE_TYPE = {
 @frappe.whitelist(methods=["POST"])
 @require_perm("Venue Booking", "bill_functions")
 def post_to_folio(function: str, folio: str | None = None):
-	"""Push the chargeable lines onto a bill. A function tied to a group
-	rides the group's master folio; otherwise pass one explicitly.
+	"""Push the chargeable lines, the service charge and the money already
+	received onto a bill. A function tied to a group rides the group's
+	master folio; otherwise pass one explicitly.
+
+	The bill must be open and belong to the function's property. The
+	response lists the lines posted and the payments copied.
 
 	Alcohol is reported back rather than posted when the bill is a company
 	or group folio - the same rule the folio itself enforces - so it can be
 	settled separately instead of failing the whole post."""
 	from kamra.api import _post_folio_charge
 
-	doc = _fn(function)
+	# locked, so a second post waits here and then sees the first
+	doc = frappe.get_doc("Venue Booking", function, for_update=True)
 	if doc.posted_to_folio:
 		frappe.throw(_("This function has already been billed to {0}.")
 		             .format(doc.folio))
@@ -1592,8 +1609,15 @@ def post_to_folio(function: str, folio: str | None = None):
 		frappe.throw(_("There's no bill to post to. Tie the function to a "
 		              "group booking, or pass a folio."))
 
-	folio_type = frappe.db.get_value("Folio", target, "folio_type")
-	posted, deferred = [], []
+	bill = frappe.db.get_value("Folio", target, ["property", "status", "folio_type"],
+	                           as_dict=True, for_update=True)
+	if not bill or bill.property != doc.property:
+		frappe.throw(_("Bill {0} does not belong to {1}.").format(
+			target, doc.property))
+	if bill.status != "Open":
+		frappe.throw(_("Bill {0} is closed. Pick an open bill.").format(target))
+	folio_type = bill.folio_type
+	posted, deferred, billed = [], [], []
 	for r in doc.items:
 		if not r.chargeable or not float(r.net_amount or 0):
 			continue
@@ -1608,8 +1632,26 @@ def post_to_folio(function: str, folio: str | None = None):
 			+ (f" ({r.qty:g} {r.uom})" if r.qty else ""),
 			float(r.net_amount),
 			gst_rate=float(r.gst_rate or 0),
-			is_alcohol=1 if r.is_alcohol else 0)
+			is_alcohol=1 if r.is_alcohol else 0,
+			rate_is_final=True, key=_bill_key(doc, r.name))
 		posted.append({"item_name": r.item_name, "amount": float(r.net_amount)})
+		billed.append(r)
+
+	# the service charge goes with the lines it was charged on; the share on
+	# lines held back is settled with them
+	service, rate = _service_charge_on(doc, billed)
+	if service:
+		label = _("Service charge ({0}%)").format(
+			f"{float(doc.service_charge_percent):g}")
+		_post_folio_charge(
+			target, "Food & Beverage", f"{doc.name} · {label}", service,
+			gst_rate=rate, rate_is_final=True,
+			key=_bill_key(doc, "service-charge"))
+		posted.append({"item_name": label, "amount": service})
+	apart = float(doc.service_charge or 0) - service
+	if deferred and apart > 0.000001:
+		deferred.append({"item_name": _("Service charge"),
+		                 "amount": apart * (1 + rate / 100)})
 
 	doc.folio = target
 	# the flag is the double-post guard, so it goes up the moment anything
@@ -1622,6 +1664,7 @@ def post_to_folio(function: str, folio: str | None = None):
 		doc.internal_notes = ((doc.internal_notes + "\n")
 		                      if doc.internal_notes else "") + note
 	doc.save(ignore_permissions=True)
+	payments = follow_to_bill(doc)
 	from kamra.savings import log_action
 	log_action("banquet_billed", "Venue Booking", doc.name, doc.property,
 	           minutes_saved=15,
@@ -1630,9 +1673,207 @@ def post_to_folio(function: str, folio: str | None = None):
 	                     + (f"; {len(deferred)} to settle separately"
 	                        if deferred else ""))
 	return {"ok": True, "folio": target, "posted": posted,
-	        "settle_separately": deferred,
+	        "payments": payments, "settle_separately": deferred,
 	        "note": _("Alcohol can't ride a company bill - settle those lines "
 	                  "separately.") if deferred else None}
+
+
+def _bill_key(doc, part: str) -> str:
+	"""Marks a bill line or payment as this function's, so it lands once."""
+	return f"banquet:{doc.name}:{part}"
+
+
+def _service_charge_on(doc, rows) -> tuple[float, float]:
+	"""(the service charge that belongs to `rows`, the tax rate on it),
+	worked out the way the function itself does (VenueBooking._totals)."""
+	def basis(lines):
+		return [r for r in lines
+		        if r.chargeable and r.item_type in SERVICE_CHARGE_TYPES]
+
+	everything = basis(doc.items)
+	total = sum(float(r.net_amount or 0) for r in everything)
+	if not total or not float(doc.service_charge or 0):
+		return 0.0, 0.0
+	share = sum(float(r.net_amount or 0) for r in basis(rows)) / total
+	# to the cent, as VenueBooking._totals states the service charge
+	part = Decimal(str(float(doc.service_charge) * share))
+	return (float(part.quantize(Decimal("0.01"))),
+	        max(float(r.gst_rate or 0) for r in everything))
+
+
+def copy_to_bill(doc, ignore_permissions: bool = False) -> None:
+	"""follow_to_bill for a receipt or a close-out: a bill that can't take it
+	must not undo what was just recorded on the function."""
+	frappe.db.savepoint("banquet_bill")
+	try:
+		follow_to_bill(doc, ignore_permissions=ignore_permissions)
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+		raise  # the transaction is gone: let the whole request be retried
+	except Exception:
+		frappe.db.rollback(save_point="banquet_bill")
+		frappe.clear_messages()
+		frappe.log_error(title="banquet bill update failed",
+		                 reference_doctype="Venue Booking", reference_name=doc.name)
+		frappe.msgprint(
+			_("Recorded on the function, but bill {0} could not be updated. "
+			  "Check the bill; it is tried again with the next receipt.").format(
+				doc.folio), indicator="orange", alert=True)
+
+
+def follow_to_bill(doc, ignore_permissions: bool = False) -> list[dict]:
+	"""Keep a billed function's bill in step: copy over the money received on
+	the function and a damage line added at close-out, each once. Called when
+	the function is posted, takes a receipt or is closed out. Returns the
+	payments added.
+
+	The money was recorded on the function, so no till entry is written. It
+	is booked on the business date; the reference keeps the day it came in.
+	Security deposits stay off the bill; what a close-out keeps of one for
+	damage goes on as a payment. A closed bill takes only money against what
+	it already says is owed. A bill that did not get its lines from the
+	current post_to_folio (no keyed line) is left alone.
+
+	`ignore_permissions` is for a payment gateway's callback, which has no
+	user behind it."""
+	if not doc.posted_to_folio or not doc.folio:
+		return []
+	prefix = _bill_key(doc, "")
+	if not frappe.db.exists("Folio Charge", {
+			"parent": doc.folio, "idempotency_key": ("like", f"{prefix}%")}):
+		return []
+	from kamra.api import _post_folio_charge
+
+	folio = frappe.get_doc("Folio", doc.folio, for_update=True)
+	closed = folio.status == "Closed"
+	missed = []
+	on_bill = {c.idempotency_key for c in folio.charges}
+	for r in doc.items:
+		if r.notes != "damage-recovery" or _bill_key(doc, r.name) in on_bill:
+			continue
+		if closed:
+			missed.append(r.item_name)
+			continue
+		_post_folio_charge(
+			folio.name, "Misc", f"{doc.name} · {r.item_name}",
+			float(r.net_amount), gst_rate=float(r.gst_rate or 0),
+			rate_is_final=True, key=_bill_key(doc, r.name))
+		folio = frappe.get_doc("Folio", doc.folio, for_update=True)
+
+	# the close-out's Refund receipt returns the deposit, which never
+	# reached the bill. (A re-close moves closed_out_on, so match on amount.)
+	returned = next((
+		r.name for r in reversed(doc.receipts)
+		if r.kind == "Refund"
+		and float(r.amount or 0) == float(doc.deposit_refunded or 0)), None)
+	money = [(r.name, r.receipt_date, r.mode,
+	          -float(r.amount) if r.kind == "Refund" else float(r.amount),
+	          r.kind, r.reference, r.received_by)
+	         for r in doc.receipts
+	         if r.kind != "Security Deposit" and r.name != returned]
+	kept = doc.kept_from_deposit()
+	damage_billed = {c.idempotency_key for c in folio.charges}
+	if kept and closed and not all(
+			_bill_key(doc, r.name) in damage_billed
+			for r in doc.items if r.notes == "damage-recovery"):
+		missed.append(_("Kept from the security deposit"))
+	elif kept:
+		deposit = [r for r in doc.receipts if r.kind == "Security Deposit"][-1]
+		money.append(("kept", getdate(doc.closed_out_on or nowdate()),
+		              deposit.mode, kept, _("Kept from the security deposit"),
+		              None, deposit.received_by))
+
+	# alcohol held back from a company or group bill: money covers what is
+	# on this bill, the rest stays against the lines settled separately
+	cap = None
+	if folio.folio_type in ("Company", "Group"):
+		held = [r for r in doc.items if r.chargeable and r.is_alcohol]
+		if held:
+			service, rate = _service_charge_on(doc, held)
+			cap = max(0.0, min(
+				float(doc.advance_received or 0),
+				float(doc.grand_total or 0) - service * (1 + rate / 100)
+				- sum(float(r.total or 0) for r in held)))
+	carried = sum(float(p.amount or 0) for p in folio.payments
+	              if (p.idempotency_key or "").startswith(prefix))
+
+	have = {p.idempotency_key for p in folio.payments}
+	added = []
+	for part, date, mode, amount, kind, reference, received_by in money:
+		key = _bill_key(doc, part)
+		if key in have:
+			continue
+		note = " ".join(filter(None, [kind, str(getdate(date)), reference]))
+		if cap is not None:
+			room = cap - carried
+			amount = min(amount, max(room, 0)) if amount > 0 \
+				else max(amount, min(room, 0))
+		if closed:
+			owed = max(float(folio.balance or 0), 0)
+			if amount < 0 or amount > owed + 0.000001:
+				missed.append(note)
+			amount = max(min(amount, owed), 0)
+		if abs(amount) < 0.000001:
+			continue
+		carried += amount
+		for row in _add_to_bill(doc, folio, key, mode, amount, note,
+		                        ignore_permissions):
+			added.append({"mode": mode, "amount": row.amount,
+			              "reference": row.reference})
+			from kamra.savings import log_action
+			log_action("folio_payment", "Folio", folio.name, doc.property,
+			           rationale=f"{row.payment_kind} "
+			                     f"{money_text(doc.property, abs(row.amount))} by {mode} "
+			                     f"from {doc.name}: {note}, received by {received_by}")
+	if missed:
+		frappe.msgprint(
+			_("Bill {0} is closed, so this is not on it: {1}").format(
+				folio.name, ", ".join(escape_html(m) for m in missed)),
+			indicator="orange", alert=True)
+	return added
+
+
+def _add_to_bill(doc, folio, key: str, mode: str, amount: float, note: str,
+                 ignore_permissions: bool) -> list:
+	"""Write one receipt on the bill. A refund is set against the carried
+	payments it undoes (refund_of), so the bill does not offer that money
+	for refund again; over more than one payment it takes a row each."""
+	from kamra.business_date import get_business_date
+	from kamra.folio import _recalculate
+	from kamra.ledger import record_payment_ledger
+
+	parts = [(None, amount)]
+	if amount < 0:
+		mine = [p for p in folio.payments
+		        if (p.idempotency_key or "").startswith(_bill_key(doc, ""))
+		        and float(p.amount or 0) > 0]
+		# same method first, newest first
+		mine.sort(key=lambda p: (p.mode == mode, p.idx), reverse=True)
+		parts, todo = [], -amount
+		for pay in mine:
+			left = float(pay.amount) + sum(
+				float(p.amount or 0) for p in folio.payments
+				if p.refund_of == pay.name)
+			take = min(left, todo)
+			if take > 0.000001:
+				parts.append((pay.name, -take))
+				todo -= take
+		if todo > 0.000001:
+			parts.append((None, -todo))
+
+	rows = [folio.append("payments", {
+		"posting_date": get_business_date(doc.property),
+		# not "Advance": that would sit in the Deposit ledger and count
+		# as a deposit on the group's rooms
+		"payment_kind": "Payment" if value > 0 else "Refund",
+		"mode": mode, "amount": value, "refund_of": undoes,
+		"reference": f"{doc.name} · {note}"[:140],
+		"idempotency_key": key if not i else f"{key}:{i}",
+	}) for i, (undoes, value) in enumerate(parts)]
+	_recalculate(folio)
+	folio.save(ignore_permissions=ignore_permissions)
+	for row in rows:
+		record_payment_ledger(folio, row.as_dict(), ledger="Guest")
+	return rows
 
 
 # ══ the close-out ════════════════════════════════════════════════════════
@@ -1704,6 +1945,7 @@ def close_out(function: str, damage_amount: float = 0,
 		})
 	doc.status = "Completed"
 	doc.save(ignore_permissions=True)
+	copy_to_bill(doc)
 	from kamra.savings import log_action
 	log_action("banquet_close_out", "Venue Booking", doc.name, doc.property,
 	           minutes_saved=10,
@@ -1890,7 +2132,9 @@ def month_availability(property: str, month: str | None = None):
 	hours. This is the grid that answers it in one look: halls down the
 	side split by session, days across the top, and what's in each cell.
 	"""
-	from frappe.utils import get_first_day, get_last_day
+	from frappe.utils import get_datetime, get_first_day, get_last_day
+	from kamra.kamra.doctype.venue_booking.venue_booking import SESSION_HOURS, _times_overlap, clashing_venues
+	from kamra.sarawat_retail import hall_rental_enabled
 
 	anchor = getdate(f"{month}-01") if month else getdate(nowdate())
 	start, end = get_first_day(anchor), get_last_day(anchor)
@@ -1898,6 +2142,14 @@ def month_availability(property: str, month: str | None = None):
 		"Venue", filters={"property": property, "disabled": 0},
 		fields=["name", "venue_name", "venue_type", "capacity", "base_price"],
 		order_by="venue_name")
+	rental = hall_rental_enabled()
+	grid_sessions = ("Morning", "Afternoon", "Evening")
+	# A reservation of a combined hall also occupies its constituent halls.
+	calendar_venues = {}
+	if rental:
+		for venue in venues:
+			for conflicting in clashing_venues(property, venue.name):
+				calendar_venues.setdefault(conflicting, []).append(venue.name)
 	rows = frappe.get_all(
 		"Venue Booking",
 		filters={"property": property,
@@ -1905,7 +2157,7 @@ def month_availability(property: str, month: str | None = None):
 		         "status": ("in", list(OPEN) + ["Completed"])},
 		fields=["name", "venue", "session", "status", "event_date", "end_date",
 		        "customer_name", "event_type", "event_name", "grand_total",
-		        "attendees", "pax_guaranteed", "pax_actual", "balance_due"])
+		        "attendees", "pax_guaranteed", "pax_actual", "balance_due"] + (["start_time", "end_time"] if rental else []))
 
 	days = (end - start).days + 1
 	dates = [str(add_days(start, i)) for i in range(days)]
@@ -1914,24 +2166,31 @@ def month_availability(property: str, month: str | None = None):
 	for b in rows:
 		first = getdate(b.event_date)
 		last = getdate(b.end_date or b.event_date)
+		has_hours = rental and b.start_time is not None and b.end_time is not None
+		if has_hours and get_datetime(f"{last} {b.end_time}") <= get_datetime(f"{first} {b.start_time}"):
+			last = add_days(last, 1)
 		if last < start:
 			continue
 		b["event_date"] = str(b.event_date)
-		b["pax"] = b.pax_actual or b.pax_guaranteed or b.attendees or 0
+		b["pax"] = (b.attendees or 0) if rental else (b.pax_actual or b.pax_guaranteed or b.attendees or 0)
 		sessions = (["Morning", "Afternoon", "Evening"]
 		            if b.session in ("Full Day", None, "")
 		            else [b.session if b.session != "Custom Hours" else "Evening"])
-		for i in range((last - first).days + 1):
-			d = add_days(first, i)
-			if not (start <= d <= end):
-				continue
-			for s in sessions:
-				(cells.setdefault(b.venue, {}).setdefault(s, {})
-				 .setdefault(str(d), []).append(dict(b, spans_day=(last > first))))
+		display_from, display_to = max(first, start), min(last, end)
+		for i in range((display_to - display_from).days + 1):
+			d = add_days(display_from, i)
+			if rental:
+				sessions = [s for s in grid_sessions if not has_hours or _times_overlap(
+					b.event_date, b.start_time, b.end_date, b.end_time,
+					d, SESSION_HOURS[s][0], d, SESSION_HOURS[s][1])]
+			for visible_venue in (calendar_venues.get(b.venue, []) if rental else [b.venue]):
+				for s in sessions:
+					(cells.setdefault(visible_venue, {}).setdefault(s, {})
+					 .setdefault(str(d), []).append(dict(b, spans_day=(last > first))))
 
 	out = []
 	for v in venues:
-		for s in ("Morning", "Afternoon", "Evening"):
+		for s in grid_sessions:
 			booked = cells.get(v.name, {}).get(s, {})
 			out.append({
 				"venue": v.name, "venue_name": v.venue_name,
@@ -2221,10 +2480,13 @@ def menu_cost(menu: str, pax: int = 0):
 		                "cost_per_pax": round(line, 2),
 		                "costed": bool(offered)})
 	sell = float(m.rate_per_pax or 0)
+	if int(m.get("rates_include_tax") or 0) and float(m.gst_rate or 0) > 0:
+		sell = round(sell / (1 + float(m.gst_rate) / 100), 2)
 	pax = int(pax or m.min_pax or 0)
 	return {
 		"menu": m.name, "menu_name": m.menu_name,
 		"rate_per_pax": sell, "cost_per_pax": round(cost, 2),
+		"rates_include_tax": bool(m.get("rates_include_tax")),
 		"margin_per_pax": round(sell - cost, 2),
 		"margin_percent": round((sell - cost) / sell * 100, 2) if sell else 0,
 		"courses": courses,
@@ -2301,7 +2563,8 @@ def compose_menu(function: str, menu: str, picks):
 		name = (dish or {}).get("dish_name") or r.get("dish_name")
 		if not name:
 			continue
-		supplement += float(r.get("supplement_per_pax") or 0)
+		sup = float(r.get("supplement_per_pax") or 0)
+		supplement += sup
 		doc.append("selections", {
 			"banquet_menu": menu, "course": r.get("course"),
 			"dish": r.get("dish") or None, "dish_name": name,
@@ -2309,7 +2572,7 @@ def compose_menu(function: str, menu: str, picks):
 			"kitchen": (dish or {}).get("kitchen"),
 			"cost_per_portion": (dish or {}).get("cost_per_portion") or 0,
 			"portion_per_pax": (dish or {}).get("portion_per_pax") or 1,
-			"supplement_per_pax": float(r.get("supplement_per_pax") or 0),
+			"supplement_per_pax": sup,
 			"note": r.get("note"),
 		})
 
@@ -2332,33 +2595,61 @@ def compose_menu(function: str, menu: str, picks):
 
 def _sync_supplement(doc, menu: str, per_pax: float):
 	"""An upgraded dish is a price change; it belongs on the quote as its
-	own line, not buried in the package rate."""
+	own line, not buried in the package rate. Its price is with or without
+	tax as the menu's own price is."""
 	tag = f"supplement:{menu}"
 	doc.set("items", [r for r in doc.items if r.notes != tag])
 	if per_pax <= 0:
 		return
-	menu_name = frappe.db.get_value("Banquet Menu", menu, "menu_name") or menu
+	m = frappe.db.get_value(
+		"Banquet Menu", menu, ["menu_name", "rates_include_tax"], as_dict=True) or {}
 	doc.append("items", {
 		"item_type": "Menu", "banquet_menu": menu,
-		"item_name": _("{0} - upgrades").format(menu_name),
+		"item_name": _("{0} - upgrades").format(m.get("menu_name") or menu),
 		"qty": 0, "uom": "Pax", "list_rate": per_pax, "rate": per_pax,
+		"rates_include_tax": 1 if m.get("rates_include_tax") else 0,
 		"chargeable": 1, "notes": tag,
 	})
 
 
 # ══ the kitchen ══════════════════════════════════════════════════════════
 
+def _issued_to(function: str, ingredients: list) -> dict:
+	"""ingredient -> how much this function has already had off the shelf,
+	from any outlet. Read from the ledger, so it is what actually moved."""
+	if not ingredients:
+		return {}
+	out: dict = {}
+	for r in frappe.get_all(
+		"Ingredient Ledger Entry",
+		filters={"ingredient": ("in", ingredients),
+		         "reference_doctype": "Venue Booking",
+		         "reference_name": function},
+		fields=["ingredient", "qty_change"]):
+		out[r.ingredient] = out.get(r.ingredient, 0.0) - float(r.qty_change or 0)
+	return out
+
+
 @frappe.whitelist()
 @require_perm("Venue Booking", "view_functions")
-def kitchen_indent(function: str):
+def kitchen_indent(function: str, outlet: str | None = None):
 	"""What the kitchen has to buy and pull for this function.
 
 	The artifact that has always sat between the event order and the store
 	room, written by hand: chosen dishes x portions x guaranteed pax,
 	exploded through the recipes into ingredient quantities, checked against
-	what's actually on the shelf.
+	what's actually on the shelf. `issued` is what the function has already
+	had; `to_issue` and `short_by` are about the rest.
+
+	`outlet` counts that shelf only - the one the stock will be issued from.
+	Without it `on_hand` adds up every outlet.
 	"""
+	from kamra.inventory import check_outlet
+
 	doc = _fn(function)
+	if outlet:
+		check_outlet(doc.property, outlet)
+	shelf = {"outlet": outlet} if outlet else {}
 	pax = doc.billable_pax
 	if not pax:
 		frappe.throw(_("Set the guaranteed pax first - an indent without a "
@@ -2392,6 +2683,7 @@ def kitchen_indent(function: str):
 			if s.dish_name not in slot["dishes"]:
 				slot["dishes"].append(s.dish_name)
 
+	issued = _issued_to(doc.name, list(need))
 	rows = []
 	for ingredient, slot in need.items():
 		meta = frappe.db.get_value(
@@ -2399,15 +2691,19 @@ def kitchen_indent(function: str):
 			["ingredient_name", "uom", "cost_per_unit", "category"],
 			as_dict=True) or {}
 		on_hand = sum(float(x or 0) for x in frappe.get_all(
-			"Ingredient Stock", filters={"ingredient": ingredient},
+			"Ingredient Stock", filters={"ingredient": ingredient, **shelf},
 			pluck="qty_on_hand"))
 		qty = round(slot["qty"], 3)
+		had = round(issued.get(ingredient, 0.0), 3)
+		due = round(max(0.0, qty - had), 3)
 		rows.append({
 			"ingredient": ingredient,
 			"ingredient_name": meta.get("ingredient_name"),
 			"category": meta.get("category"), "uom": meta.get("uom"),
-			"required": qty, "on_hand": round(on_hand, 3),
-			"short_by": round(max(0.0, qty - on_hand), 3),
+			"required": qty, "issued": had, "to_issue": due,
+			"on_hand": round(on_hand, 3),
+			# nothing left to pull is never short, whatever a stale count says
+			"short_by": round(max(0.0, due - on_hand), 3) if due else 0.0,
 			"cost": round(qty * float(meta.get("cost_per_unit") or 0), 2),
 			"for_dishes": slot["dishes"],
 		})
@@ -2435,36 +2731,60 @@ def kitchen_indent(function: str):
 	}
 
 
+def _lock_function(function: str) -> None:
+	"""Hold the function's row until this request commits, so a second issue
+	for it waits here."""
+	frappe.db.get_value("Venue Booking", function, "name", for_update=True)
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Venue Booking", "issue_indent")
 def issue_indent(function: str, outlet: str, rows=None):
 	"""Pull the indent off the shelf. Writes real stock movements through
 	the same single writer the restaurant uses, so the store room reflects
-	a banquet the way it reflects a table."""
-	from kamra.inventory import _apply_move
+	a banquet the way it reflects a table.
 
+	Without rows it takes only what the function still lacks: the indent less
+	what it has already had, from any outlet. So a second press takes nothing
+	and a bigger headcount takes the difference. A smaller one puts nothing
+	back; a stock take does that. Rows named by the caller are issued as given.
+	"""
+	from kamra.inventory import _apply_move, check_outlet
+
+	# One issue at a time per function, and everything read after the lock. The
+	# transaction this request has been reading in ends first: its snapshot
+	# would not show an issue that committed while this one waited.
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- nothing written yet; the reads after the lock need a fresh snapshot
+	_lock_function(function)
 	doc = _fn(function)
 	if doc.status not in ("Confirmed", "Completed"):
 		frappe.throw(_("Issue against a confirmed function, not a {0} one.")
 		             .format(doc.status))
-	wanted = _rows(rows) if rows else kitchen_indent(function)["ingredients"]
+	check_outlet(doc.property, outlet)
+	if rows:
+		wanted = [(r["ingredient"], float(r.get("required") or r.get("qty") or 0))
+		          for r in _rows(rows)]
+	else:
+		wanted = [(r["ingredient"], r["to_issue"])
+		          for r in kitchen_indent(function)["ingredients"]]
 	moved = []
-	for r in wanted:
-		qty = float(r.get("required") or r.get("qty") or 0)
+	# sorted, like a KOT's deductions, so the two cannot deadlock
+	for ingredient, qty in sorted(wanted):
 		if qty <= 0:
 			continue
 		after = _apply_move(
-			doc.property, outlet, r["ingredient"], -qty, "Consumption",
+			doc.property, outlet, ingredient, -qty, "Consumed",
 			ref_dt="Venue Booking", ref_dn=doc.name,
 			note=_("Banquet indent for {0}").format(doc.customer_name))
-		moved.append({"ingredient": r["ingredient"], "qty": qty,
+		moved.append({"ingredient": ingredient, "qty": qty,
 		              "balance_after": after})
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persists the completed operation before returning to an external/public caller; reviewed as intentional
-	from kamra.savings import log_action
-	log_action("banquet_indent", "Venue Booking", doc.name, doc.property,
-	           minutes_saved=20,
-	           rationale=f"{len(moved)} ingredient line(s) issued for "
-	                     f"{doc.customer_name} ({doc.billable_pax} pax)")
+	if moved:
+		from kamra.savings import log_action
+		log_action("banquet_indent", "Venue Booking", doc.name, doc.property,
+		           minutes_saved=20,
+		           rationale=f"{len(moved)} ingredient line(s) issued for "
+		                     f"{doc.customer_name} ({doc.billable_pax} pax)")
 	return {"ok": True, "issued": len(moved), "lines": moved}
 
 
@@ -2522,6 +2842,7 @@ def add_supplementary(function: str, item_name: str, qty: float, rate: float,
 		"qty": float(qty), "uom": uom, "rate": float(rate),
 		"list_rate": float(rate), "cost_rate": float(cost_rate or 0),
 		"chargeable": 1, "is_supplementary": 1,
+		"rates_include_tax": _hall_includes_tax(doc),
 		"is_alcohol": 1 if int(is_alcohol or 0) else 0, "notes": notes,
 	})
 	doc.save(ignore_permissions=True)
@@ -2806,6 +3127,14 @@ def _verdict(pct: float, uncosted: bool, cost,
 	return "good", _("Comfortably profitable at this price.")
 
 
+def _hall_includes_tax(doc) -> int:
+	"""A line typed at the desk (a hall extra, something ordered on the night)
+	is priced the way the hall is: with tax when the hall's prices hold it.
+	The desk can change it per line on the quote."""
+	return 1 if doc.venue and frappe.db.get_value(
+		"Venue", doc.venue, "rates_include_tax") else 0
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Venue Booking", "manage_functions")
 def offer_amenities(function: str, amenities=None, as_open_items: int = 0):
@@ -2844,6 +3173,7 @@ def offer_amenities(function: str, amenities=None, as_open_items: int = 0):
 				"item_name": a.amenity, "description": a.note,
 				"qty": 0, "uom": _UOM_FROM_CATALOGUE.get(a.uom, "Lot"),
 				"list_rate": float(a.rate or 0), "rate": float(a.rate or 0),
+				"rates_include_tax": _hall_includes_tax(doc),
 				"chargeable": 1, "notes": "hall-amenity",
 			})
 	doc.save(ignore_permissions=True)

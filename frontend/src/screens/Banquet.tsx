@@ -47,6 +47,8 @@ import {
   today,
 } from "./banquet/shared"
 import { useT, t as translate } from "../lib/i18n"
+import { sarawatHallRental } from "../lib/sarawatRetail"
+import HallRentalBookings from "./banquet/HallRentalBookings"
 
 
 type Tab = "today" | "pipeline" | "functions" | "equipment"
@@ -76,6 +78,10 @@ const awaiting = (r: FunctionRow) =>
   !!(r.quote_emailed_on || r.quote_sent_on) && !r.customer_confirm_outcome
 
 export default function Banquet() {
+  return sarawatHallRental ? <HallRentalBookings /> : <BanquetDesk />
+}
+
+function BanquetDesk() {
   const { t } = useT()
   const navigate = useNavigate()
   const [tab, setTab] = useState<Tab>("today")
@@ -609,7 +615,7 @@ function BreakdownCard({
                 </div>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-100">
                   <div
-                    className="h-full bg-brand-500"
+                    className="h-full bg-brand-600"
                     style={{ width: `${(r.value / peak) * 100}%` }}
                   />
                 </div>

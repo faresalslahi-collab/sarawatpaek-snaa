@@ -70,6 +70,12 @@ export const SERVICE_CATEGORIES = [
 ]
 export const UOMS = ["Pax", "Hour", "Day", "Unit", "Lot"]
 
+export function hallClock(value: string | null) {
+  if (!value) return ""
+  const [hours, minutes] = value.split(":")
+  return hours.padStart(2, "0") + ":" + minutes
+}
+
 /** A hall is sold by the session, not by the stopwatch - "Saturday
  *  evening" is the unit a customer asks for. Custom Hours is the escape
  *  hatch for a function that genuinely runs to its own timetable. */

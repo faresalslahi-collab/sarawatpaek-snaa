@@ -26,6 +26,7 @@ from kamra.tests.audit_fixtures import (
 	make_reservation,
 	make_room,
 	make_room_type,
+	open_outlet_till,
 )
 
 
@@ -130,6 +131,7 @@ class PosLevyTestCase(AuditTestCase):
 	# once it is charged, it stays charged --------------------------------
 
 	def test_a_paid_bill_keeps_the_levy_it_was_charged(self):
+		open_outlet_till(PROP_A, self.outlet)
 		o = self.order()
 		pos.pay_order(o, "Cash")
 		self.make_outlet(levy_percent=0)          # the owner turns the levy off later

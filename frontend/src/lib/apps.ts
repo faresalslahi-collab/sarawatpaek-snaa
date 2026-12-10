@@ -85,7 +85,7 @@ import { hasPerm, type Can } from "./can"
 const EOD_KEYWORDS = ["End of day", "EOD", "Close the day", "Roll the date"]
 
 /** Shared tile treatment for switcher and launcher. One quiet system, not a rainbow. */
-import { sarawatRetail } from "./sarawatRetail"
+import { sarawatHallRental, sarawatRetail } from "./sarawatRetail"
 
 export const APP_TILE =
   "border border-zinc-200 bg-zinc-50 text-zinc-700"
@@ -152,6 +152,9 @@ export const APPS: AppDef[] = [
         keywords: EOD_KEYWORDS },
       { to: "/calendar", label: "Calendar", icon: CalendarDays , perm: ["Room", "view_tape"] },
       { to: "/crs", label: "Central Reservations", icon: Search , perm: ["Itinerary", "view_trips"] },
+      { to: "/all-properties", label: "All properties", icon: Building2, perm: ["Unit Owner", "read"],
+        roles: ["Hotel Admin", "System Manager", "Administrator"],
+        keywords: ["Owner", "Portfolio", "Arrivals", "Reservations"] },
       { to: "/room-blocks", label: "Room Blocks", icon: Lock , perm: ["Room Block", "manage_blocks"] },
       { to: "/recreation", label: "Recreation", icon: Dumbbell,
         keywords: ["Gym", "Pool", "Spa", "Membership", "Walk-in"] },
@@ -187,6 +190,11 @@ export const APPS: AppDef[] = [
                 "System Manager", "Administrator"],
         keywords: ["Rooms", "Room history", "Who cleaned", "Room insights"] },
       { to: "/housekeeping", label: "Tasks", icon: ListChecks },
+      // the admin's list per room: housekeeping views it and ticks a room once
+      // a guest has checked in; only Admin > Room Assets changes it
+      { to: "/hk-room-assets", label: "Room Assets", icon: Boxes,
+        perm: ["Housekeeping Task", "do_housekeeping"],
+        keywords: ["Room items", "Check room items", "Missing items", "Asset check"] },
       { to: "/laundry", label: "Laundry", icon: Shirt },
       { to: "/lost-found", label: "Lost & Found", icon: PackageSearch },
       { to: "/reports", label: "Reports", icon: ChartLine },
@@ -245,11 +253,14 @@ export const APPS: AppDef[] = [
     name: sarawatRetail ? "Wedding Hall" : "Banquets & Groups",
     icon: CalendarRange,
     tint: APP_TILE,
-    description: sarawatRetail
+    description: sarawatHallRental ? "Hall bookings" : sarawatRetail
       ? "Hall bookings, quotations and events."
       : "Function prospecting, quotations and event orders - plus room blocks and pickup.",
     roles: ["Front Desk", "Revenue Manager", "Hotel Admin", "System Manager", "Administrator"],
-    items: [
+    items: sarawatHallRental ? [
+      { to: "/banquet", label: "Hall bookings", icon: CalendarRange },
+      { to: "/banquet-month", label: "Month Availability", icon: CalendarDays },
+    ] : [
       { to: "/banquet", label: sarawatRetail ? "Hall bookings" : "Banquets", icon: CalendarRange },
       { to: "/banquet-month", label: "Month Availability", icon: CalendarRange },
       { to: "/banquet-diary", label: "Function Diary", icon: CalendarDays },
@@ -404,6 +415,9 @@ export const APPS: AppDef[] = [
       { to: "/room-types", label: "Room Types", icon: LayoutGrid },
       { to: "/rooms", label: "Rooms", icon: BedDouble,
         keywords: ["Add rooms", "Room setup", "Floors", "Room numbers"] },
+      { to: "/room-assets", label: "Room Assets", icon: Boxes,
+        perm: ["Property", "configure"],
+        keywords: ["Room inventory", "Room items", "Asset count", "Missing items", "Checklist"] },
       { to: "/unit-owners", label: "Unit owners", icon: Building2,
         keywords: ["Owner", "Landlord", "Owner login", "Owner portal"] },
       { to: "/activity", label: "Activity Log", icon: ScrollText },

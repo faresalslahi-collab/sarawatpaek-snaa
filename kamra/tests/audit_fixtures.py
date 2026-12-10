@@ -35,6 +35,13 @@ def d(offset: int) -> str:
 	return str(add_days(TODAY, offset))
 
 
+def open_outlet_till(prop: str, outlet: str):
+	"""Open a named till for the current cashier within the test savepoint."""
+	from kamra import cashier
+	terminal = cashier.save_terminal(prop, f"{outlet} till", kind="Restaurant", outlet=outlet)
+	cashier.open_session(prop, opening_float=0, cashier_terminal=terminal["name"])
+
+
 def ensure_role(role: str) -> None:
 	if not frappe.db.exists("Role", role):
 		frappe.get_doc({"doctype": "Role", "role_name": role,
@@ -150,6 +157,13 @@ def make_reservation(prop: str, room_type: str, check_in: str, check_out: str,
 def guest_folio(reservation: str) -> str | None:
 	return frappe.db.get_value("Folio", {"reservation": reservation,
 	                                     "folio_type": "Guest"})
+
+
+def bill_rounding(**filters) -> float:
+	"""The Rounding line of the matching folios: the charge lines plus this is
+	what the bill totals (#753)."""
+	return sum(float(a or 0) for a in frappe.get_all(
+		"Folio", filters=filters, pluck="rounding_adjustment"))
 
 
 def charges(reservation: str, charge_type: str | None = None) -> list:

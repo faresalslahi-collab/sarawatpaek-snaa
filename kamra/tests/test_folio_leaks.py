@@ -29,6 +29,7 @@ from kamra.tests.audit_fixtures import (
 	make_reservation,
 	make_room,
 	make_room_type,
+	open_outlet_till,
 )
 
 COMPANY = "UT Leak Corp"
@@ -175,6 +176,7 @@ class FolioLeaksTestCase(AuditTestCase):
 		self.assertNotEqual(frappe.db.get_value("POS Order", o["order"], "status"),
 		                    "Delivered")
 		# paying at the outlet still closes it
+		open_outlet_till(PROP_A, outlet)
 		out = pos.pay_order(o["order"], "Cash")
 		self.assertTrue(out["paid"])
 

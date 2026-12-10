@@ -1,0 +1,21 @@
+export interface ReceptionDiscountPolicy {
+  daily_majlis?: string[]
+  min_percent: number
+  max_percent: number
+  tariffs: Record<string, number>
+}
+
+export function receptionDiscount(
+  policy: ReceptionDiscountPolicy | null | undefined, roomType: string, draft?: string | null, dayUse = false,
+) {
+  if (!policy || !Object.hasOwn(policy.tariffs, roomType)) return null
+  if (dayUse && !policy.daily_majlis?.includes(roomType)) return null
+  const tariff = policy.tariffs[roomType]
+  const min = Math.ceil(tariff * policy.min_percent / 100)
+  const max = Math.floor(tariff * policy.max_percent / 100)
+  const amount = draft == null ? 0 : Number(draft)
+  const valid = Number.isFinite(tariff) && tariff > 0 && (draft == null || (
+    draft.trim() !== "" && Number.isInteger(amount) && amount >= min && amount <= max
+  ))
+  return { tariff, min, max, amount, valid }
+}

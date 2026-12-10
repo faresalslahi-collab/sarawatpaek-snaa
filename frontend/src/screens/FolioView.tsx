@@ -1,11 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from "react"
-import { ArrowLeft, ArrowRightLeft, Printer, Trash2, X } from "lucide-react"
+import { ArrowLeft, ArrowRightLeft, Download, Printer, Trash2, X } from "lucide-react"
+import { invoiceFileName, printAs } from "../lib/invoiceFile"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { call, getCurrentProperty, newIdempotencyKey } from "../lib/api"
 import EditableNationality from "../components/EditableNationality"
 import LinkedRecords from "../components/LinkedRecords"
 import AllowanceRequests from "../components/AllowanceRequests"
 import FolioDiscount from "../components/FolioDiscount"
+import SarawatAllowanceRefund from "../components/SarawatAllowanceRefund"
+import { pickedRate } from "../lib/pickedRate"
 import ChangeCompany from "../components/ChangeCompany"
 import { loadLocale, sellsAlcohol, taxRates, fmtAmount } from "../lib/money"
 import { serverError } from "../lib/resource"
@@ -30,6 +33,10 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 interface InvoiceData {
+  booking_discount_only: boolean
+  security_collection_disabled?: boolean
+  /** the levy's name where it can be chosen per charge, else null */
+  levy?: string | null
   folio: {
     name: string
     property?: string
@@ -41,8 +48,12 @@ interface InvoiceData {
       name: string
       posting_date: string
       charge_type: string
+      /** shared by an extra's charge and its levy line */
+      levy_link?: string | null
       description: string
       allowance_serial?: string | null
+      reception_discount_amount?: number | null
+      auto_posted?: number
       /** on a void's reversal line: the line it reverses (both stay on the bill) */
       reversal_of?: string | null
       void_reason?: string | null
@@ -179,7 +190,7 @@ interface InvoiceData {
 
 const CHARGE_TYPES = [
   "Food & Beverage", "Minibar", "Laundry", "Spa", "Taxi",
-  "Early Check-in", "Late Checkout", "Pet Charge", "Discount", "Misc",
+  "Early Check-in", "Late Checkout", "Pet Charge", "Stolen / Damaged Items", "Misc",
 ]
 
 const inputCls =
@@ -283,7 +294,7 @@ export default function FolioView() {
 
   const [charge, setCharge] = useState({
     charge_type: "Food & Beverage", description: "", amount: "", gst_rate: "5",
-    is_alcohol: false,
+    is_alcohol: false, levy: true,
   })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [voidFor, setVoidFor] = useState<string | null>(null)
@@ -333,7 +344,7 @@ export default function FolioView() {
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   // Correct charged nights: Finance / Hotel Admin, when the property's
   // rate-change policy allows it (the dry run refuses otherwise)
-  const { roles } = useAuth()
+  const { roles, isAdministrator } = useAuth()
   const canCorrect = roles.some((r) =>
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const [toCorrect, setToCorrect] = useState<
@@ -363,6 +374,21 @@ export default function FolioView() {
       .then(setAdjustCodes).catch(() => {})
   }, [])
 
+  const [pendingAllowance, setPendingAllowance] = useState<number | null>(null)
+  const sarawatFolio = data?.folio.property === "فندق ومنتجع السروات بارك"
+  const folioProperty = data?.folio.property
+  useEffect(() => {
+    if (!name || !sarawatFolio || !folioProperty) return
+    let current = true
+    setPendingAllowance(null)
+    call<{ requests: { amount: number }[] }>("kamra.api.allowance_requests", {
+      property: folioProperty, folio: name, status: "Pending",
+    }).then((result) => {
+      if (current) setPendingAllowance(result.requests.reduce((sum, row) => sum + Number(row.amount || 0), 0))
+    }).catch(() => {})
+    return () => { current = false }
+  }, [allowanceKey, name, sarawatFolio, folioProperty, data?.folio.grand_total])
+
   const balanceNow = data?.folio.balance
   useEffect(() => {
     if (!showIn || !name) return setShown(null)
@@ -377,7 +403,7 @@ export default function FolioView() {
     if (!canCorrect || !stayRes) return
     call<{ nights: { date: string; charged: number; new: number }[] }>(
       "kamra.api.correct_charged_nights", { reservation: stayRes, dry_run: 1 })
-      .then((r) => setToCorrect(r.nights))
+      .then((r) => setToCorrect(r.nights ?? []))
       .catch(() => setToCorrect([]))  // policy off or nothing charged
   }, [canCorrect, stayRes, grand])
 
@@ -396,6 +422,8 @@ export default function FolioView() {
     !charge.is_alcohol && loc.fnb_tax_rate != null && fnbWords.some((w) => chargeText.includes(w))
       ? Number(loc.fnb_tax_rate)
       : null
+  // the rate the list shows ("" until picked) is the rate that is sent
+  const shownRate = pickedRate(charge.gst_rate, rates)
 
   /** Params helper kept for call sites; unlock happens in act(). */
   const withPin = (params: Record<string, unknown>) => params
@@ -431,6 +459,14 @@ export default function FolioView() {
 
   const { folio, property, stay, gst_summary } = data
   const doc = data.document
+  // a saved PDF is named after who the bill is made out to and its date
+  const fileName = invoiceFileName(data.bill_to?.name ?? data.guest?.name ?? folio.guest_name, doc?.date)
+  const printCopy = () => {
+    void call("kamra.ledger.record_folio_reprint", {
+      folio: folio.name,
+      document: folio.invoice_number ? "Guest Folio" : "Proforma",
+    }).finally(() => printAs(fileName))
+  }
   // the server sends charges enriched with their service code; fall back
   // to the raw folio rows so a cached older payload still renders
   const lines = data.lines ?? folio.charges.map((c) => ({ ...c, row: c.name, qty: 1, rate: c.amount, service_code: null }))
@@ -439,9 +475,69 @@ export default function FolioView() {
   const taxed = Number(folio.tax_total) !== 0 ||
     folio.charges.some((c) => Number(c.gst_rate) !== 0 || Number(c.gst_amount) !== 0)
   const open = folio.status === "Open"
+  const roomCharges = folio.charges.filter((line) => line.charge_type === "Room")
+  const receptionDiscount = roomCharges.reduce((sum, line) => sum + Number(line.reception_discount_amount || 0), 0)
+  const roomAfterDiscount = roomCharges.reduce((sum, line) => sum + Number(line.amount || 0), 0)
+  const postedDiscount = -folio.charges.filter((line) => line.charge_type === "Allowance")
+    .reduce((sum, line) => sum + Number(line.amount || 0), 0)
+  const services = folio.charges.filter((line) => line.charge_type !== "Room" && line.charge_type !== "Allowance")
+    .reduce((sum, line) => sum + Number(line.amount || 0), 0)
+  const netByMethod = new Map<string, number>()
+  for (const p of folio.payments) {
+    const method = p.mode || "Other"
+    netByMethod.set(method, (netByMethod.get(method) ?? 0) + Number(p.amount || 0))
+  }
+  const linkedCredit = sarawatFolio && open && folio.balance < 0
+    && folio.charges.some((line) => line.charge_type === "Allowance" && !!line.allowance_serial
+      && !line.reversal_of && Number(line.amount) < 0)
+  const canRecordLinkedCredit = isAdministrator || roles.includes("System Manager")
 
   return (
     <div>
+      {open && sarawatFolio && (
+        <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
+          <h2 className="mb-3 text-sm font-semibold">ملخص الحساب قبل الإغلاق</h2>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["صافي الفاتورة", folio.grand_total],
+              ["صافي المدفوعات", folio.payments_total],
+              ["المتبقي على النزيل", Math.max(0, folio.balance)],
+              ["رصيد لصالح النزيل", Math.max(0, -folio.balance)],
+            ].map(([label, amount]) => (
+              <div key={String(label)} className="rounded-lg border border-zinc-200 p-3">
+                <p className="text-xs text-zinc-500">{label}</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{cur()}{inr(amount)}</p>
+              </div>
+            ))}
+          </div>
+          <dl className="mt-3 grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
+            {[
+              ["رسوم الإقامة قبل خصم الاستقبال", roomAfterDiscount + receptionDiscount],
+              ["خصم الاستقبال المسجّل", receptionDiscount],
+              ["خصم إضافي مرحّل على الفاتورة", postedDiscount],
+              ["الخدمات الأخرى قبل الضريبة", services],
+            ].map(([label, amount]) => (
+              <div key={String(label)}><dt>{label}</dt><dd className="font-medium">{cur()}{inr(amount)}</dd></div>
+            ))}
+          </dl>
+          {pendingAllowance !== null && pendingAllowance > 0 && (
+            <p className="mt-2 text-xs text-amber-800">خصومات بانتظار الاعتماد: {cur()}{inr(pendingAllowance)}. ليست ضمن الصافي.</p>
+          )}
+          {netByMethod.size > 0 && (
+            <div className="mt-2 text-xs">
+              <p>صافي المقبوض حسب طريقة الدفع بعد المرتجعات</p>
+              <ul className="mt-1 flex flex-wrap gap-3">
+                {[...netByMethod].map(([method, amount]) => (
+                  <li key={method}>{translate(method)}: <bdi>{cur()}{inr(amount)}</bdi></li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="mt-3 text-xs text-zinc-600">
+            {folio.balance > 0 ? "توجد مستحقات على النزيل" : folio.balance < 0 ? "يوجد رصيد لصالح النزيل" : "الرصيد مسدد"}
+          </p>
+        </section>
+      )}
       <div className="mb-4 flex items-center justify-between print:hidden">
         <Link
           to="/billing"
@@ -585,7 +681,7 @@ export default function FolioView() {
           <Button variant="outline" disabled={busy} onClick={() =>
               act(async () => {
                 await call("kamra.ledger.generate_proforma", { folio: folio.name })
-                window.print()
+                printAs(fileName)
               })
             }>
             {t("Proforma")}
@@ -611,15 +707,20 @@ export default function FolioView() {
               {t("Credit note")}
             </Button>
           ) : null}
-          <Button variant="outline" onClick={() => {
-            void call("kamra.ledger.record_folio_reprint", {
-              folio: folio.name,
-              document: folio.invoice_number ? "Guest Folio" : "Proforma",
-            }).finally(() => window.print())
-          }}>
+          <Button variant="outline" onClick={printCopy}>
             <Printer className="size-4" aria-hidden />
             {folio.invoice_number ? t("Print invoice") : t("Print folio")}
           </Button>
+          {folio.invoice_number && (
+            <Button
+              variant="outline"
+              title={`${t("Choose Save as PDF in the print dialog")} · ${fileName}.pdf`}
+              onClick={printCopy}
+            >
+              <Download className="size-4" aria-hidden />
+              {t("Download PDF")}
+            </Button>
+          )}
           {open &&
             folio.balance === 0 &&
             folio.charges.length > 0 && (
@@ -736,7 +837,9 @@ export default function FolioView() {
         const bills = siblings.filter((s) => s.bill_to_name && s.status === "Open" && s.name !== folio.name)
         const rows = selected.size
           ? folio.charges.filter((c) => selected.has(c.name))
-          : folio.charges.filter((c) => ["Room", "Meal Plan", "Room Levy"].includes(c.charge_type) && c.amount > 0)
+          : folio.charges.filter((c) => ["Room", "Meal Plan", "Room Levy"].includes(c.charge_type) && c.amount > 0
+              // an extra's levy is shared with its charge, not on its own
+              && !(c.charge_type === "Room Levy" && c.levy_link))
         const even = (100 / (bills.length + 1)).toFixed(2)
         const pct = (f: string) => shares[f] ?? even
         const total = bills.reduce((n, b) => n + Number(pct(b.name) || 0), 0)
@@ -884,7 +987,7 @@ export default function FolioView() {
               <span className="font-medium">
                 {data.guest?.name ?? folio.guest_name}
               </span>
-              {stay.company && (
+              {stay.company && data.bill_to && (
                 <span className="text-zinc-500"> · {stay.company}</span>
               )}
             </Fact>
@@ -955,6 +1058,14 @@ export default function FolioView() {
                   const sel = folio.charges.filter((c) => selected.has(c.name))
                   const selTotal = sel.reduce((s, c) => s + (c.total || 0), 0)
                   const one = sel.length === 1 ? sel[0] : null
+                  // an extra and its levy move and split together, so what
+                  // goes includes the lines that share a ticked line's key
+                  const links = new Set(sel.map((c) => c.levy_link).filter(Boolean))
+                  const goingTotal = folio.charges
+                    .filter((c) => selected.has(c.name) || (
+                      !!c.levy_link && links.has(c.levy_link) && c.amount > 0 && !c.reversal_of
+                      && !folio.charges.some((r) => r.reversal_of === c.name)))
+                    .reduce((s, c) => s + (c.total || 0), 0)
                   const v = partVal.trim()
                   const isPct = v.endsWith("%")
                   const num = Number(v.replace("%", ""))
@@ -963,10 +1074,11 @@ export default function FolioView() {
                     (isPct ? num < 100 : num < (one.amount || 0))
                   const partBad = !!one && !!v && !partOk
                   const movedTotal = !one || !partOk
-                    ? selTotal
-                    : isPct
+                    ? goingTotal
+                    : (isPct
                       ? ((one.total || 0) * num) / 100
-                      : num * (1 + (one.gst_rate || 0) / 100)
+                      : num * (1 + (one.gst_rate || 0) / 100))
+                      + (goingTotal - (one.total || 0)) * (isPct ? num / 100 : num / one.amount)
                   const moveTo = (to: string) =>
                     act(async () => {
                       if (one && partOk) {
@@ -1176,6 +1288,7 @@ export default function FolioView() {
                           {editable && (
                             <td className="relative whitespace-nowrap py-2 pl-3 text-right print:hidden">
                               {c.charge_type !== "Allowance" && !voided &&
+                                !(data.booking_discount_only && c.charge_type === "Room" && c.auto_posted) &&
                                 (voidFor === c.name ? (
                                   <span className="mr-1.5 inline-flex items-center gap-1">
                                     <input
@@ -1363,7 +1476,7 @@ export default function FolioView() {
               <p className="text-zinc-500">
                 {t("Paid")}: {cur()}{inr(folio.payments_total)} ·{" "}
                 {/* paid more than charged so far: that money is the guest's advance */}
-                {folio.balance < 0 ? t("Advance") : t("Balance")}:{" "}
+                {folio.balance < 0 ? (sarawatFolio ? "رصيد لصالح النزيل" : t("Advance")) : t("Balance")}:{" "}
                 <span
                   className={
                     folio.balance > 0
@@ -1406,7 +1519,11 @@ export default function FolioView() {
                   </li>
                 ))}
               </ul>
-              {refund ? (
+              {linkedCredit ? (
+                canRecordLinkedCredit ? (
+                  <SarawatAllowanceRefund key={folio.name} folio={folio.name} onChanged={load} />
+                ) : <p className="mt-2 text-xs text-amber-800 print:hidden">يتطلب رد رصيد الخصم مراجعة المستخدم المخوّل.</p>
+              ) : refund ? (
                 <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2">
                   <input className={`${inputCls} w-24`} type="number" placeholder={translate(cur())}
                     value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value })} />
@@ -1433,7 +1550,7 @@ export default function FolioView() {
                    owes settles first (the server refuses it too) */
                 <button className="mt-1 text-xs font-medium text-rose-600 hover:underline"
                   onClick={() => setRefund({ amount: String(-folio.balance), mode: "Cash", reason: "" })}>
-                  {t("Refund money (deposit return / over-collection)")}
+                  {data.security_collection_disabled ? "رد مبلغ زائد" : t("Refund money (deposit return / over-collection)")}
                 </button>
               )}
             </div>
@@ -1482,7 +1599,7 @@ export default function FolioView() {
                   setCharge({ ...charge, charge_type: e.target.value })
                 }
               >
-                {CHARGE_TYPES.map((ct) => (
+                {CHARGE_TYPES.filter((ct) => !data.booking_discount_only || ct !== "Discount").map((ct) => (
                   <option key={ct} value={ct}>{t(ct)}</option>
                 ))}
               </select>
@@ -1516,11 +1633,14 @@ export default function FolioView() {
                 <select
                   className={inputCls}
                   aria-label={t("{tax} rate", { tax: taxLabel() })}
-                  value={charge.gst_rate}
+                  value={shownRate}
                   onChange={(e) =>
                     setCharge({ ...charge, gst_rate: e.target.value })
                   }
                 >
+                  {shownRate === "" && (
+                    <option value="" disabled>{t("Pick {tax} rate", { tax: taxLabel() })}</option>
+                  )}
                   {rates.map((n) => String(n)).map((r) => (
                     <option key={r} value={r}>
                       {t("{tax} {rate}%", { tax: taxLabel(), rate: r })}
@@ -1540,38 +1660,50 @@ export default function FolioView() {
                 />
                 {t("Alcohol")}
               </label>)}
+              {data.levy && charge.charge_type !== "Stolen / Damaged Items" && (
+              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-brand-600"
+                  checked={charge.levy}
+                  onChange={(e) =>
+                    setCharge({ ...charge, levy: e.target.checked })
+                  }
+                />
+                {t("Add {levy}", { levy: data.levy })}
+              </label>)}
               <Button
-                disabled={busy || !charge.amount}
+                disabled={busy || !charge.amount || (fixedRate === null && shownRate === "")}
                 onClick={() =>
                   act(() =>
                     call("kamra.api.add_folio_charge", {
                       folio: folio.name,
                       ...charge,
                       amount: Number(charge.amount),
-                      gst_rate: noTax
-                        ? 0
-                        : fixedRate !== null && rates.includes(fixedRate)
-                          ? fixedRate
-                          : Number(charge.gst_rate),
+                      // a food rate that is not in the list is the server's to set
+                      gst_rate: noTax ? 0 : fixedRate !== null && rates.includes(fixedRate)
+                        ? fixedRate
+                        : Number(shownRate || (rates[0] ?? 0)),
                       is_alcohol: charge.is_alcohol ? 1 : 0,
+                      levy: charge.levy ? 1 : 0,
                     }),
                   )
                 }
               >
                 {t("Post")}
               </Button>
-              <FolioDiscount folio={folio.name} adjustCodes={adjustCodes} act={act}
+              {!data.booking_discount_only && <FolioDiscount folio={folio.name} adjustCodes={adjustCodes} act={act}
                 onPosted={(pending) => {
                   setAllowanceNote(pending
                     ? t("Sent to a manager. It goes on the bill once approved.")
                     : null)
                   setAllowanceKey((k) => k + 1)
-                }} />
+                }} />}
               <div className="mt-1 w-full border-t border-zinc-100 pt-3">
                 <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                  {t("Pass an allowance")}
+                  {t(data.booking_discount_only ? "Request a billing adjustment" : "Pass an allowance")}
                   <span className="ml-1.5 normal-case tracking-normal">
-                    {t("- write off part of the bill, with a reason")}
+                    {t(data.booking_discount_only ? "A manager reviews the reason and amount." : "- write off part of the bill, with a reason")}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
@@ -1643,8 +1775,10 @@ export default function FolioView() {
                           reason_code: allowance.reason_code || undefined,
                           pin: allowancePin || undefined,
                         })).catch((e) => {
-                          // the manager approves their own allowance: ask for their PIN
-                          if (serverError(e).includes("SUPERVISOR_PIN_REQUIRED")) {
+                          // A cached "unlocked" banner can outlast the server session.
+                          // The server rejects missing PIN before posting; ask for it
+                          // in this form, then let the user explicitly submit again.
+                          if (/\b(?:SUPERVISOR_)?PIN_REQUIRED:/.test(serverError(e))) {
                             setAllowancePin("")
                             return null
                           }
@@ -1660,11 +1794,11 @@ export default function FolioView() {
                       })
                     }
                   >
-                    {t("Allow")}
+                    {t(data.booking_discount_only ? "Send for approval" : "Allow")}
                   </Button>
                 </div>
                 {allowancePin !== null && (
-                  <p className="mt-2 text-xs text-zinc-600">{t("Your PIN signs this allowance, like the paper voucher.")}</p>
+                  <p className="mt-2 text-xs text-zinc-600">{t("Enter your PIN to continue.")}</p>
                 )}
                 {allowanceNote && <p className="mt-2 text-xs text-amber-700">{allowanceNote}</p>}
                 <div className="mt-2">
@@ -1735,10 +1869,10 @@ export default function FolioView() {
               <select
                 className={inputCls}
                 value={payment.kind}
-                title={t("What this money is: against the bill, an advance, or a refundable deposit")}
+                title={data.security_collection_disabled ? "اختر دفعة على الفاتورة أو عربونًا" : t("What this money is: against the bill, an advance, or a refundable deposit")}
                 onChange={(e) => setPayment({ ...payment, kind: e.target.value })}
               >
-                {["Payment", "Advance", ...(fxRate ? [] : ["Security Deposit"])].map((k) => (
+                {["Payment", "Advance", ...(fxRate || data?.security_collection_disabled ? [] : ["Security Deposit"])].map((k) => (
                   <option key={k} value={k}>{t(k)}</option>
                 ))}
               </select>

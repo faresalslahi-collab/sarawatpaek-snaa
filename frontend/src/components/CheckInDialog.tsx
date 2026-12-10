@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react"
 import {
   BedDouble,
   Check,
@@ -21,6 +21,9 @@ import { Badge } from "./ui/badge"
 import { Sheet } from "./ui/sheet"
 import { IdDocumentField } from "./IdDocumentField"
 import CheckInGuests, { type GuestOccupant } from "./CheckInGuests"
+import NationalityList from "./NationalityList"
+import OtaAccountOffer, { type OtaOffer } from "./OtaAccountOffer"
+import { normalizeNationality } from "../lib/nationalities"
 import type { IdRead } from "./IdScan"
 import { SignaturePad } from "./SignaturePad"
 import DepositPanel, { type DepositState } from "./DepositPanel"
@@ -93,8 +96,25 @@ interface Flow {
     id_used_count: number
     address: string
     has_photo: boolean
+    /** nationality is not the property country's own: record the visa / entry doc */
+    foreign: boolean
+    home_nationality: string[]
+    visa_type: string | null
+    visa_number: string | null
+    visa_expiry_date: string | null
+    visa_status: "none" | "valid" | "expiring" | "expired"
+    visa_on_file: boolean
+    /** false under Verify & Discard — profile uploads of ID/visa photos are refused */
+    keeps_id_images: boolean
   }
-  vocabulary: { id_types: string[] }
+  vocabulary: {
+    id_types: string[]
+    visa_types: string[]
+    visa_section: string
+    visa_hint: string
+    visa_number_label: string
+    visa_photo_label: string
+  }
   steps: Step[]
   /** Hard blockers only (room). */
   missing_required: string[]
@@ -127,6 +147,8 @@ interface Flow {
     advance_paid: number
     balance_due: number
     options: string[]
+    /** the OTA collected the room and no company is set: bill the room to its account */
+    ota_offer: OtaOffer | null
   }
   room: {
     room: string | null
@@ -216,6 +238,15 @@ const BUILT_IN: Record<string, { title: string; instruction: string }> = {
     instruction:
       translate("Decide if the guest can charge the restaurant, laundry and minibar to the room."),
   },
+}
+
+/** Not the property country's own nationality ("Indian" / "IND"); blank is not foreign.
+ *  An empty home list (generic pack / no country) never marks anyone foreign.
+ *  Both sides are tidied first, so "india" typed at the desk is home, not foreign. */
+function isForeign(nationality: string, home: string[]): boolean {
+  const n = normalizeNationality(nationality).toLowerCase()
+  if (!n || home.length === 0) return false
+  return !home.some((h) => normalizeNationality(h).toLowerCase() === n)
 }
 
 const PAYER_LABEL: Record<string, string> = {
@@ -317,11 +348,16 @@ export default function CheckInDialog(props: {
   } | null>(null)
 
   // per-step drafts
-  const [details, setDetails] = useState({ phone: "", email: "", nationality: "", id_type: "", id_number: "" })
+  const [details, setDetails] = useState({
+    phone: "", email: "", nationality: "", id_type: "", id_number: "",
+    visa_type: "", visa_number: "", visa_expiry_date: "",
+  })
   const [detailsDirty, setDetailsDirty] = useState(false)
   // what an ID scan read beyond the form's fields; saved with the details
   const [scanned, setScanned] = useState<IdRead | null>(null)
   const [payer, setPayer] = useState("")
+  // set once the room is billed to the OTA's account, so the step says so
+  const [otaBilled, setOtaBilled] = useState<string | null>(null)
   const [room, setRoom] = useState("")
   const [changeRoom, setChangeRoom] = useState(false)
   const [upgrade, setUpgrade] = useState(false)
@@ -355,6 +391,9 @@ export default function CheckInDialog(props: {
         nationality: f.guest.nationality ?? "",
         id_type: f.guest.id_type ?? "",
         id_number: "",
+        visa_type: f.guest.visa_type ?? "",
+        visa_number: f.guest.visa_number ?? "",
+        visa_expiry_date: f.guest.visa_expiry_date ?? "",
       })
       setPayer((f.records.billing_check as { payer?: string } | undefined)?.payer ?? f.billing.payer)
       setKeyCount(f.keys.count || Math.max(1, Math.min(f.reservation.adults || 1, 4)))
@@ -449,7 +488,7 @@ export default function CheckInDialog(props: {
     const f = await run<Flow>("kamra.checkin.save_guest_details", {
       phone: details.phone,
       email: details.email,
-      nationality: details.nationality,
+      nationality: normalizeNationality(details.nationality),
       id_type: details.id_type || undefined,
       id_number: details.id_number || undefined,
       date_of_birth: scanned?.date_of_birth ?? undefined,
@@ -457,13 +496,27 @@ export default function CheckInDialog(props: {
       id_expiry_date: scanned?.id_expiry_date ?? undefined,
       address_line: scanned?.address || undefined,
       city: scanned?.city || undefined,
+      visa_type: details.visa_type,
+      visa_number: details.visa_number,
+      visa_expiry_date: details.visa_expiry_date || undefined,
     }, false)
     if (f) {
       setDetailsDirty(false)
       setScanned(null)
-      setDetails((d) => ({ ...d, id_number: "" }))
+      // leave the masked numbers off the form so a re-save does not send bullets
+      setDetails((d) => ({ ...d, id_number: "", visa_number: "" }))
     }
     return !!f
+  }
+
+  async function billToOtaAccount(args: { company?: string; create?: boolean }) {
+    const f = await run<Flow>("kamra.checkin.bill_room_to_ota_account", {
+      company: args.company, create: args.create ? 1 : 0,
+    }, false)
+    if (f) {
+      setPayer("Company")
+      setOtaBilled(f.billing.company_name ?? f.billing.company)
+    }
   }
 
   async function onContinue() {
@@ -790,9 +843,20 @@ export default function CheckInDialog(props: {
                         setDetails((d) => ({ ...d, [k]: e.target.value }))
                         setDetailsDirty(true)
                       }}
+                      {...(k === "nationality" && {
+                        // pick from the list: the default is selected, so typing replaces it
+                        list: "checkin-nationalities",
+                        autoComplete: "off",
+                        onFocus: (e: FocusEvent<HTMLInputElement>) => e.target.select(),
+                        onBlur: (e: FocusEvent<HTMLInputElement>) => {
+                          const tidy = normalizeNationality(e.target.value)
+                          if (tidy !== e.target.value) setDetails((d) => ({ ...d, nationality: tidy }))
+                        },
+                      })}
                     />
                   </label>
                 ))}
+                <NationalityList id="checkin-nationalities" />
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-zinc-500">{t("ID type")}</span>
                   <select
@@ -831,11 +895,95 @@ export default function CheckInDialog(props: {
                 onUploaded={load}
                 label={t("Photograph the guest's ID")}
               />
+              {(isForeign(details.nationality, flow.guest.home_nationality) || !!flow.guest.visa_type) && (
+                <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-zinc-800">{t(flow.vocabulary.visa_section)}</p>
+                      <p className="text-xs text-zinc-500">
+                        {t(flow.vocabulary.visa_hint)}
+                      </p>
+                    </div>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      {flow.guest.visa_status === "expired" && (
+                        <Badge tone="rose">{t("Expired {date}", { date: flow.guest.visa_expiry_date ?? "" })}</Badge>
+                      )}
+                      {flow.guest.visa_status === "expiring" && (
+                        <Badge tone="amber">{t("Expires {date}", { date: flow.guest.visa_expiry_date ?? "" })}</Badge>
+                      )}
+                      {details.visa_expiry_date && flow.reservation.check_out_date
+                        && details.visa_expiry_date < flow.reservation.check_out_date
+                        && flow.guest.visa_status !== "expired" && (
+                        <Badge tone="amber">
+                          {t("Ends before check-out ({date})", { date: details.visa_expiry_date })}
+                        </Badge>
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-zinc-500">{t("Visa type")}</span>
+                      <select
+                        className={inputCls}
+                        value={details.visa_type}
+                        onChange={(e) => {
+                          setDetails((d) => ({ ...d, visa_type: e.target.value }))
+                          setDetailsDirty(true)
+                        }}
+                      >
+                        <option value="">{t("Choose…")}</option>
+                        {(flow.vocabulary.visa_types ?? []).map((v) => (
+                          <option key={v} value={v}>{t(v)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-zinc-500">
+                        {flow.guest.visa_number
+                          ? t("New visa number (leave empty to keep)")
+                          : t(flow.vocabulary.visa_number_label)}
+                      </span>
+                      <input
+                        className={inputCls}
+                        value={details.visa_number}
+                        autoComplete="off"
+                        onChange={(e) => {
+                          setDetails((d) => ({ ...d, visa_number: e.target.value }))
+                          setDetailsDirty(true)
+                        }}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-zinc-500">{t("Valid until")}</span>
+                      <input
+                        className={inputCls}
+                        type="date"
+                        value={details.visa_expiry_date}
+                        onChange={(e) => {
+                          setDetails((d) => ({ ...d, visa_expiry_date: e.target.value }))
+                          setDetailsDirty(true)
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {flow.guest.name && flow.guest.keeps_id_images && (
+                    <IdDocumentField
+                      method="kamra.guest_documents.save_guest_file"
+                      params={{ guest: flow.guest.name, kind: "visa" }}
+                      uploaded={flow.guest.visa_on_file}
+                      onUploaded={load}
+                      label={t(flow.vocabulary.visa_photo_label)}
+                    />
+                  )}
+                </div>
+              )}
               <CheckInGuests
                 key={flow.ids.occupants.map((o) => o.row).join(",")}
                 reservation={r.name}
                 guest={flow.guest.name}
                 guestName={flow.guest.full_name}
+                guestPhone={flow.guest.phone}
+                onlineCheckIn={["Submitted", "Verified"].includes(flow.ids.precheckin_status)}
                 guestHasPhoto={flow.guest.has_photo}
                 adults={flow.reservation.adults}
                 children={flow.reservation.children}
@@ -909,6 +1057,14 @@ export default function CheckInDialog(props: {
                   </ul>
                   {sellsAlcohol() && <p className="mt-1 text-xs text-zinc-400">{t("Alcohol is always paid by the guest.")}</p>}
                 </div>
+              )}
+              {payer === "Company" && otaBilled && flow.billing.company && (
+                <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+                  {t("The room is billed to {account}. The guest pays only the extras.", { account: otaBilled })}
+                </p>
+              )}
+              {payer === "OTA prepaid" && flow.billing.ota_offer && (
+                <OtaAccountOffer offer={flow.billing.ota_offer} busy={busy} onBill={(a) => void billToOtaAccount(a)} />
               )}
               {payer === "OTA prepaid" && (
                 <p className="text-sm text-zinc-600">
@@ -997,7 +1153,7 @@ export default function CheckInDialog(props: {
               {!flow.deposit.satisfied && (
                 <TillCard till={flow.till} onOpened={load} purpose={t("to take the deposit")} />
               )}
-              {flow.deposit.security.status !== "None" && (
+              {!flow.deposit.security.hide_from_workflow && flow.deposit.security.status !== "None" && (
                 <SecurityDepositPanel
                   reservation={r.name}
                   deposit={flow.deposit.security}
@@ -1013,7 +1169,7 @@ export default function CheckInDialog(props: {
                   onChanged={() => load()}
                 />
               )}
-              {flow.deposit.satisfied ? (
+              {flow.deposit.security.hide_from_workflow ? null : flow.deposit.satisfied ? (
                 <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
                   {flow.deposit.security.status === "Waived"
                     ? t("Security deposit waived. Continue.")

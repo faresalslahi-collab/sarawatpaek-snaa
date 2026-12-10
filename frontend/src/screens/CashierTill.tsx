@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
   ArrowDownToLine,
@@ -9,7 +9,9 @@ import {
   Unlock,
   Wallet,
 } from "lucide-react"
-import { call, getCurrentProperty } from "../lib/api"
+import { call, callOperationalRead, getCurrentProperty } from "../lib/api"
+import { isShishaCashier } from "../lib/sarawatRetail"
+import { useAuth } from "../lib/auth"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { Button } from "../components/ui/button"
@@ -30,15 +32,19 @@ type Terminal = {
   name: string
   terminal_name: string
   kind: string
+  outlet?: string | null
   default_float: number
   open_session: { user: string } | null
+  occupied?: boolean
 }
 
 type Session = {
   open?: boolean
+  named_terminal_required?: boolean
   name?: string
   terminal?: string
   cashier_terminal?: string | null
+  outlet?: string | null
   open_tills?: { name: string; cashier_terminal: string | null; terminal: string }[]
   business_date?: string
   cashier_id?: string
@@ -70,6 +76,8 @@ type Session = {
 
 export default function CashierTill() {
   const { t } = useT()
+  const { roles } = useAuth()
+  const shishaShift = isShishaCashier(roles)
   const { ensureUnlocked, withPin } = useCashierAuth()
   // the country's instant modes (system_upi bucket), "" where it has none
   const instant = useLocale().instant_payment_modes.join(" / ")
@@ -93,33 +101,49 @@ export default function CashierTill() {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const load = useCallback(async () => {
+  const readRequest = useRef(0)
+  const load = useCallback(async (targetTerminal = viewTerminal) => {
+    const request = ++readRequest.current
     try {
+      if (shishaShift) {
+        const { session, terminal } = await call<{
+          session: Session
+          terminal: Omit<Terminal, "open_session">
+        }>("kamra.sarawat_shisha_shift.current")
+        if (request !== readRequest.current) return
+        setSession(session)
+        setTerminals([{ ...terminal, open_session: null }])
+        setTerminalSel(terminal.name)
+        setFloatAmt(String(terminal.default_float ?? 0))
+        return
+      }
       const property = getCurrentProperty()
       const [s, tl] = await Promise.all([
-        call<Session>("kamra.cashier.current_session", {
+        callOperationalRead<Session>("kamra.cashier.current_session", {
           property,
-          cashier_terminal: viewTerminal,
+          cashier_terminal: targetTerminal,
         }),
-        call<Terminal[]>("kamra.cashier.terminals", { property }),
+        callOperationalRead<Terminal[]>("kamra.cashier.terminals", { property }),
       ])
+      if (request !== readRequest.current) return
       setSession(s)
       setTerminals(tl)
     } catch (e) {
-      setErr(serverError(e))
+      if (request === readRequest.current) setErr(serverError(e))
     }
-  }, [viewTerminal])
+  }, [viewTerminal, shishaShift])
 
   useEffect(() => {
     void load()
+    return () => { readRequest.current++ }
   }, [load])
 
-  const act = async (fn: () => Promise<void>) => {
+  const act = async (fn: () => Promise<void>, reload = true) => {
     setBusy(true)
     setErr(null)
     try {
       await fn()
-      await load()
+      if (reload) await load()
     } catch (e) {
       setErr(serverError(e))
     } finally {
@@ -129,22 +153,40 @@ export default function CashierTill() {
 
   const open = () =>
     act(async () => {
+      if (!session || (session.named_terminal_required && !terminals.some((x) =>
+        x.name === terminalSel && !x.open_session && !x.occupied))) return
       await ensureUnlocked()
-      const s = await call<Session>("kamra.cashier.open_session", {
-        property: getCurrentProperty(),
-        // a terminal with a default float opens at it unless one is typed
-        ...(floatAmt !== "" ? { opening_float: Number(floatAmt) } : {}),
-        ...(terminalSel ? { cashier_terminal: terminalSel } : {}),
-      })
-      setViewTerminal(terminalSel || undefined)
+      const amount = floatAmt !== "" ? { opening_float: Number(floatAmt) } : {}
+      const s = shishaShift
+        ? await call<Session>("kamra.sarawat_shisha_shift.open_shift", amount)
+        : await call<Session>("kamra.cashier.open_session", {
+            property: getCurrentProperty(),
+            ...amount,
+            ...(terminalSel ? { cashier_terminal: terminalSel } : {}),
+          })
+      const target = terminalSel || undefined
+      if (s.name !== session.name) {
+        setCounted("")
+        setNotes({})
+        setPaidOutAmt("")
+        setPaidOutReason("")
+        setDropAmt("")
+        setDropTo("")
+      }
+      setViewTerminal(target)
       setSession({ open: true, ...s })
-    })
+      if (!shishaShift) {
+        setTerminalSel("")
+        setFloatAmt("")
+      }
+      await load(target)
+    }, false)
 
   const close = () =>
     act(async () => {
       if (!session?.name) return
       await withPin(async (pin) => {
-        await call("kamra.cashier.close_session", {
+        await call(shishaShift ? "kamra.sarawat_shisha_shift.close_shift" : "kamra.cashier.close_session", {
           session: session.name,
           counted_cash: Number(drawer || 0),
           ...(noteTotal !== null ? {
@@ -163,6 +205,7 @@ export default function CashierTill() {
       await withPin(async (pin) => {
         await call("kamra.cashier.post_paid_out", {
           property: getCurrentProperty(),
+          ...(session?.named_terminal_required ? { session: session.name } : {}),
           amount: Number(paidOutAmt || 0),
           reason: paidOutReason,
           pin,
@@ -177,6 +220,7 @@ export default function CashierTill() {
       await withPin(async (pin) => {
         await call("kamra.cashier.cash_drop", {
           property: getCurrentProperty(),
+          ...(session?.named_terminal_required ? { session: session.name } : {}),
           amount: Number(dropAmt || 0),
           ...(dropTo ? { to_terminal: dropTo } : {}),
           pin,
@@ -187,7 +231,14 @@ export default function CashierTill() {
 
   const openTill = session?.open || session?.status === "Open"
   const cashOffices = terminals.filter((x) => x.kind === "Cash Office")
-  const freeTerminals = terminals.filter((x) => !x.open_session)
+  const freeTerminals = terminals.filter((x) => !x.open_session && !x.occupied)
+  const namedRequired = Boolean(session?.named_terminal_required)
+  const validOpeningTill = !namedRequired || freeTerminals.some((x) => x.name === terminalSel)
+  const canOpenAdditionalTill = namedRequired && !shishaShift && freeTerminals.length > 0
+  const viewedTill = terminals.find((x) => x.name === session?.cashier_terminal)
+  const outletMismatch = namedRequired && openTill && viewedTill
+    && (session?.outlet || "") !== (viewedTill.outlet || "")
+
   const txns = session?.transactions || []
 
   return (
@@ -223,7 +274,11 @@ export default function CashierTill() {
             ) : null}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {shishaShift ? (
+          <Link to="/pos/shisha" className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm">
+            {t("Point of Sale")}
+          </Link>
+        ) : <div className="flex flex-wrap gap-2">
           <Link
             to="/cashier/board"
             className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50"
@@ -256,23 +311,29 @@ export default function CashierTill() {
             <BookOpen className="size-3.5" aria-hidden />
             {t("Ledgers")}
           </Link>
-        </div>
+        </div>}
       </div>
 
-      <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 px-4 py-3 text-sm text-zinc-600">
+      {!shishaShift && <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 px-4 py-3 text-sm text-zinc-600">
         <p className="font-medium text-zinc-800">{t("How the till works")}</p>
         <p className="mt-1 leading-relaxed">
           {t(
             "Open a session for your shift (that is the till). Guest payments and POS bills post here automatically while the till is open - take them on Front Desk or Restaurant, not on this page. Use Paid out and Cash drop for cash leaving the drawer, then count and close.",
           )}
         </p>
-      </div>
+      </div>}
 
       {err ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
           {translate(err)}
         </div>
       ) : null}
+
+      {outletMismatch && (
+        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          {t("This shift is linked to a different outlet than its till. Ask a manager to reconcile it before taking payments.")}
+        </div>
+      )}
 
       {(session?.open_tills?.length ?? 0) > 1 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -281,7 +342,17 @@ export default function CashierTill() {
             <button
               key={x.name}
               type="button"
-              onClick={() => setViewTerminal(x.cashier_terminal ?? "")}
+              disabled={busy}
+              onClick={() => {
+                if (x.name === session?.name) return
+                setCounted("")
+                setNotes({})
+                setPaidOutAmt("")
+                setPaidOutReason("")
+                setDropAmt("")
+                setDropTo("")
+                setViewTerminal(x.cashier_terminal ?? "")
+              }}
               className={
                 "rounded-full border px-3 py-1 " +
                 (x.name === session?.name
@@ -295,20 +366,20 @@ export default function CashierTill() {
         </div>
       ) : null}
 
-      {!openTill ? (
+      {(!openTill || canOpenAdditionalTill) && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
-              <Lock className="size-4" /> {t("Open till")}
+              <Lock className="size-4" /> {openTill ? t("Open another till") : t("Open till")}
             </CardTitle>
             <p className="text-sm font-normal text-zinc-500">
-              {t(
-                "One open session per cashier per business date. Set the float in the drawer, then open.",
-              )}
+              {namedRequired
+                ? t("Each till has its own shift. Check the opening float for the selected till.")
+                : t("One open session per cashier per business date. Set the float in the drawer, then open.")}
             </p>
           </CardHeader>
           <CardContent className="flex flex-wrap items-end gap-3">
-            {terminals.length ? (
+            {terminals.length || namedRequired ? (
               <label className="block text-sm">
                 <span className="mb-1 block text-zinc-600">{t("Till")}</span>
                 <select
@@ -317,10 +388,12 @@ export default function CashierTill() {
                   onChange={(e) => {
                     setTerminalSel(e.target.value)
                     const tm = terminals.find((x) => x.name === e.target.value)
-                    setFloatAmt(tm && tm.default_float ? String(tm.default_float) : floatAmt)
+                    setFloatAmt(tm?.default_float == null ? "" : String(tm.default_float))
                   }}
                 >
-                  <option value="">{t("Default")}</option>
+                  <option value="" disabled={namedRequired}>
+                    {namedRequired ? t("Select a named till") : t("Default")}
+                  </option>
                   {freeTerminals.map((x) => (
                     <option key={x.name} value={x.name}>
                       {x.terminal_name} ({translate(x.kind)})
@@ -338,13 +411,17 @@ export default function CashierTill() {
                 onChange={(e) => setFloatAmt(e.target.value)}
               />
             </label>
-            <Button disabled={busy} onClick={open}>
+            <Button disabled={busy || !session || !validOpeningTill} onClick={open}>
               <Unlock className="mr-1.5 size-4" />
               {t("Open session")}
             </Button>
+            {namedRequired && !freeTerminals.length && (
+              <p className="text-sm text-amber-700">{t("No named till is available. Ask your manager.")}</p>
+            )}
           </CardContent>
         </Card>
-      ) : (
+      )}
+      {openTill && (
         <>
           <div className="grid gap-2 grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
             {[
@@ -374,7 +451,8 @@ export default function CashierTill() {
             ))}
           </div>
 
-          <div className="grid gap-3 lg:grid-cols-3">
+          <div className={shishaShift ? "grid gap-3" : "grid gap-3 lg:grid-cols-3"}>
+            {!shishaShift && <>
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-sm">
@@ -397,7 +475,7 @@ export default function CashierTill() {
                 <Button
                   className="w-full"
                   variant="outline"
-                  disabled={busy || !paidOutAmt || !paidOutReason}
+                  disabled={busy || Boolean(outletMismatch) || !paidOutAmt || !paidOutReason}
                   onClick={paidOut}
                 >
                   {t("Post")}
@@ -435,7 +513,7 @@ export default function CashierTill() {
                 <Button
                   className="w-full"
                   variant="outline"
-                  disabled={busy || !dropAmt}
+                  disabled={busy || Boolean(outletMismatch) || !dropAmt}
                   onClick={drop}
                 >
                   {dropTo ? t("Send to cash office") : t("Drop to safe")}
@@ -448,6 +526,7 @@ export default function CashierTill() {
                 </Link>
               </CardContent>
             </Card>
+            </>}
 
             <Card>
               <CardHeader className="pb-2">
@@ -554,25 +633,29 @@ export default function CashierTill() {
                   <p className="text-sm text-zinc-600">
                     {t("No till transactions yet.")}
                   </p>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {t(
-                      "Collect a payment on Front Desk (Today / reservation) or close a restaurant bill - they appear here while the till is open.",
-                    )}
-                  </p>
-                  <div className="mt-3 flex flex-wrap justify-center gap-2">
-                    <Link
-                      to="/"
-                      className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
-                    >
-                      {t("Front Desk")}
-                    </Link>
-                    <Link
-                      to="/pos"
-                      className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50"
-                    >
-                      {t("Restaurant POS")}
-                    </Link>
-                  </div>
+                  {!shishaShift && (
+                    <>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        {t(
+                          "Collect a payment on Front Desk (Today / reservation) or close a restaurant bill - they appear here while the till is open.",
+                        )}
+                      </p>
+                      <div className="mt-3 flex flex-wrap justify-center gap-2">
+                        <Link
+                          to="/"
+                          className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
+                        >
+                          {t("Front Desk")}
+                        </Link>
+                        <Link
+                          to="/pos"
+                          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50"
+                        >
+                          {t("Restaurant POS")}
+                        </Link>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </CardContent>

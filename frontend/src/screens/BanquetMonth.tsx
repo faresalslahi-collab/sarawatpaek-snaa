@@ -23,6 +23,7 @@ import {
   type MonthCell,
 } from "../lib/api"
 import { serverError } from "../lib/resource"
+import { sarawatHallRental } from "../lib/sarawatRetail"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Empty, ErrorNote, inr, StatusPill, today } from "./banquet/shared"
@@ -53,7 +54,7 @@ const monthLabel = (m: string) =>
 const weekend = (iso: string) => [0, 6].includes(new Date(iso + "T00:00:00").getDay())
 
 export default function BanquetMonth() {
-  useUILanguage()
+  const arabic = useUILanguage() === "ar"
   const navigate = useNavigate()
   const [month, setMonth] = useState(today().slice(0, 7))
   const [data, setData] = useState<MonthAvailability | null>(null)
@@ -93,7 +94,9 @@ export default function BanquetMonth() {
                 {monthLabel(month)}
               </span>
             </CardTitle>
-            <p className="mt-0.5 text-xs text-zinc-400">{translate("Every hall, every session. Click an open slot to start an enquiry on it.")}</p>
+            <p className="mt-0.5 text-xs text-zinc-400">{sarawatHallRental
+              ? (arabic ? "اختر فترة متاحة لحجز القاعة، أو حجزًا لعرض تفاصيله." : "Choose an available slot to book a hall, or open an existing booking.")
+              : translate("Every hall, every session. Click an open slot to start an enquiry on it.")}</p>
           </div>
           <div className="flex items-center gap-1.5">
             <Button
@@ -121,7 +124,7 @@ export default function BanquetMonth() {
             <Empty>{translate("No halls yet - add them under Halls & Venues.")}</Empty>
           ) : (
             <>
-              <div className="mb-4 flex flex-wrap items-center gap-4">
+              {!sarawatHallRental && <div className="mb-4 flex flex-wrap items-center gap-4">
                 <Gauge value={data.utilisation} />
                 {openPrime.length > 0 && (
                   <p className="flex items-center gap-1.5 text-sm text-zinc-500">
@@ -132,7 +135,7 @@ export default function BanquetMonth() {
                       </span>{" "}{translate("still open - the slots worth selling first.")}</span>
                   </p>
                 )}
-              </div>
+              </div>}
 
               {/* table-fixed with narrow day columns: 31 days plus the two
                   sticky columns land inside a normal desktop width, so the
@@ -180,7 +183,7 @@ export default function BanquetMonth() {
                               </div>
                               <div className="text-[11px] leading-tight text-zinc-400">
                                 {r.capacity ? <>{r.capacity}{translate(" pax")}<br /></> : null}
-                                {inr(r.base_price)}
+                                {!sarawatHallRental && inr(r.base_price)}
                               </div>
                             </td>
                           ) : null}
@@ -213,6 +216,8 @@ export default function BanquetMonth() {
                               >
                                 <Slot
                                   cell={b}
+                                  bookingLabel={sarawatHallRental ? (b ? b.customer_name :
+                                    `${arabic ? "حجز القاعة" : "Book hall"} ${r.venue_name}, ${d}, ${translate(r.session)}`) : undefined}
                                   extra={cells.length - 1}
                                   showing={hover === key}
                                   weekend={weekend(d)}
@@ -260,12 +265,14 @@ export default function BanquetMonth() {
  *  ones carry their colour and reveal the booking on hover. */
 function Slot({
   cell,
+  bookingLabel,
   extra,
   showing,
   weekend: isWeekend,
   onOpen,
 }: {
   cell: MonthCell | undefined
+  bookingLabel?: string
   extra: number
   showing: boolean
   weekend: boolean
@@ -277,7 +284,7 @@ function Slot({
       <button
         onClick={onOpen}
         aria-label={
-          (cell
+          bookingLabel || (cell
             ? `${cell.customer_name}, ${cell.event_type}`
             : translate("Open - start an enquiry"))
         }
@@ -302,7 +309,7 @@ function Slot({
             <StatusPill status={cell.status} className="!bg-white/15 !text-white !ring-0" />
           </div>
           <div className="mt-0.5 text-white/70">
-            {cell.event_name || translate(cell.event_type)}
+            {!sarawatHallRental && (cell.event_name || translate(cell.event_type))}
             {cell.pax ? translate(" · {v0} pax", { v0: String(cell.pax) }) : ""}
           </div>
           <div className="mt-1 text-white/90">

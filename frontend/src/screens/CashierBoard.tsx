@@ -1,10 +1,10 @@
 /** All tills: who holds which, what is on its way to the cash office, tills
  *  that closed over or short, and the terminals themselves (name, outlet,
  *  which printer prints its bills). */
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Landmark, Lock, Plus, Unlock } from "lucide-react"
-import { call, getCurrentProperty } from "../lib/api"
+import { call, callOperationalRead, getCurrentProperty } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { useAuth } from "../lib/auth"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -39,6 +39,7 @@ type Till = {
 }
 type Board = {
   business_date: string
+  named_terminal_required?: boolean
   tills: Till[]
   pending_transfers: {
     name: string
@@ -84,30 +85,53 @@ export default function CashierBoard() {
   const [bankAmt, setBankAmt] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [terminalsLoaded, setTerminalsLoaded] = useState(false)
+  const [lookupsReady, setLookupsReady] = useState(false)
+  const [lookupErr, setLookupErr] = useState<string | null>(null)
+  const readRequest = useRef(0)
+  const terminalSettingsReady = !!board && terminalsLoaded && lookupsReady
 
   const termName = (id: string | null) =>
     id ? (terminals.find((x) => x.name === id)?.terminal_name ?? id) : t("Default")
 
   const load = useCallback(async () => {
-    try {
-      const [b, tl, pr, ol] = await Promise.all([
-        call<Board>("kamra.cashier.tills_board", { property }),
-        call<TerminalRow[]>("kamra.cashier.terminals", { property, include_disabled: 1 }),
-        // names only, for the terminal list; not every till role may read them
-        allowed("Kitchen Printer", "print_tickets") ? call<Printer[]>("kamra.printing.printers", { property }) : [],
-        allowed("POS Order", "take_orders") ? call<Outlet[]>("kamra.pos.outlets", { property }) : [],
-      ])
-      setBoard(b)
-      setTerminals(tl)
-      setPrinters(pr)
-      setOutlets(ol)
-    } catch (e) {
-      setErr(serverError(e))
-    }
+    const request = ++readRequest.current
+    setErr(null)
+    setLookupErr(null)
+    setLookupsReady(false)
+    setTerminalsLoaded(false)
+    const metadata = Promise.allSettled([
+      // Optional labels/choices must not take down the live status of the tills.
+      allowed("Kitchen Printer", "print_tickets")
+        ? callOperationalRead<Printer[]>("kamra.printing.printers", { property })
+        : Promise.resolve<Printer[]>([]),
+      allowed("POS Order", "take_orders")
+        ? callOperationalRead<Outlet[]>("kamra.pos.outlets", { property })
+        : Promise.resolve<Outlet[]>([]),
+    ])
+    const [b, tl] = await Promise.allSettled([
+      callOperationalRead<Board>("kamra.cashier.tills_board", { property }),
+      callOperationalRead<TerminalRow[]>("kamra.cashier.terminals", { property, include_disabled: 1 }),
+    ])
+    if (request !== readRequest.current) return
+    setBoard(b.status === "fulfilled" ? b.value : null)
+    setTerminals(tl.status === "fulfilled" ? tl.value : [])
+    setTerminalsLoaded(tl.status === "fulfilled")
+    if (b.status === "rejected") setErr(serverError(b.reason))
+    else if (tl.status === "rejected") setErr(serverError(tl.reason))
+
+    const [pr, ol] = await metadata
+    if (request !== readRequest.current) return
+    setPrinters(pr.status === "fulfilled" ? pr.value : [])
+    setOutlets(ol.status === "fulfilled" ? ol.value : [])
+    if (pr.status === "rejected") setLookupErr(serverError(pr.reason))
+    else if (ol.status === "rejected") setLookupErr(serverError(ol.reason))
+    else setLookupsReady(true)
   }, [property, allowed])
 
   useEffect(() => {
     void load()
+    return () => { readRequest.current++ }
   }, [load])
 
   const act = async (fn: () => Promise<void>) => {
@@ -146,7 +170,7 @@ export default function CashierBoard() {
     )
   const save = () =>
     act(async () => {
-      if (!form) return
+      if (!form || !terminalSettingsReady) return
       await call("kamra.cashier.save_terminal", {
         property,
         name: form.name || undefined,
@@ -183,9 +207,10 @@ export default function CashierBoard() {
         </Link>
       </div>
 
-      {err ? (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
-          {translate(err)}
+      {err || lookupErr ? (
+        <div role="alert" className="flex items-center gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">
+          <span>{translate(err || lookupErr || "")}</span>
+          <Button variant="outline" disabled={busy} onClick={() => { void load() }}>{t("Try again")}</Button>
         </div>
       ) : null}
 
@@ -322,19 +347,21 @@ export default function CashierBoard() {
         <CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
           <div>
             <CardTitle className="text-base">{t("Terminals")}</CardTitle>
-            <p className="text-sm font-normal text-zinc-500">
-              {t("Name each till, tie it to an outlet, and choose the printer that prints its bills. Without terminals everyone uses the Default till.")}
-            </p>
+            {board && <p className="text-sm font-normal text-zinc-500">
+              {board.named_terminal_required
+                ? t("The Default till is disabled. Use a named till.")
+                : t("Name each till, tie it to an outlet, and choose the printer that prints its bills. Without terminals everyone uses the Default till.")}
+            </p>}
           </div>
           {canEdit ? (
-            <Button onClick={() => setForm(blank())}>
+            <Button disabled={!terminalSettingsReady || busy} onClick={() => setForm(blank())}>
               <Plus className="mr-1.5 size-4" />
               {t("Add terminal")}
             </Button>
           ) : null}
         </CardHeader>
         <CardContent className="pt-0">
-          {terminals.length ? (
+          {!terminalsLoaded || (!board && !terminals.length) ? null : terminals.length ? (
             <table className="w-full text-left text-sm">
               <thead className="text-xs uppercase tracking-wide text-zinc-400">
                 <tr>
@@ -356,14 +383,14 @@ export default function CashierBoard() {
                     </td>
                     <td className="py-2 pr-3">{translate(x.kind)}</td>
                     <td className="py-2 pr-3 text-zinc-500">
-                      {outlets.find((o) => o.name === x.outlet)?.outlet_name ?? "-"}
+                      {outlets.find((o) => o.name === x.outlet)?.outlet_name ?? x.outlet ?? "-"}
                     </td>
                     <td className="py-2 pr-3 text-zinc-500">
-                      {printers.find((p) => p.name === x.bill_printer)?.printer_name ?? t("This device")}
+                      {printers.find((p) => p.name === x.bill_printer)?.printer_name ?? x.bill_printer ?? t("This device")}
                     </td>
                     <td className="py-2 text-right">
                       {canEdit ? (
-                        <Button variant="ghost" onClick={() => setForm({ ...x })}>
+                        <Button variant="ghost" disabled={!terminalSettingsReady || busy} onClick={() => setForm({ ...x })}>
                           {t("Edit")}
                         </Button>
                       ) : null}
@@ -374,7 +401,9 @@ export default function CashierBoard() {
             </table>
           ) : (
             <p className="rounded-lg border border-dashed border-zinc-200 px-4 py-6 text-center text-sm text-zinc-500">
-              {t("No terminals yet. Everyone works from the Default till, as before.")}
+              {board?.named_terminal_required
+                ? t("No named till is available. Ask your manager.")
+                : t("No terminals yet. Everyone works from the Default till, as before.")}
             </p>
           )}
 
@@ -458,7 +487,7 @@ export default function CashierBoard() {
                 ) : null}
               </div>
               <div className="flex gap-2">
-                <Button disabled={busy || !form.terminal_name.trim()} onClick={save}>
+                <Button disabled={busy || !terminalSettingsReady || !form.terminal_name.trim()} onClick={save}>
                   {t("Save")}
                 </Button>
                 <Button variant="ghost" onClick={() => setForm(null)}>

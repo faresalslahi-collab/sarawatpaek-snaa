@@ -18,6 +18,7 @@ own GST rate, and tax falls back to the rate for that kind of item rather
 than whatever a caller happened to pass.
 """
 
+from datetime import timedelta
 from decimal import Decimal
 
 import frappe
@@ -29,6 +30,9 @@ from frappe.utils import (
 	nowdate,
 	time_diff_in_seconds,
 )
+
+from kamra.sarawat_retail import hall_rental_enabled
+
 
 # What a line is taxed at when nobody said. Food carries the F&B rate from
 # the property's localization pack; everything else is a service.
@@ -55,6 +59,11 @@ SERVICE_CHARGE_TYPES = ("Menu", "Food & Beverage", "Alcohol", "Staffing")
 
 # What counts as food when we ask whether the input credit is claimable.
 _FOOD_TYPES = ("Menu", "Food & Beverage")
+
+
+def _has_hours(start, end):
+	# MariaDB returns midnight as timedelta(0), a valid starting or ending time.
+	return start not in (None, "") and end not in (None, "")
 
 
 class VenueBooking(Document):
@@ -89,11 +98,11 @@ class VenueBooking(Document):
 		own hours - so "Saturday evening" is enough to book, and the diary
 		still knows when the doors open."""
 		if not self.session:
-			self.session = "Custom Hours" if self.start_time else "Evening"
+			self.session = "Custom Hours" if self.start_time not in (None, "") else "Evening"
 		hours = SESSION_HOURS.get(self.session)
 		if hours and self.session != "Custom Hours":
 			self.start_time, self.end_time = hours
-		elif self.session == "Custom Hours" and not (self.start_time and self.end_time):
+		elif self.session == "Custom Hours" and not _has_hours(self.start_time, self.end_time):
 			frappe.throw(_("Custom Hours needs a start and an end time - or "
 			              "pick a session."))
 
@@ -111,7 +120,7 @@ class VenueBooking(Document):
 	def _hours(self):
 		"""What a per-hour hall charge bills on. Spans midnight correctly -
 		a 20:00-01:00 reception is five hours, not minus nineteen."""
-		if not (self.start_time and self.end_time):
+		if not _has_hours(self.start_time, self.end_time):
 			self.billable_hours = 0
 			return
 		start = get_datetime(f"{self.event_date} {self.start_time}")
@@ -129,6 +138,11 @@ class VenueBooking(Document):
 		whoever posted it - the same discipline folio charges follow."""
 		if row.tax_exempt:
 			return 0.0
+		return self._standard_gst(row)
+
+	def _standard_gst(self, row) -> float:
+		"""The rate the line carries when it is taxed. A tax-inclusive price
+		holds this rate even when the customer is exempt from paying it."""
 		if row.gst_rate:
 			return float(row.gst_rate)
 		if row.banquet_menu:
@@ -288,15 +302,30 @@ class VenueBooking(Document):
 		factor = ((subtotal - discount) / subtotal) if subtotal else Decimal(1)
 
 		tax = Decimal(0)
+		net_lines = Decimal(0)
 		for row in self.items:
 			if not row.chargeable:
 				row.net_amount = row.gst_amount = row.total = 0.0
 				continue
-			net = Decimal(str(row.amount or 0)) * factor
-			gst = net * Decimal(str(row.gst_rate or 0)) / 100
+			discounted = Decimal(str(row.amount or 0)) * factor
+			rate = Decimal(str(row.gst_rate or 0))
+			inclusive = int(row.get("rates_include_tax") or 0)
+			if inclusive and row.tax_exempt:
+				# the price still contains the tax this customer does not
+				# pay: take it out, charge none (11,800 at 18% -> 10,000)
+				held = Decimal(str(self._standard_gst(row)))
+				net = discounted / (Decimal(1) + held / Decimal(100))
+				gst = Decimal(0)
+			elif inclusive and rate > 0:
+				net = discounted / (Decimal(1) + rate / Decimal(100))
+				gst = discounted - net
+			else:
+				net = discounted
+				gst = net * rate / 100
 			row.net_amount = float(net)
 			row.gst_amount = float(gst)
 			row.total = float(net + gst)
+			net_lines += net
 			tax += gst
 
 		# service charge: a percentage of the food and the people who serve
@@ -305,7 +334,7 @@ class VenueBooking(Document):
 		service = Decimal(0)
 		pct = Decimal(str(self.service_charge_percent or 0))
 		if pct:
-			base = sum((Decimal(str(r.amount or 0)) * factor
+			base = sum((Decimal(str(r.net_amount or 0))
 			            for r in chargeable
 			            if r.item_type in SERVICE_CHARGE_TYPES), Decimal(0))
 			service = (base * pct / 100).quantize(Decimal("0.01"))
@@ -316,10 +345,19 @@ class VenueBooking(Document):
 			tax += service * service_gst / 100
 		self.service_charge = float(service)
 
+		any_inclusive = any(int(r.get("rates_include_tax") or 0)
+		                    and (float(r.gst_rate or 0) > 0 or r.tax_exempt)
+		                    for r in chargeable)
+		taxable_base = net_lines if any_inclusive else (subtotal - discount)
 		self.subtotal = float(subtotal)
-		self.taxable_amount = float(subtotal - discount + service)
+		self.taxable_amount = float(taxable_base + service)
 		self.tax_amount = float(tax)
-		self.grand_total = float(subtotal - discount + service + tax)
+		gross = taxable_base + service + tax
+		if self.hall_deal == "Hall rent only" and hall_rental_enabled():
+			# A tax-inclusive rental may have a repeating net unit rate. Keep the
+			# agreed price and its cash balance exactly at currency precision.
+			gross = gross.quantize(Decimal("0.01"))
+		self.grand_total = float(gross)
 		self.non_chargeable_value = float(sum(
 			(Decimal(str(r.qty or 0)) * Decimal(str(r.rate or 0))
 			 for r in self.items if not r.chargeable), Decimal(0)))
@@ -341,6 +379,11 @@ class VenueBooking(Document):
 					Decimal(-1) if r.kind == "Refund" else Decimal(1))
 				 for r in self.receipts if r.kind != "Security Deposit"),
 				Decimal(0))
+			# the close-out returns the deposit as a Refund receipt: that is
+			# held money going back, not part of the advance
+			paid += Decimal(str(self.deposit_refunded or 0))
+			# damages kept out of the deposit pay toward the damage line
+			paid += Decimal(str(self.kept_from_deposit()))
 			self.advance_received = float(paid)
 			# what's still the customer's: taken in, less what went back,
 			# less what we kept for damage (that became a charge on the
@@ -353,6 +396,13 @@ class VenueBooking(Document):
 		self.balance_due = float(
 			Decimal(str(self.grand_total))
 			- Decimal(str(self.advance_received or 0)))
+
+	def kept_from_deposit(self) -> float:
+		"""How much of the security deposit the close-out kept for damage."""
+		held = sum((Decimal(str(r.amount or 0)) for r in self.receipts
+		            if r.kind == "Security Deposit"), Decimal(0))
+		left = max(Decimal(0), held - Decimal(str(self.deposit_refunded or 0)))
+		return float(min(Decimal(str(self.damage_amount or 0)), left))
 
 	def _payment_terms(self):
 		"""A term stated as a percentage follows the quote as it moves; one
@@ -409,10 +459,14 @@ class VenueBooking(Document):
 	def _no_double_booking(self):
 		"""A confirmed function owns the hall for its dates. Tentative holds
 		don't block - they're meant to be pushed off by real business."""
+		lock_slot = hall_rental_enabled()
+		if lock_slot:
+			# Shared partitions and adjacent sessions must see the last committed booking.
+			frappe.db.get_value("Property", self.property, "name", for_update=True)
 		clash = overlapping(
 			self.property, self.venue, self.event_date, self.end_date,
 			self.start_time, self.end_time, exclude=self.name,
-			statuses=BLOCKING_STATUSES)
+			statuses=BLOCKING_STATUSES, for_update=lock_slot)
 		if clash:
 			other = clash[0]
 			shared = other.venue != self.venue
@@ -500,11 +554,13 @@ def clashing_venues(property: str, venue: str) -> list:
 
 def overlapping(property: str, venue: str, event_date, end_date,
                 start_time, end_time, exclude: str | None = None,
-                statuses=BLOCKING_STATUSES):
+                statuses=BLOCKING_STATUSES, for_update=False):
 	"""Other functions whose dates - and, when both sides state them, whose
 	hours - run into this one, in this hall or any hall that shares a
 	physical piece of it."""
-	last_day = end_date or event_date
+	last_day = getdate(end_date or event_date)
+	if _has_hours(start_time, end_time) and get_datetime(f"{last_day} {end_time}") <= get_datetime(f"{event_date} {start_time}"):
+		last_day += timedelta(days=1)
 	filters = {
 		"property": property,
 		"venue": ("in", clashing_venues(property, venue)),
@@ -513,16 +569,19 @@ def overlapping(property: str, venue: str, event_date, end_date,
 	}
 	if exclude:
 		filters["name"] = ("!=", exclude)
-	rows = frappe.get_all(
-		"Venue Booking", filters=filters,
-		fields=["name", "customer_name", "event_date", "end_date",
-		        "start_time", "end_time", "status", "venue"])
+	fields = ["name", "customer_name", "event_date", "end_date", "start_time", "end_time", "status", "venue"]
+	if for_update:
+		rows = frappe.db.get_values("Venue Booking", filters, fields, as_dict=True, for_update=True)
+	else:
+		rows = frappe.get_all("Venue Booking", filters=filters, fields=fields)
 	out = []
 	for r in rows:
-		r_last = r.end_date or r.event_date
-		if getdate(r_last) < getdate(event_date):
+		r_last = getdate(r.end_date or r.event_date)
+		if _has_hours(r.start_time, r.end_time) and get_datetime(f"{r_last} {r.end_time}") <= get_datetime(f"{r.event_date} {r.start_time}"):
+			r_last += timedelta(days=1)
+		if r_last < getdate(event_date):
 			continue
-		if start_time and end_time and r.start_time and r.end_time:
+		if _has_hours(start_time, end_time) and _has_hours(r.start_time, r.end_time):
 			# both sides are hourly: only a real overlap counts, so two
 			# functions can share a hall morning and evening
 			if not _times_overlap(event_date, start_time, end_date, end_time,

@@ -7,8 +7,8 @@ our side of the ledger, the audit log.
 
 Sync model: availability + rates per (room type, day) pushed to the
 provider on demand, on a schedule (hourly cron), and after any booking
-lands. Bookings arrive on one webhook per connection; modifications
-and cancellations match on the OTA's own reference (Reservation.ota_ref).
+lands. Bookings arrive on one webhook per connection, or from the
+provider's feed (pull_bookings); modifications and cancellations match on the OTA's own reference (Reservation.ota_ref).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from decimal import Decimal
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, nowdate
+from frappe.utils import add_days, date_diff, nowdate
 
 from kamra.authz import require_perm
 from kamra.channels import provider_for
@@ -81,37 +81,28 @@ def _mappings(connection: str) -> list[dict]:
 		fields=["room_type", "external_room_id", "external_rate_id", "rate_plan"])
 
 
-def _sellable(property: str, room_type: str, check_in, check_out) -> int:
-	"""Rooms of a type actually sellable for [check_in, check_out): physical
-	rooms (not out of order) minus every overlapping confirmed/checked-in
-	reservation of that type - ASSIGNED OR NOT - minus unpicked group holds,
-	and nothing at all while the villa <-> room lockout applies.
+def _sellable_by_night(property: str, room_type: str, check_in,
+                       check_out) -> list[int]:
+	"""What a channel may sell of a type on each night of [check_in, check_out):
+	rooms in service (not out of order or blocked) minus every reservation of
+	that type that holds inventory - ASSIGNED OR NOT, unpaid holds included -
+	minus unpicked group holds, and nothing on the nights the villa <-> room
+	lockout applies. Channels get no overbooking allowance.
 
 	Counting unassigned reservations is the point: an OTA booking arrives
 	without a room number, and it must still lower what we offer the OTAs, or
-	the same room sells twice. (The front-desk availability query is a separate
-	path and is unchanged.)"""
-	from kamra.api import _block_hold
-	from kamra.kamra.doctype.reservation.reservation import villa_lockout_conflict
-	# the villa <-> room lockout: a booked whole villa leaves its member
-	# rooms nothing to sell, and a booked member room leaves the villa none
-	if villa_lockout_conflict(property, room_type, check_in, check_out):
-		return 0
-	total = frappe.db.count("Room", {
-		"property": property, "room_type": room_type,
-		"housekeeping_status": ("!=", "Out of Order")})
-	booked = frappe.db.sql(
-		"""SELECT COUNT(*) FROM `tabReservation`
-		   WHERE property = %(p)s AND room_type = %(rt)s
-		     AND status IN ('Confirmed', 'Checked In')
-		     AND check_in_date < GREATEST(%(co)s,
-		                                  DATE_ADD(%(ci)s, INTERVAL 1 DAY))
-		     AND GREATEST(check_out_date,
-		                  DATE_ADD(check_in_date, INTERVAL 1 DAY)) > %(ci)s""",
-		{"p": property, "rt": room_type, "ci": check_in, "co": check_out},
-	)[0][0]
-	hold = _block_hold(property, room_type, check_in, check_out) or 0
-	return max(0, int(total) - int(booked) - int(hold))
+	the same room sells twice. The booking page and the desk calendar count the
+	same stays, through kamra.siu.availability.unsold_by_night, which is asked
+	here once for the whole range."""
+	from kamra.kamra.doctype.reservation.reservation import villa_locked_nights
+	from kamra.siu.availability import unsold_by_night
+	nights = [str(add_days(check_in, i))
+	          for i in range(max(date_diff(check_out, check_in), 1))]
+	left = unsold_by_night(property, room_type, nights, allowance=False)
+	if left is None:  # no rooms of this type to sell
+		return [0] * len(nights)
+	locked = villa_locked_nights(property, room_type, check_in, check_out)
+	return [0 if night in locked else n for night, n in zip(nights, left)]
 
 
 def ari_snapshot(property: str, connection: str, days: int = 90, start=None,
@@ -163,6 +154,10 @@ def ari_snapshot(property: str, connection: str, days: int = 90, start=None,
 		# nights the villa <-> room lockout takes this type off sale: a
 		# booked villa zeroes its member rooms, a booked room the villa
 		locked = villa_locked_nights(property, m.room_type, start, end)
+		# stays with no room number take no physical room but are sold; asked
+		# once for the whole window, not once a night
+		sellable = _sellable_by_night(property, m.room_type, start, end) \
+			if meta[m.room_type]["total"] else None
 		for i in range(days):
 			d = add_days(start, i)
 			d2 = add_days(d, 1)
@@ -177,9 +172,10 @@ def ari_snapshot(property: str, connection: str, days: int = 90, start=None,
 			else:
 				free = _available_rooms_raw(property, m.room_type, d, d2)
 				avail = max(0, len(free) - (hold or 0))
-			# Both paths must account for stays without a room number.
-			if meta[m.room_type]["total"]:
-				avail = min(avail, _sellable(property, m.room_type, d, d2))
+			# Both paths must account for stays without a room number, and
+			# never offer a blocked room to cover one.
+			if sellable:
+				avail = min(avail, sellable[i])
 			row["days"].append({"date": str(d), "available": avail,
 			                    "rate": rate(m.room_type, d, d2)})
 		out.append(row)
@@ -376,7 +372,13 @@ def webhook(connection: str | None = None, **kwargs):
 	except Exception:
 		payload = dict(kwargs)
 
-	events = provider_for(conn.provider).parse_webhook(conn, payload)
+	provider = provider_for(conn.provider)
+	events = provider.parse_webhook(conn, payload)
+	if not events and hasattr(provider, "booking_feed"):
+		# the notice only names a revision: nothing in it is trusted, the
+		# worker reads the property's feed with its own key
+		enqueue_pull(conn.name)
+		return {"ok": True, "results": [], "queued": True}
 	results = [_apply_event(conn, e) for e in events]
 	return {"ok": True, "results": results}
 
@@ -456,11 +458,13 @@ def _reservations_for_booking(property: str, booking_id: str) -> list[dict]:
 	bookingId, so it must reach all of them."""
 	if not booking_id:
 		return []
+	# the id is OTA text: a literal, never a LIKE pattern ('%' would match all)
+	esc = booking_id.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
 	return frappe.db.sql(
 		"""SELECT name, status, ota_ref FROM `tabReservation`
 		   WHERE property = %(p)s
 		     AND (ota_ref = %(b)s OR ota_ref LIKE %(bl)s)""",
-		{"p": property, "b": booking_id, "bl": booking_id + "-%"},
+		{"p": property, "b": booking_id, "bl": esc + "-%"},
 		as_dict=True)
 
 
@@ -511,6 +515,9 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 	"""One normalized OTA event -> the same paths a human would take."""
 	e["channel"] = canonical_channel(e.get("channel")) or "OTA"
 	existing = _locked_live_ota(conn.property, e.get("ota_ref"))
+	if existing and existing.status == "Cancelled" and e["event"] == "modify" \
+			and e.get("reopen"):
+		existing = None
 
 	if e["event"] == "cancel":
 		# A cancel frees the room(s) and - per the property's cancellation
@@ -645,6 +652,24 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 	        "reservation": doc.name}
 
 
+def split_held_night(property: str, room_type_doc, gross, exempt) -> tuple:
+	"""(pre-tax room rate, tax %) for one night of a price that is held whole,
+	such as an OTA's total. `gross` is what the guest pays for the night: the
+	tax is inside it, and so is the levy when the property's rates hold it -
+	unless the stay is exempt, which is billed no levy to take out."""
+	from kamra.pricing import rates_include_levy, room_gst_rate, room_net_rate
+
+	if rates_include_levy(property) and not exempt:
+		return room_net_rate(property, room_type_doc, gross, tax_included=True)
+	gst = Decimal(str(room_gst_rate(property, room_type_doc, Decimal(str(gross)))))
+	pre = Decimal(str(gross)) / (1 + gst / 100)
+	gst2 = Decimal(str(room_gst_rate(property, room_type_doc, pre)))
+	if gst2 != gst:  # the slab follows the pre-tax rate
+		gst = gst2
+		pre = Decimal(str(gross)) / (1 + gst / 100)
+	return pre, gst
+
+
 def lock_channel_rates(doc, total_after_tax, nightly=None) -> None:
 	"""Lock an OTA booking's nightly rates from the channel's own prices.
 
@@ -659,7 +684,7 @@ def lock_channel_rates(doc, total_after_tax, nightly=None) -> None:
 		return
 	from frappe.utils import date_diff, getdate
 
-	from kamra.pricing import rates_include_levy, room_gst_rate, room_net_rate, room_rate_digits
+	from kamra.pricing import room_rate_digits
 
 	nights = max(date_diff(doc.check_out_date, doc.check_in_date), 1)
 	dates = [str(add_days(doc.check_in_date, i)) for i in range(nights)]
@@ -673,20 +698,11 @@ def lock_channel_rates(doc, total_after_tax, nightly=None) -> None:
 	scale = total / sum(weights)
 	# the room rate keeps the decimals the property's own bookings keep
 	digits = room_rate_digits(doc.property)
-	levy_inside = rates_include_levy(doc.property)
 	for i, (d, w) in enumerate(zip(dates, weights, strict=True)):
 		gross = round(total - running, 2) if i == nights - 1 else round(w * scale, 2)
 		running += gross
-		if levy_inside:
-			# the OTA's total is the guest's price: the levy comes out of it too
-			pre, gst = room_net_rate(doc.property, rt, gross, tax_included=True)
-		else:
-			gst = Decimal(str(room_gst_rate(doc.property, rt, Decimal(str(gross)))))
-			pre = Decimal(str(gross)) / (1 + gst / 100)
-			gst2 = Decimal(str(room_gst_rate(doc.property, rt, pre)))
-			if gst2 != gst:  # the slab follows the pre-tax rate
-				gst = gst2
-				pre = Decimal(str(gross)) / (1 + gst / 100)
+		# the OTA's total is the guest's price
+		pre, gst = split_held_night(doc.property, rt, gross, doc.get("levy_exempt"))
 		rows.append({"stay_date": d, "rate": round(float(pre), digits),
 		             "gst_rate": float(gst), "meal_amount": 0,
 		             "demand_premium_pct": 0})
@@ -719,15 +735,19 @@ def _release(doc, reason: str, note: str) -> None:
 def process_webhook_events(connection: str, payload: dict) -> None:
 	"""Enqueued worker for an inbound OTA webhook (one delivery = one booking).
 
-	Kept off the request path so the endpoint can answer Aiosell instantly.
-	The whole booking is applied atomically. A capacity refusal rolls back
-	all lines, then retains them as Requested for staff to resolve."""
+	Kept off the request path so the endpoint can answer Aiosell instantly."""
 	conn = frappe.get_doc("Channel Manager Connection", connection)
 	if not conn.active:
 		return
 	events = provider_for(conn.provider).parse_webhook(conn, payload)
-	if not events:
-		return
+	if events:
+		_apply_booking(conn, events)
+
+
+def _apply_booking(conn, events: list[dict]) -> bool:
+	"""Apply one booking's events atomically and commit; True once saved. A
+	capacity refusal rolls back all lines, then retains them as Requested for
+	staff to resolve."""
 	action = events[0].get("event")
 	booking_id = events[0].get("booking_id") or events[0].get("ota_ref")
 	try:
@@ -745,9 +765,72 @@ def process_webhook_events(connection: str, payload: dict) -> None:
 			for e in events:
 				_apply_event(conn, e, requested_reason="OTA overbooking — resolve")
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background worker persists the non-inventory booking for resolution
-			return
+			return True
 		frappe.log_error(
 			title=f"OTA webhook apply failed: {conn.name} / {booking_id}")
+		return False
+	return True
+
+
+def enqueue_pull(connection: str) -> None:
+	"""One feed reader per connection at a time: two at once could apply an
+	older revision over a newer one. A notice that lands while one runs is
+	picked up by the next poll."""
+	frappe.enqueue("kamra.channel_manager.pull_bookings", queue="short",
+	               connection=connection, job_id=f"ota_pull::{connection}",
+	               deduplicate=True, enqueue_after_commit=True)
+
+
+def pull_all_bookings() -> None:
+	"""Every five minutes: read the feed of each active connection that has
+	one, so a lost webhook loses no booking."""
+	for name in _connections():
+		provider = frappe.db.get_value("Channel Manager Connection", name, "provider")
+		try:
+			if hasattr(provider_for(provider), "booking_feed"):
+				enqueue_pull(name)
+		except Exception:
+			frappe.log_error(title=f"OTA booking pull not queued: {name}")
+
+
+def pull_bookings(connection: str) -> None:
+	"""Save every unacknowledged revision of this property, oldest first, and
+	acknowledge each one after its commit. A revision that can't be saved or
+	acknowledged stays in the feed for the next run, and holds back the later
+	revisions of its booking so they are never applied out of order."""
+	conn = frappe.get_doc("Channel Manager Connection", connection)
+	if not conn.active:
+		return
+	provider = provider_for(conn.provider)
+	try:
+		revisions = provider.booking_feed(conn)
+	except Exception:
+		frappe.log_error(title=f"OTA booking feed failed: {conn.name}")
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background worker keeps its error log
+		return
+	held = set()
+	for rev in revisions:
+		booking = rev.get("booking_id") or rev["id"]
+		if rev.get("property_id") != conn.external_property_id or booking in held:
+			continue
+		try:
+			events = provider.parse_webhook(conn, rev)
+			unmapped = sorted({e["room_type_external_id"] for e in events
+			                   if e["event"] != "cancel"
+			                   and not _room_type_for(conn.name, e["room_type_external_id"])})
+			if not events or not events[0]["ota_ref"] or unmapped:
+				frappe.log_error(
+					title=f"OTA booking not saved: {conn.name} / {booking}",
+					message=f"Revision {rev['id']}: unmapped room ids {unmapped}"
+					        if unmapped else f"Revision {rev['id']}: no booking reference")
+			elif _apply_booking(conn, events):
+				provider.ack_booking(conn, rev["id"])
+				continue
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"OTA booking pull failed: {conn.name} / {booking}")
+		held.add(booking)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background worker keeps its error log past a later rollback
 
 
 def _norm(s: str) -> str:

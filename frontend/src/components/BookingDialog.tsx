@@ -1,3 +1,5 @@
+import ReceptionDiscount from "./ReceptionDiscount"
+import { receptionDiscount } from "../lib/receptionDiscount"
 import { RateOptions } from "./RateOptions"
 import { useEffect, useRef, useState } from "react"
 import { htmlToText } from "../lib/utils"
@@ -16,13 +18,16 @@ import {
   type GuestHit,
   type Quote,
 } from "../lib/api"
-import { pickDefaultRoomType } from "../lib/bookingDefaults"
+import { pickDefaultRoomType, receptionDiscountVisibility } from "../lib/bookingDefaults"
+import { freeCounts, saleState, sellableRooms, type RoomSales } from "../lib/roomsToSell"
 import { Button } from "./ui/button"
+import { TimeSelect } from "./TimeSelect"
 import { cur, useLocale, fmtAmount } from "../lib/money"
 import { isPhoneComplete } from "../lib/phone"
 import { nightsBetween, parseDate, shiftDate } from "../lib/stay"
 import { typedNights, type NightPrice } from "../lib/nightPrices"
 import PhoneInput from "./PhoneInput"
+import { CountInput } from "./CountInput"
 import { clampGuests, sleeps } from "../lib/occupancy"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { petChargeBasis } from "../lib/pets"
@@ -59,6 +64,7 @@ interface ExtraRoom {
   count: number
   /** nights the desk priced by hand for this room (its own, not the main room's) */
   night_prices?: NightPrice[]
+  discountDraft?: string | null
 }
 
 const inputCls =
@@ -69,7 +75,7 @@ const inputCls =
 function Field(props: { label: string; children: React.ReactNode }) {
   useUILanguage()
   return (
-    <label className="block">
+    <label className="block min-w-0">
       <span className="mb-1.5 block text-sm font-medium text-zinc-600">
         {translate(props.label)}
       </span>
@@ -165,10 +171,12 @@ export function BookingDialog(props: {
     // "" = no plan picked: the company's negotiated plan applies, if any
     rate_plan: "",
     voucher_code: "",
+    discountDraft: null as string | null,
     over_capacity_reason: "",
     over_capacity_guests: 0,
     over_capacity_charge: 0,
     pets: 0,
+    levy_exempt: false,
     company: "",
     travel_agent: "",
     market_segment: "",
@@ -177,12 +185,43 @@ export function BookingDialog(props: {
     booker_relation: "",
     contact_preference: "Booker",
   })
+  const [onBehalf, setOnBehalf] = useState(false)
+  // explicit opt-in to promotional WhatsApp; never ticked by default
+  const [offers, setOffers] = useState(false)
+  // Day use (hourly): check in and out the same day, inside a time slot.
+  // The server prices it (one billable date) - the quote shows that rate.
+  const [dayUsePicked, setDayUse] = useState(false)
+  // a hotel can turn day use off (Settings > Stay policies); an older server
+  // that does not send the flag still offers it
+  const dayUseOffered = options?.property?.offer_day_use !== 0
+  const dayUse = dayUsePicked && dayUseOffered
+  const [slot, setSlot] = useState({ from: "10:00", to: "18:00" })
+  const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>([])
+  const policy = options?.receptionist_discount_policy
+  const dailyMajlis = !!options?.daily_majlis_type_names?.includes(form.room_type)
+  const discount = receptionDiscount(policy, form.room_type, form.discountDraft, dayUse)
+  const discountNotice = receptionDiscountVisibility(
+    !dayUse || dailyMajlis, form.room_type, options?.hotel_room_type_defaults
+      ? [...options.hotel_room_type_defaults, ...(options.daily_majlis_type_names ?? [])] : null, !!policy,
+  )
+  const tariffs = options?.receptionist_discount_policy?.tariffs
+  const restricted = !!tariffs && (Object.hasOwn(tariffs, form.room_type) ||
+    moreRooms.some((r) => Object.hasOwn(tariffs, r.room_type)))
+  const customPricesAllowed = !!options && !restricted
+  const plans = (options?.rate_plans ?? []).filter((plan) =>
+    customPricesAllowed || (dayUse && !dailyMajlis && (plan.billing_basis === "Hourly" || plan.billing_basis === "Block")))
+  const ratePlan = plans.some((plan) => plan.name === form.rate_plan) ? form.rate_plan : undefined
+  const voucher = customPricesAllowed ? form.voucher_code || undefined : undefined
+  const hasInvalidDiscount = discount?.valid === false || moreRooms.some((r) =>
+    receptionDiscount(policy, r.room_type, r.discountDraft)?.valid === false)
   // Booked via an OTA (keyed from its email): the site, its reference and
   // the price it charged (all rooms) and its commission %, prefilled from
   // the site's default. "" = direct, "other" = a site typed by hand.
   const [via, setVia] = useState({ site: "", other: "", ref: "", total: "", pct: "" })
   const viaName = via.site === "other" ? via.other.trim() : via.site
-  const otaTotal = viaName ? Number(via.total) || 0 : 0
+  const otaTotal = customPricesAllowed && viaName ? Number(via.total) || 0 : 0
   const viaArgs = viaName
     ? {
         booked_via: viaName,
@@ -192,16 +231,6 @@ export function BookingDialog(props: {
         ota_commission_pct: via.pct.trim() === "" ? undefined : Number(via.pct) || 0,
       }
     : {}
-  const [onBehalf, setOnBehalf] = useState(false)
-  // explicit opt-in to promotional WhatsApp; never ticked by default
-  const [offers, setOffers] = useState(false)
-  // Day use (hourly): check in and out the same day, inside a time slot.
-  // The server prices it (one billable date) - the quote shows that rate.
-  const [dayUse, setDayUse] = useState(false)
-  const [slot, setSlot] = useState({ from: "10:00", to: "18:00" })
-  const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
-  const [moreOpen, setMoreOpen] = useState(false)
-  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>([])
   // the added rooms (by position) whose "Set nightly prices" box is open
   const [pricesOpen, setPricesOpen] = useState<number[]>([])
   const [groupName, setGroupName] = useState("")
@@ -297,6 +326,8 @@ export function BookingDialog(props: {
   // the room clicked on the tape chart; dropped once the desk picks another type
   const pinnedRoom = !!props.initial.room && !walkIn && form.room_type === props.initial.room_type
   const [freeRooms, setFreeRooms] = useState<FreeRoom[] | null>(null)
+  // what can still be sold of each room type; null until the server answers
+  const [sales, setSales] = useState<RoomSales | null>(null)
   const [walk, setWalk] = useState({
     room: "",
     id_type: "",
@@ -399,7 +430,7 @@ export function BookingDialog(props: {
   // With no plan picked, a company's negotiated plan prices the stay - the
   // server decides (pricing.negotiated_rate_plan); the quote says which.
   const companyPlan =
-    form.company && !form.rate_plan && quote?.rate_plan
+    form.company && !ratePlan && quote?.rate_plan
       ? options?.rate_plans.find((rp) => rp.name === quote.rate_plan) ?? null
       : null
 
@@ -420,7 +451,7 @@ export function BookingDialog(props: {
   // screen shows). Only a Revenue Manager / Hotel Admin may; an OTA total
   // already sets the price, and a day-use stay is priced by its slot.
   const [nightPrices, setNightPrices] = useState<Record<string, number>>({})
-  const canSetPrice = !!options?.can_set_rate && otaTotal <= 0 && !dayUse
+  const canSetPrice = customPricesAllowed && !!options?.can_set_rate && otaTotal <= 0 && !dayUse
   const stayNights = badDate || dayUse
     ? []
     : Array.from({ length: Math.max(1, form.nights) }, (_, i) => shiftDate(form.check_in_date, i))
@@ -441,39 +472,41 @@ export function BookingDialog(props: {
         : rs,
     )
   }, [stayKey])
-  const nightPricesParam = nightPricesArg.length ? { night_prices: nightPricesArg } : {}
+  const priceParams = discount?.valid && discount.amount > 0
+    ? { reception_discount_amount: discount.amount }
+    : nightPricesArg.length ? { night_prices: nightPricesArg } : {}
   // some added room has nights priced by hand
   const addedTyped = moreRooms.some((r) => r.night_prices?.length)
   useEffect(() => {
     if (moreRooms.length === 0) setPricesOpen([])
   }, [moreRooms.length])
 
+  // by the rules a save applies, so a type sold to stays with no room number
+  // does not look free
   useEffect(() => {
-    if (!autoRoomType.current || !options?.room_types.length || badDate) return
+    setSales(null)
+    if (badDate) return
     let live = true
-    const types = options.room_types
-    Promise.all(
-      types.map((rt) =>
-        call<FreeRoom[]>("kamra.api.available_rooms", {
-          property: getCurrentProperty(),
-          room_type: rt.name,
-          check_in_date: form.check_in_date,
-          check_out_date: checkOut,
-          ...(walkIn ? { ready_now: 1 } : {}),
-        })
-          .then((rs) => ({ name: rt.name, n: rs.length }))
-          .catch(() => ({ name: rt.name, n: 0 })),
-      ),
-    ).then((hits) => {
-      if (!live || !autoRoomType.current) return
-      const counts = Object.fromEntries(hits.map((h) => [h.name, h.n]))
-      const pick = pickDefaultRoomType(types, counts)
-      setForm((f) => (f.room_type === pick ? f : { ...f, room_type: pick }))
+    call<RoomSales>("kamra.api.rooms_to_sell", {
+      property: getCurrentProperty(),
+      check_in_date: form.check_in_date,
+      check_out_date: checkOut,
+      ...(walkIn ? { ready_now: 1 } : {}),
     })
+      .then((answer) => live && setSales(answer))
+      // unknown: no counts are shown and the first type is picked
+      .catch(() => live && setSales({}))
     return () => {
       live = false
     }
-  }, [options, form.check_in_date, checkOut, walkIn, badDate])
+  }, [form.check_in_date, checkOut, walkIn, badDate])
+
+  useEffect(() => {
+    if (!autoRoomType.current || !options?.room_types.length || !sales) return
+    const preferred = dayUse ? null : options.hotel_room_type_defaults
+    const pick = pickDefaultRoomType(options.room_types, freeCounts(sales), preferred)
+    setForm((f) => (f.room_type === pick ? f : { ...f, room_type: pick, discountDraft: null }))
+  }, [options, sales, dayUse])
 
   // a blacklisted guest needs an explicit, reasoned confirmation (Hotel
   // Admin only - the server enforces it); a multi-room group can't override
@@ -497,39 +530,46 @@ export function BookingDialog(props: {
 
   useEffect(() => {
     if (!form.room_type) return
-    if (badDate) {
+    if (!options || badDate || (dayUse && badSlot) || discount?.valid === false) {
       setQuote(null)
       setQuoting(false)
       return
     }
+    let live = true
+    if (discount) setQuote(null)
     setQuoting(true)
     const t = setTimeout(() => {
       getQuote({
         room_type: form.room_type,
         check_in_date: form.check_in_date,
         check_out_date: checkOut,
+        ...(dayUse ? { check_in_time: slot.from, check_out_time: slot.to } : {}),
         adults: form.adults,
         children: form.children,
         meal_plan: form.meal_plan || undefined,
-        rate_plan: form.rate_plan || undefined,
+        rate_plan: ratePlan,
         company: form.company || undefined,
-        voucher_code: form.voucher_code || undefined,
+        voucher_code: voucher,
         over_capacity_charge: extraCharge || undefined,
         pets: form.pets || undefined,
-        ...nightPricesParam,
+        levy_exempt: form.levy_exempt ? 1 : undefined,
+        ...priceParams,
       })
         .then((q) => {
+          if (!live) return
           setQuote(q)
           setError(null)
         })
         .catch((e) => {
+          if (!live) return
           setQuote(null)
           setError(shortErr(e))
         })
-        .finally(() => setQuoting(false))
+        .finally(() => { if (live) setQuoting(false) })
     }, 300)
-    return () => clearTimeout(t)
+    return () => { live = false; clearTimeout(t) }
   }, [
+    options, discount?.amount, discount?.valid, ratePlan, voucher, dayUse, slot.from, slot.to, badSlot,
     form.room_type,
     form.check_in_date,
     form.nights,
@@ -545,17 +585,24 @@ export function BookingDialog(props: {
     form.over_capacity_charge,
     form.over_capacity_guests,
     form.pets,
+    form.levy_exempt,
     checkOut,
+    // a new day-use slot re-quotes its hours
+    dayUse,
+    slot.from,
+    slot.to,
     // a typed price re-quotes: the totals, tax and advance follow it
     JSON.stringify(nightPricesArg),
   ])
 
   // quotes for the additional rooms
   useEffect(() => {
-    if (moreRooms.length === 0 || badDate) {
+    if (!options || moreRooms.length === 0 || badDate || hasInvalidDiscount) {
       setMoreQuotes([])
       return
     }
+    let live = true
+    if (restricted) setMoreQuotes([])
     const t = setTimeout(() => {
       Promise.all(
         moreRooms.map((r) =>
@@ -567,16 +614,17 @@ export function BookingDialog(props: {
                 adults: r.adults,
                 children: r.children,
                 meal_plan: r.meal_plan || undefined,
-                rate_plan: form.rate_plan || undefined,
+                rate_plan: ratePlan,
                 company: form.company || undefined,
+                reception_discount_amount: receptionDiscount(policy, r.room_type, r.discountDraft)?.amount || undefined,
                 ...(r.night_prices?.length && canSetPrice ? { night_prices: r.night_prices } : {}),
               }).catch(() => null)
             : Promise.resolve(null),
         ),
-      ).then(setMoreQuotes)
+      ).then((quotes) => { if (live) setMoreQuotes(quotes) })
     }, 300)
-    return () => clearTimeout(t)
-  }, [moreRooms, form.check_in_date, checkOut, form.rate_plan, form.company, canSetPrice])
+    return () => { live = false; clearTimeout(t) }
+  }, [moreRooms, form.check_in_date, checkOut, ratePlan, form.company, canSetPrice, options, policy, restricted, hasInvalidDiscount])
 
   // walk-in: the actual rooms free tonight, clean ones first
   useEffect(() => {
@@ -620,6 +668,27 @@ export function BookingDialog(props: {
     }
   }, [walkIn, form.room_type, form.check_in_date, checkOut])
 
+  // a walk-in is offered no room of a type with nothing left to sell, however
+  // empty its rooms look
+  const walkRooms = freeRooms && sellableRooms(freeRooms, sales?.[form.room_type])
+  useEffect(() => {
+    if (!walkIn || !walkRooms) return
+    setWalk((w) =>
+      walkRooms.some((r) => r.name === w.room)
+        ? w
+        : { ...w, room: walkRooms[0]?.name ?? "" },
+    )
+  }, [walkIn, form.room_type, freeRooms, sales])
+
+  function saleSuffix(roomType: string): string {
+    const sale = sales?.[roomType]
+    const state = saleState(sale)
+    if (!state) return ""
+    if (state === "without_room") return ` · ${t("No room to assign")}`
+    if (state === "sold_out") return ` · ${t("Sold out")}`
+    return ` · ${t("{n} left", { n: String(sale?.free ?? 0) })}`
+  }
+
   function shortErr(e: unknown): string {
     const body = (e as { body?: string }).body
     if (body) {
@@ -635,6 +704,7 @@ export function BookingDialog(props: {
   }
 
   async function submit(waitlist = false) {
+    if (!options || hasInvalidDiscount) return
     setBusy(true)
     setError(null)
     try {
@@ -652,12 +722,13 @@ export function BookingDialog(props: {
           adults: form.adults,
           children: form.children,
           meal_plan: form.meal_plan || undefined,
-          rate_plan: form.rate_plan || undefined,
-          voucher_code: form.voucher_code || undefined,
+          rate_plan: ratePlan,
+          voucher_code: voucher,
           pets: form.pets || undefined,
+          levy_exempt: form.levy_exempt ? 1 : undefined,
           company: form.company || undefined,
           waitlist: 1,
-          ...nightPricesParam,
+          ...priceParams,
           ...slotArgs,
           blacklist_override_reason: blacklistOverride,
         })
@@ -675,7 +746,7 @@ export function BookingDialog(props: {
             children: form.children,
             meal_plan: form.meal_plan || undefined,
             // the main room's own nights; each extra room carries its own below
-            ...nightPricesParam,
+            ...priceParams,
           },
           ...moreRooms.map((r) => ({
             room_type: r.room_type,
@@ -684,6 +755,7 @@ export function BookingDialog(props: {
             children: r.children,
             meal_plan: r.meal_plan || undefined,
             guest_name: (r.count === 1 && r.guest_name.trim()) || undefined,
+            reception_discount_amount: receptionDiscount(policy, r.room_type, r.discountDraft)?.amount || undefined,
             night_prices: (canSetPrice && r.night_prices?.length ? r.night_prices : undefined),
           })),
         ]
@@ -702,7 +774,7 @@ export function BookingDialog(props: {
           guest_name: form.guest_name,
           phone: form.phone || undefined,
           company: form.company || undefined,
-          rate_plan: form.rate_plan || undefined,
+          rate_plan: ratePlan,
           stay_details: {
             needs_accessible: extra.needs_accessible ? 1 : undefined,
             needs_connecting: extra.needs_connecting ? 1 : undefined,
@@ -734,9 +806,10 @@ export function BookingDialog(props: {
         adults: form.adults,
         children: form.children,
         meal_plan: form.meal_plan || undefined,
-        rate_plan: form.rate_plan || undefined,
-        voucher_code: form.voucher_code || undefined,
+        rate_plan: ratePlan,
+        voucher_code: voucher,
         pets: form.pets || undefined,
+        levy_exempt: form.levy_exempt ? 1 : undefined,
         company: form.company || undefined,
         travel_agent: form.travel_agent || undefined,
         booking_type: form.company ? "Corporate" : undefined,
@@ -779,7 +852,7 @@ export function BookingDialog(props: {
         credit_override_reason: creditOverride,
         ...viaArgs,
         marketing_consent: offers ? 1 : undefined,
-        ...nightPricesParam,
+        ...priceParams,
       })
       await addOthers(res.reservation)
       setDone({ ref: res.reservation, room: res.room })
@@ -806,6 +879,7 @@ export function BookingDialog(props: {
   )
 
   async function submitWalkIn() {
+    if (!options || hasInvalidDiscount) return
     setBusy(true)
     setError(null)
     try {
@@ -821,10 +895,16 @@ export function BookingDialog(props: {
         guest: profile?.name,
         adults: form.adults,
         children: form.children,
+        // the party that was quoted is the party that is saved
+        over_capacity_reason: form.over_capacity_reason || undefined,
+        over_capacity_guests: form.over_capacity_guests || undefined,
+        over_capacity_charge: extraCharge || undefined,
+        pets: form.pets || undefined,
+        levy_exempt: form.levy_exempt ? 1 : undefined,
         meal_plan: form.meal_plan || undefined,
-        rate_plan: form.rate_plan || undefined,
+        rate_plan: ratePlan,
         company: form.company || undefined,
-        voucher_code: form.voucher_code || undefined,
+        voucher_code: voucher,
         id_type: walk.id_type || undefined,
         id_number: walk.id_number.trim() || undefined,
         nationality: walk.nationality.trim() || undefined,
@@ -836,7 +916,7 @@ export function BookingDialog(props: {
         ...slotArgs,
         blacklist_override_reason: blacklistOverride,
         ...viaArgs,
-        ...nightPricesParam,
+        ...priceParams,
         // book, assign and take the money now; the guided check-in
         // (property's required steps) finishes it right after
         defer_check_in: 1,
@@ -894,7 +974,7 @@ export function BookingDialog(props: {
     if (!quote) return 0
     const addonsGross = Object.entries(addonQty).reduce((s, [n, q]) => {
       const x = options?.experiences.find((e) => e.name === n)
-      return x && q > 0 ? s + q * x.price * (1 + x.gst_rate / 100) : s
+      return x && q > 0 ? s + q * ((form.levy_exempt ? x.exempt_gross : x.levy_gross) ?? x.price * (1 + x.gst_rate / 100)) : s
     }, 0)
     // the OTA's sold price covers every room of the booking
     return (
@@ -922,7 +1002,11 @@ export function BookingDialog(props: {
   // taking the walk-in's money needs the operator's till open
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
   const tillClosed = walkIn && payAmount > 0 && !!till && !till.open
+  const pricingPending = !options || hasInvalidDiscount || (restricted && (
+    quoting || !quote || moreRooms.some((_, i) => !moreQuotes[i])
+  ))
   const walkInBlocked =
+    pricingPending ||
     blacklistBlocked ||
     busy ||
     !form.guest_name ||
@@ -931,6 +1015,7 @@ export function BookingDialog(props: {
     badPhone ||
     badSlot ||
     !walk.room ||
+    extraNeedsReason || // as on a new booking
     payAmount < 0 ||
     (payAmount > 0 && !!cardProblem(walk.pay_mode, walk.pay_network, walk.pay_last4)) ||
     (!!walk.id_number.trim() && !walk.id_type)
@@ -959,7 +1044,7 @@ export function BookingDialog(props: {
 
   const addonsGross = Object.entries(addonQty).reduce((s, [n, q]) => {
     const x = options?.experiences.find((e) => e.name === n)
-    return x && q > 0 ? s + q * x.price * (1 + x.gst_rate / 100) : s
+    return x && q > 0 ? s + q * ((form.levy_exempt ? x.exempt_gross : x.levy_gross) ?? x.price * (1 + x.gst_rate / 100)) : s
   }, 0)
 
   return (
@@ -1404,6 +1489,7 @@ export function BookingDialog(props: {
                       setForm((f) => ({
                         ...f,
                         room_type: e.target.value,
+                        discountDraft: null,
                         adults: clampGuests(f.adults, 1, sleeps(rt, "adults")),
                         children: clampGuests(
                           f.children,
@@ -1417,10 +1503,14 @@ export function BookingDialog(props: {
                       }))
                     }}
                   >
+                    {!form.room_type && options?.hotel_room_type_defaults?.length ? (
+                      <option value="" disabled>{t("Room type")}</option>
+                    ) : null}
                     {options?.room_types.map((rt) => (
                       <option key={rt.name} value={rt.name}>
-                        {rt.room_type_name} · {t("BAR")} {cur()}
-                        {inr(rt.base_price)}/{t("night")}
+                        {rt.room_type_name} · {policy?.tariffs[rt.name] ? t("Official nightly rate") : t("BAR")} {cur()}
+                        {inr(policy?.tariffs[rt.name] ?? rt.base_price)}/{t("night")}
+                        {saleSuffix(rt.name)}
                       </option>
                     ))}
                   </select>
@@ -1446,15 +1536,15 @@ export function BookingDialog(props: {
                     <select
                       className={inputCls}
                       value={walk.room}
-                      disabled={!freeRooms?.length}
+                      disabled={!walkRooms?.length}
                       onChange={(e) => setW("room", e.target.value)}
                     >
-                      {freeRooms === null ? (
+                      {walkRooms === null ? (
                         <option value="">{t("Loading…")}</option>
-                      ) : freeRooms.length === 0 ? (
+                      ) : walkRooms.length === 0 ? (
                         <option value="">{t("No free room tonight")}</option>
                       ) : (
-                        freeRooms.map((r) => (
+                        walkRooms.map((r) => (
                           <option key={r.name} value={r.name}>
                             {r.room_number}
                             {r.housekeeping_status
@@ -1464,13 +1554,13 @@ export function BookingDialog(props: {
                         ))
                       )}
                     </select>
-                    {freeRooms?.length === 0 && (
+                    {walkRooms?.length === 0 && (
                       <p className="mt-1.5 text-xs text-rose-600">
                         {t("This type is full tonight - try another room type.")}
                       </p>
                     )}
                     {(() => {
-                      const r = freeRooms?.find((x) => x.name === walk.room)
+                      const r = walkRooms?.find((x) => x.name === walk.room)
                       return r?.housekeeping_status &&
                         !["Clean", "Inspected"].includes(r.housekeeping_status) ? (
                         <p className="mt-1.5 text-xs text-amber-700">
@@ -1484,7 +1574,7 @@ export function BookingDialog(props: {
                 )}
                 </div>
 
-                <div
+                {dayUseOffered && <div
                   role="radiogroup"
                   aria-label={t("Stay type")}
                   className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-sm"
@@ -1497,7 +1587,10 @@ export function BookingDialog(props: {
                       aria-checked={dayUse === du}
                       onClick={() => {
                         setDayUse(du)
-                        if (du) setMoreRooms([])
+                        if (du) {
+                          setForm((f) => ({ ...f, discountDraft: null }))
+                          setMoreRooms([])
+                        }
                       }}
                       className={
                         "rounded-md px-3 py-1.5 font-medium " +
@@ -1509,9 +1602,9 @@ export function BookingDialog(props: {
                       {du ? t("Day use") : t("Overnight")}
                     </button>
                   ))}
-                </div>
+                </div>}
 
-                <div className={"grid grid-cols-2 gap-3 " + (dayUse ? "sm:grid-cols-4" : "sm:grid-cols-5")}>
+                <div className={"grid grid-cols-2 gap-3 " + (dayUse ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
                   <Field label={t("Check-in")}>
                     <input
                       type="date"
@@ -1537,22 +1630,20 @@ export function BookingDialog(props: {
                     <div className="col-span-2 min-w-0 sm:col-span-3">
                       <Field label={t("Time slot")}>
                         <div className="flex min-w-0 items-center gap-1">
-                          <input
-                            type="time"
+                          <TimeSelect
                             aria-label={t("From")}
                             className={inputCls + " min-w-0 flex-1 px-2"}
                             value={slot.from}
-                            onChange={(e) => setSlot((x) => ({ ...x, from: e.target.value }))}
+                            onChange={(v) => setSlot((x) => ({ ...x, from: v }))}
                           />
                           <span className="shrink-0 text-zinc-400" aria-hidden>
                             -
                           </span>
-                          <input
-                            type="time"
+                          <TimeSelect
                             aria-label={t("To")}
                             className={inputCls + " min-w-0 flex-1 px-2"}
                             value={slot.to}
-                            onChange={(e) => setSlot((x) => ({ ...x, to: e.target.value }))}
+                            onChange={(v) => setSlot((x) => ({ ...x, to: v }))}
                           />
                         </div>
                         {badSlot && (
@@ -1589,47 +1680,34 @@ export function BookingDialog(props: {
                         )}
                       </Field>
                       <Field label={t("Nights")}>
-                        <input
-                          type="number"
+                        <CountInput
                           min={1}
-                          className={inputCls}
+                          inputClassName={inputCls}
                           value={form.nights}
-                          onChange={(e) => {
+                          onChange={(n) => {
                             setOutDraft(null)
-                            set("nights", Math.max(1, Number(e.target.value)))
+                            set("nights", n)
                           }}
                         />
                       </Field>
                     </>
                   )}
                   <Field label={t("Adults")}>
-                    <input
-                      type="number"
+                    <CountInput
                       min={1}
-                      max={adultsCap || undefined}
-                      className={inputCls}
+                      max={adultsCap}
+                      inputClassName={inputCls}
                       value={form.adults}
-                      onChange={(e) =>
-                        set(
-                          "adults",
-                          clampGuests(Number(e.target.value), 1, adultsCap),
-                        )
-                      }
+                      onChange={(n) => set("adults", n)}
                     />
                   </Field>
                   <Field label={t("Children")}>
-                    <input
-                      type="number"
+                    <CountInput
                       min={0}
-                      max={childrenCap || undefined}
-                      className={inputCls}
+                      max={childrenCap}
+                      inputClassName={inputCls}
                       value={form.children}
-                      onChange={(e) =>
-                        set(
-                          "children",
-                          clampGuests(Number(e.target.value), 0, childrenCap),
-                        )
-                      }
+                      onChange={(n) => set("children", n)}
                     />
                   </Field>
                 </div>
@@ -1637,19 +1715,17 @@ export function BookingDialog(props: {
                 {!dayUse && !walkIn && (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <Field label={t("Arrival time")}>
-                      <input
-                        type="time"
+                      <TimeSelect
                         className={inputCls}
                         value={stayIn}
-                        onChange={(e) => setStayTimes((x) => ({ ...x, from: e.target.value }))}
+                        onChange={(v) => setStayTimes((x) => ({ ...x, from: v }))}
                       />
                     </Field>
                     <Field label={t("Departure time")}>
-                      <input
-                        type="time"
+                      <TimeSelect
                         className={inputCls}
                         value={stayOut}
-                        onChange={(e) => setStayTimes((x) => ({ ...x, to: e.target.value }))}
+                        onChange={(v) => setStayTimes((x) => ({ ...x, to: v }))}
                       />
                     </Field>
                     <p className="col-span-2 self-end pb-2 text-xs text-zinc-500">
@@ -1681,6 +1757,19 @@ export function BookingDialog(props: {
                   </div>
                 ) : null}
 
+                {options?.property.has_levy ? (
+                  <label className="flex items-center gap-2 text-sm text-zinc-700">
+                    <input
+                      type="checkbox"
+                      checked={form.levy_exempt}
+                      onChange={(e) => setForm((f) => ({ ...f, levy_exempt: e.target.checked }))}
+                    />
+                    {t("Exempt this stay from the {levy}", {
+                      levy: options.property.room_levy_label,
+                    })}
+                  </label>
+                ) : null}
+
                 {selectedRt && extraBeds > 0 && (
                   <div
                     className={
@@ -1701,18 +1790,12 @@ export function BookingDialog(props: {
                         <span className="mb-1 block text-xs font-medium">
                           {t("Extra guests")}
                         </span>
-                        <input
-                          type="number"
+                        <CountInput
                           min={0}
                           max={extraBeds}
-                          className={inputCls}
+                          inputClassName={inputCls}
                           value={form.over_capacity_guests}
-                          onChange={(e) =>
-                            set(
-                              "over_capacity_guests",
-                              clampGuests(Number(e.target.value), 0, extraBeds),
-                            )
-                          }
+                          onChange={(n) => set("over_capacity_guests", n)}
                         />
                       </label>
                       {form.over_capacity_guests > 0 && (
@@ -1761,11 +1844,11 @@ export function BookingDialog(props: {
                       ))}
                     </select>
                   </Field>
-                  {(options?.rate_plans.length ?? 0) > 0 && (
+                  {plans.length > 0 && (
                     <Field label={t("Rate plan")}>
                       <select
                         className={inputCls}
-                        value={form.rate_plan}
+                        value={ratePlan ?? ""}
                         onChange={(e) => set("rate_plan", e.target.value)}
                       >
                         <option value="">
@@ -1773,7 +1856,7 @@ export function BookingDialog(props: {
                             ? `${t("Company rate")}: ${companyPlan.rate_plan_name}`
                             : t("Standard rate (no plan)")}
                         </option>
-                        {options?.rate_plans.map((rp) => (
+                        {plans.map((rp) => (
                           <option key={rp.name} value={rp.name}>
                             {rp.rate_plan_name}
                             {rp.code ? ` (${rp.code})` : ""}
@@ -1782,7 +1865,7 @@ export function BookingDialog(props: {
                       </select>
                     </Field>
                   )}
-                  <Field label={t("Voucher")}>
+                  {customPricesAllowed && <Field label={t("Voucher")}>
                     <input
                       className={inputCls}
                       value={form.voucher_code}
@@ -1791,10 +1874,21 @@ export function BookingDialog(props: {
                       }
                       placeholder={t("Optional code")}
                     />
-                  </Field>
+                  </Field>}
                 </div>
 
-                {form.room_type && (
+                {discountNotice && (
+                  <p className="text-sm text-zinc-500">
+                    {discountNotice === "ineligible"
+                      ? t("Reception discount applies only to eligible hotel rooms or private majlis bookings.")
+                      : t("Reception discount is not available for this account.")}
+                  </p>
+                )}
+                {discount && (
+                  <ReceptionDiscount discount={discount} draft={form.discountDraft} daily={dayUse}
+                    onChange={(amount) => setForm((old) => ({ ...old, discountDraft: amount }))} />
+                )}
+                {customPricesAllowed && form.room_type && (
                   <RateOptions
                     roomType={form.room_type}
                     checkIn={form.check_in_date}
@@ -1902,6 +1996,7 @@ export function BookingDialog(props: {
                   const rt = options?.room_types.find(
                     (o) => o.name === r.room_type,
                   )
+                  const extraDiscount = receptionDiscount(policy, r.room_type, r.discountDraft)
                   return (
                   <div
                     key={i}
@@ -1916,7 +2011,7 @@ export function BookingDialog(props: {
                       onChange={(e) =>
                         setMoreRooms((rs) =>
                           rs.map((x, j) =>
-                            j === i ? { ...x, room_type: e.target.value } : x,
+                            j === i ? { ...x, room_type: e.target.value, discountDraft: null } : x,
                           ),
                         )
                       }
@@ -1924,6 +2019,7 @@ export function BookingDialog(props: {
                       {options?.room_types.map((rt) => (
                         <option key={rt.name} value={rt.name}>
                           {rt.room_type_name}
+                          {saleSuffix(rt.name)}
                         </option>
                       ))}
                     </select>
@@ -1968,26 +2064,16 @@ export function BookingDialog(props: {
                         }
                       />
                     )}
-                    <input
-                      type="number"
+                    <CountInput
                       min={1}
-                      max={sleeps(rt, "adults") || undefined}
+                      max={sleeps(rt, "adults")}
                       aria-label={translate("Room {v0} adults", { v0: String(i + 2) })}
-                      className={`${inputCls} !w-16`}
+                      className="!w-32 shrink-0"
+                      inputClassName={inputCls}
                       value={r.adults}
-                      onChange={(e) =>
+                      onChange={(n) =>
                         setMoreRooms((rs) =>
-                          rs.map((x, j) =>
-                            j === i
-                              ? {
-                                  ...x,
-                                  adults: clampGuests(
-                                    Number(e.target.value), 1,
-                                    sleeps(rt, "adults"),
-                                  ),
-                                }
-                              : x,
-                          ),
+                          rs.map((x, j) => (j === i ? { ...x, adults: n } : x)),
                         )
                       }
                     />
@@ -2020,6 +2106,11 @@ export function BookingDialog(props: {
                     >
                       <Trash2 className="size-4" aria-hidden />
                     </button>
+                    {extraDiscount && (
+                      <ReceptionDiscount discount={extraDiscount} draft={r.discountDraft}
+                        onChange={(amount) => setMoreRooms((rows) => rows.map((row, j) =>
+                          j === i ? { ...row, discountDraft: amount } : row))} />
+                    )}
                     {canSetPrice && r.room_type && !badDate && (
                       <div className="w-full">
                         <button
@@ -2150,7 +2241,7 @@ export function BookingDialog(props: {
                           onChange={(e) => setVia({ ...via, ref: e.target.value })}
                         />
                       </Field>
-                      <Field
+                      {customPricesAllowed && <Field
                         label={
                           moreRooms.length > 0
                             ? translate("Sold for, all rooms (incl. tax)")
@@ -2164,7 +2255,7 @@ export function BookingDialog(props: {
                           value={via.total}
                           onChange={(e) => setVia({ ...via, total: e.target.value })}
                         />
-                      </Field>
+                      </Field>}
                       <Field label={translate("Commission %")}>
                         <input
                           className={inputCls}
@@ -2266,7 +2357,7 @@ export function BookingDialog(props: {
                                     }
                                   >
                                     {x.experience_name} · {cur()}
-                                    {inr(x.price)}
+                                    {inr((form.levy_exempt ? x.exempt_gross : x.levy_gross) ?? x.price)}
                                   </button>
                                 )
                               })}
@@ -2544,12 +2635,27 @@ export function BookingDialog(props: {
                         </span>
                       </div>
                     )}
+                    {!!quote.reception_discount?.total && (
+                      <div className="flex justify-between gap-3 text-sm text-emerald-700">
+                        <span>{t("Reception discount included in the room price")}</span>
+                        <span className="shrink-0 tabular-nums">{cur()}{inr(quote.reception_discount.total)}</span>
+                      </div>
+                    )}
                     {quote.long_stay && (
                       <div className="flex justify-between font-medium text-emerald-700">
                         <span>{t("Long stay {pct}% off (in the room price)", { pct: String(quote.long_stay.percent) })}</span>
                         <span className="tabular-nums">
                           −{cur()}
                           {inr(quote.long_stay.amount)}
+                        </span>
+                      </div>
+                    )}
+                    {quote.levy_on_extras && (
+                      <div className="flex justify-between text-zinc-600">
+                        <span>{quote.levy_label}</span>
+                        <span className="tabular-nums">
+                          {cur()}
+                          {inr((quote.room_levy ?? 0) + (quote.extras_levy ?? 0))}
                         </span>
                       </div>
                     )}
@@ -2693,7 +2799,7 @@ export function BookingDialog(props: {
                 <>
                 <Button
                   className="w-full justify-center py-2.5 text-base"
-                  disabled={busy || !form.guest_name || !quote || badDate || pastCheckIn || badPhone || badSlot || outDraft !== null || blacklistBlocked || creditBlocked || extraNeedsReason}
+                  disabled={pricingPending || busy || !form.guest_name || !quote || badDate || pastCheckIn || badPhone || badSlot || outDraft !== null || blacklistBlocked || creditBlocked || extraNeedsReason}
                   onClick={() => submit()}
                 >
                   {busy ? t("Booking…") : t("Confirm booking")}
@@ -2709,7 +2815,7 @@ export function BookingDialog(props: {
                   <Button
                     variant="outline"
                     className="justify-center"
-                    disabled={busy || !form.guest_name || badDate || pastCheckIn || badPhone || badSlot || outDraft !== null || blacklistBlocked || extraNeedsReason}
+                    disabled={!options || hasInvalidDiscount || busy || !form.guest_name || badDate || pastCheckIn || badPhone || badSlot || outDraft !== null || blacklistBlocked || extraNeedsReason}
                     onClick={() => submit(true)}
                     title={t("Park this stay with no room; promote when inventory frees")}
                   >
