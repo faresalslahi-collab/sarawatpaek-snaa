@@ -124,7 +124,7 @@ registration card to print.
 | Step | What you do | Required by default |
 | --- | --- | --- |
 | **Guest and IDs** | Check the name and phone, then the ID for the guest and everyone staying. You get one card per person on the booking (adults plus children): take each person's **Photo**, an **ID picture**, and the ID details, or press **Scan ID** to fill them from a scanner. Every adult needs an ID; a child only where your country's register asks for it. If the guest checked in online you see **Done online**: check what they sent against the person. | Yes |
-| **Who pays** | Pick who pays: the OTA (already paid, or guest pays here), the guest, the company, or the group. You see the stay total, what is paid and what is left. | Yes |
+| **Who pays** | Pick who pays: the OTA (already paid, or guest pays here), the guest, the company, or the group. You see the stay total, what is paid and what is left. When the OTA already collected the room and the booking has no company, Kamra offers the OTA's company account: pick it, or open it in one click. See [OTA collected the room](#ota-collected-the-room). | Yes |
 | **Room** | Keep the assigned room, or pick a free room of the booked type. Clean rooms come first. **Upgrade or another type** shows the new price before you confirm. | Always |
 | **Deposit and advance** | Take the security deposit, or waive it with a reason, and any advance still owed. Shown only when your property asks for a deposit or the booking owes an advance. | Yes |
 | **Registration card** | Open the card to show or print. The guest signs on the screen, or on the printed card. | Yes in India, optional elsewhere |
@@ -136,6 +136,34 @@ registration card to print.
 Kamra records who did each step and when. The booking shows who assigned
 the room, who gave the keys and who checked the guest in, and every step
 is in the **Activity Log**.
+
+### OTA collected the room
+
+When the booking says the OTA prepaid it and has no company, the **Who pays**
+step offers the OTA's company account, so the room is settled with the OTA
+and the guest pays only the extras.
+
+- **The account exists:** it is already picked, matched on the OTA's name
+  whatever the letter case. Press **Bill the room to this account**, or pick
+  another account from the list, then confirm with **Yes, bill the room**.
+  The list holds the accounts you are allowed to see.
+- **There is no account yet:** press **Open an account for the OTA and bill
+  the room to it**. Kamra opens a company account on credit with no billing
+  rules, and your next booking from that OTA finds it. Only Finance and a
+  Hotel Admin can open accounts; Front Desk can pick one that exists.
+- **Skip it** and nothing changes: the room stays on the guest's bill, as
+  before. **Change company** on the bill still works later.
+- **Credit control blocks the account** (the property is set to **Block** and
+  the account is overdue, over its limit or restricted): nothing is billed,
+  and the screen says why. Carry on with the check-in and take no money for
+  the room. Finance or a Hotel Admin can bill it to the account later with
+  **Change company** on the bill, giving a reason.
+
+Once the room is billed, **Who pays** reads **Company pays**, the guest
+sees only the extras, and check-out gives two invoices: the extras to the
+guest and the room to the OTA's account. The OTA's payout is then recorded
+on that account under **Finance → Receivables**. For a guest who pays the
+OTA's price at the desk, keep **OTA booking, guest pays here**.
 
 ### Choose which steps are required
 
@@ -231,6 +259,27 @@ the screen tells you why. If you close the check-in steps before the end,
 the booking stays booked with its room: click **Finish check-in**, or check
 the guest in from **Today**.
 
+## Check in and out automatically
+
+For rentals without a reception, turn on **Check in arrivals automatically**
+in Settings → Stay policies → Check-in & check-out (off by default).
+
+- A Confirmed stay that has a room is checked in on its arrival date as soon
+  as the property's check-in time has passed (on the property's own clock).
+  A stay without a room is left as it is.
+- A missing ID, registration card or payment does not block it. They stay
+  open on the stay as check-in steps to finish later.
+- The night audit does not mark No Shows for this property. Mark the few
+  guests who never came with **No Show** on the stay; the dates go back on
+  sale from then on.
+- Each automatic check-in is written to the activity log as done by the
+  system, with the reason "automatic check-in".
+
+**Check out departures automatically** does the same on the departure date
+after the check-out time. A stay that still owes money (or is owed a refund,
+or has an open bill) is not checked out: it stays in house, a note is added to
+the activity log, and staff settle it.
+
 ## Send the self check-in link
 
 Guests can fill in their registration before they arrive: ID type and
@@ -303,7 +352,11 @@ goes to the folio.
 3. Moving to another room type, choose the price under **Rate**:
    - **New room's rate**: the stay is priced as the new type.
    - **Keep current price**: the guest keeps the rate they booked, for
-     example for a free upgrade.
+     example for a free upgrade. If the dates or the meal plan change later,
+     the nights already booked keep that room rate and added nights are priced
+     as the new type. A change to the guests, rate plan or extra beds prices
+     the stay again, as does any change to a stay with a voucher, an amount
+     rate plan or a holiday package.
    - **Enter a rate**: type a nightly rate agreed with the guest. Only
      Revenue Manager and Hotel Admin see this option.
 
@@ -481,7 +534,10 @@ happens to those nights:
   reason.
 - **Credit the difference**: when the new rate is lower, Kamra posts a
   **Rate Adjustment** credit for each charged night, dated today, on the
-  folio the night went to. The credit is taxed at the night's original
+  folio the night went to, and credits a room levy that is a percentage of
+  the rate on a **Room Levy** line, at the percentage it was charged at (a
+  levy split between folios is credited on each in proportion).
+  The credit is taxed at the night's original
   rate, even when the lower rate would fall in a lower tax slab: it
   corrects the original supply. A higher rate is never added to a charged
   night. Rate adjustments count as room revenue (ADR, RevPAR, flash) but
@@ -495,6 +551,7 @@ happens to those nights:
 | Setting | Where | Default | What it does |
 | --- | --- | --- | --- |
 | Check-in time / Check-out time | Settings → Stay policies | 14:00 / 11:00 | Printed on the GRC and the online check-in page. |
+| Check in arrivals automatically / Check out departures automatically | Settings → Stay policies → Check-in & check-out | Off | See [Check in and out automatically](#check-in-and-out-automatically). With check-in on, the night audit marks no No Shows. |
 | Send pre-check-in links automatically | Settings → Front Desk → Arrivals | Off | Sends the self check-in link to upcoming arrivals each morning. |
 | Send links this far ahead | Settings → Front Desk → Arrivals | 2 days | How far ahead of arrival the automatic link goes out. |
 | Require pre-check-in before access details | Settings → Front Desk → Arrivals | Off | Holds back the **Access instructions** (door codes, Wi-Fi) until the guest has checked in online. |

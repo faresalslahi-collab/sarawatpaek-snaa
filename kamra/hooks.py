@@ -54,6 +54,9 @@ scheduler_events = {
 			# group blocks past their cutoff give unpicked rooms back to sale
 			"kamra.group_blocks.release_expired_blocks",
 			"kamra.no_show.release_non_guaranteed_arrivals",
+			# properties that check arrivals in / departures out by themselves
+			# (off unless a property turns it on)
+			"kamra.auto_stay.run_auto_stays",
 			# day-use past planned ETD → front-desk bell once per stay
 			"kamra.day_use.alert_overdue_day_use",
 		],
@@ -63,6 +66,8 @@ scheduler_events = {
 		# 04:15 - wipe the public demo so it cannot be used as a live PMS
 		# (no-op unless kamra_demo_mode is on and the site is a playground)
 		"15 4 * * *": ["kamra.scripts.reset_demo.scheduled"],
+		# 03:20 - Rate calendar prices of nights long past
+		"20 3 * * *": ["kamra.rates.expire_past_night_prices"],
 		# 03:30 - storage limitation (DPDP s.8(7)): erase guests idle past
 		# their property's retention period
 		"30 3 * * *": ["kamra.privacy.apply_retention",
@@ -88,6 +93,8 @@ scheduler_events = {
 		# every minute - outbound webhook retries that are due (backoff), and
 		# the ARI outbox: what waited for its batch window, pause or retry
 		"* * * * *": ["kamra.webhooks.retry_due", "kamra.channel_ari.enqueue_ari_flushes"],
+		# every 5 min - unacknowledged OTA bookings, in case a webhook was lost
+		"*/5 * * * *": ["kamra.channel_manager.pull_all_bookings"],
 		# 06:20 - the ARI outbox's nightly sweep: only differences (the day
 		# entering the 500-day horizon, what a trigger missed); never a full
 		# sync on a timer
@@ -121,6 +128,7 @@ kamra_localization = {
 	"Nicaragua": "kamra.localization.nicaragua",
 	"Germany": "kamra.localization.germany",
 	"Philippines": "kamra.localization.philippines",
+	"China": "kamra.localization.china",
 }
 
 # Served single-page app
@@ -285,7 +293,7 @@ _PROPERTY_SCOPED = (
 	"Laundry Order", "Laundry Rate", "Lost And Found Item", "MCP OAuth Grant",
 	"Meal Plan", "Menu Item", "Menu Modifier Group", "Menu Modifier Option", "Night Audit Log", "Night Audit Run", "Outbound Webhook",
 	"Outbound Webhook Delivery", "Payment Gateway Settings",
-	"Petty Cash Voucher", "POS Order", "POS Outlet", "POS Table Reservation",
+	"Petty Cash Voucher", "POS Order", "POS Outlet", "POS Refund", "POS Table Reservation",
 	"Print Job",
 	"Proforma Folio", "Property Setting", "Rate Guardrail", "Rate Plan", "Rate Restriction",
 	"Recreation Booking", "Recreation Customer", "Recreation Facility",

@@ -5,7 +5,7 @@ outline: 2
 # REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **562 endpoints**, generated from the source
+the UI and the AI use. **593 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -104,7 +104,10 @@ Set the nightly rate for a room type over a date range - bounded by
 the owner's Rate Guardrails (PRD FR-30). This is the Revenue Agent's
 write tool: it can never price outside the rails.
 
-Guardrails still clamp the rate; the change is recorded in the action log.
+Upserts the active Absolute Season this tool wrote earlier for the exact
+same (property, room_type, start_date, end_date, canonical days_of_week) so
+repeated adjustments do not accumulate duplicate rules. A season made by
+hand on the same dates is left as it is.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -204,6 +207,8 @@ same key returns the first result instead of posting again.
 | `reference` | no | `None` |
 | `pin` | no | `None` |
 | `idempotency_key` | no | `None` |
+| `card_network` | no | `None` |
+| `card_last4` | no | `None` |
 
 ### `kamra.api.deposit_payment_link`
 
@@ -503,6 +508,9 @@ the floor can't touch discounts, allowances or room charges.
 Create a guest-request ticket. This is also the agent tool for
 'guest wants towels / AC is broken' - PRD FR-42.
 
+rooms: more rooms with the same problem (a floor's Wi-Fi, say). Each
+room gets its own ticket, all linked to the first one.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `property` | yes |  |
@@ -514,6 +522,7 @@ Create a guest-request ticket. This is also the agent tool for
 | `guest` | no | `None` |
 | `description` | no | `None` |
 | `source` | no | `'Manual'` |
+| `rooms` | no | `None` |
 
 ### `kamra.api.tickets_list`
 
@@ -558,6 +567,7 @@ Folio for a reservation - opens one if the guest is checked in.
 | `posting_date` | no | `None` |
 | `is_alcohol` | no | `0` |
 | `reservation` | no | `None` |
+| `levy` | no | `None` |
 
 ### `kamra.api.add_folio_payment`
 
@@ -575,6 +585,10 @@ home amount and keeps the foreign amount and rate on the row.
 A retry with the same idempotency_key returns the folio without
 posting again.
 
+card_network / card_last4: for a Card payment, the network from the card
+machine slip (Visa, RuPay, ...) and optionally the last 4 digits. Kept on
+the payment and the till entry so collections can be split by network.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `folio` | yes |  |
@@ -585,16 +599,18 @@ posting again.
 | `kind` | no | `'Payment'` |
 | `currency` | no | `None` |
 | `idempotency_key` | no | `None` |
+| `card_network` | no | `None` |
+| `card_last4` | no | `None` |
 
 ### `kamra.api.add_folio_payments`
 
-**POST** · roles: `Finance`, `Front Desk`, `Kamra Agent`
+**POST** · permission: `Folio: bill` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`
 
 Record several payments in one request: one guest settling a bill
 part by cash, part by card, part by UPI.
 
 `payments` is a list of {folio, mode, amount, reference?, kind?,
-idempotency_key?}. Each row is posted exactly as add_folio_payment
+idempotency_key?, card_network?, card_last4?}. Each row is posted exactly as add_folio_payment
 posts it (till, ledger, activity log), and all rows share one
 transaction, so if any row is refused none is kept and the folio is
 never left half-paid. Returns the folios touched and how many rows
@@ -616,7 +632,9 @@ row so every balance still sums exactly; a reason is mandatory.
 payment_row refunds against one payment line: mode defaults to that
 payment's mode (pass Cash to give cash back instead) and amount to what
 is left of it. A retry with the same idempotency_key returns the first
-refund instead of paying out twice.
+refund instead of paying out twice. A Cash refund above the cashier's
+limit (Cashier.max_cash_refund) needs a supervisor: one signed in, or one
+who approves on the spot (supervisor + supervisor_pin).
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -629,6 +647,7 @@ refund instead of paying out twice.
 | `supervisor_pin` | no | `None` |
 | `payment_row` | no | `None` |
 | `idempotency_key` | no | `None` |
+| `supervisor` | no | `None` |
 
 ### `kamra.api.set_actual_times`
 
@@ -702,6 +721,7 @@ unruled lands on the guest. The agent-facing way to post charges.
 | `amount` | yes |  |
 | `gst_rate` | no | `0` |
 | `is_alcohol` | no | `0` |
+| `levy` | no | `None` |
 
 ### `kamra.api.set_billing_rules`
 
@@ -955,6 +975,8 @@ house: the reply warns, and their later charges open a new group bill.
 | `reference` | no | `None` |
 | `pin` | no | `None` |
 | `credit_override_reason` | no | `None` |
+| `card_network` | no | `None` |
+| `card_last4` | no | `None` |
 
 ### `kamra.api.close_folio`
 
@@ -1230,6 +1252,42 @@ lines and totals.
 | `source` | yes |  |
 | `target` | yes |  |
 
+### `kamra.api.change_booking_guest`
+
+**POST** · permission: `Reservation: handle_stays` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`
+
+A different person turns up for a booking made under someone else's
+name or number: move the booking to them, before check-in.
+
+Pass `guest` (an existing profile) or `guest_name` + `phone` (a new
+person). A new name and phone that match an existing profile reuse it, as
+a booking does; otherwise a new profile is made. (A typed number that is
+blacklisted is refused, without naming the profile to someone who may not
+see it; a Hotel Admin's reason books the name typed.) The booking, and its own
+folio, deposits, tickets and orders, now name the new guest and nothing
+else changes: the old profile and its other stays are untouched, folio
+lines and totals stay, the ID documents and photos stay with the old
+profile, and WhatsApp messages already sent stay with the person they went
+to. A pre-check-in link or form the old guest already used is cleared, and
+so is the ID scan they uploaded for this booking (the file is deleted), so
+their link stops working and the new guest starts again. People they listed
+in online check-in are removed from the stay, unless the desk has since
+confirmed one (an age, an ID scan or a photo).
+
+Refused once the guest has checked in, checked out or the booking is
+cancelled, and for a blacklisted guest unless a Hotel Admin gives a
+reason (`blacklist_override_reason`). The change is commented on the
+booking and logged.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `guest` | no | `None` |
+| `guest_name` | no | `None` |
+| `phone` | no | `None` |
+| `reason` | no | `None` |
+| `blacklist_override_reason` | no | `None` |
+
 ### `kamra.api.anonymize_guest`
 
 **GET/POST** · permission: `Guest: configure` · default roles: `System Manager`, `Hotel Admin`
@@ -1424,10 +1482,22 @@ lists hard blockers and pending backfill. Records who checked the guest
 in and when; a connected door-lock system then makes the keys recorded
 in the Keys step.
 
+A stay booked to arrive after today is refused (EarlyArrival) unless
+early_arrival=1: the arrival then moves to today, the nights it was
+booked for keep their booked rate and the extra nights take today's
+price. A stay with a voucher, an Amount or Absolute rate plan, or a
+holiday package is re-quoted for all nights. Call amend_stay_preview
+with early_arrival=1 first and pass confirm_price=1 when the total
+changes. A fixed price stay (an OTA total, a hand-set amount) keeps that
+price and adds the extra nights at today's price. One with no nightly
+rates of its own, or a day-use stay, cannot arrive early here.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `reservation` | yes |  |
 | `room` | no | `None` |
+| `early_arrival` | no | `0` |
+| `confirm_price` | no | `0` |
 
 ### `kamra.api.walk_in`
 
@@ -1452,7 +1522,9 @@ booking, not a walk-in.
 An OTA guest who books and arrives the same day is a walk-in booked
 via that site: booked_via / ota_ref / ota_total / ota_commission_pct
 work as in create_booking (the stay's source is then OTA). night_prices
-books nights at the desk's own prices, as in create_booking.
+books nights at the desk's own prices, as in create_booking, and so do
+the extra guests by arrangement (over_capacity_*), pets and an exempt
+stay (levy_exempt): the stay saved is the one the desk was quoted.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -1477,6 +1549,8 @@ books nights at the desk's own prices, as in create_booking.
 | `payment_reference` | no | `None` |
 | `pin` | no | `None` |
 | `idempotency_key` | no | `None` |
+| `payment_card_network` | no | `None` |
+| `payment_card_last4` | no | `None` |
 | `check_in_time` | no | `None` |
 | `check_out_time` | no | `None` |
 | `blacklist_override_reason` | no | `None` |
@@ -1487,6 +1561,11 @@ books nights at the desk's own prices, as in create_booking.
 | `ota_total` | no | `0` |
 | `ota_commission_pct` | no | `None` |
 | `night_prices` | no | `None` |
+| `over_capacity_reason` | no | `None` |
+| `over_capacity_guests` | no | `0` |
+| `over_capacity_charge` | no | `0` |
+| `pets` | no | `0` |
+| `levy_exempt` | no | `0` |
 
 ### `kamra.api.upload_occupant_id`
 
@@ -1537,6 +1616,10 @@ Cancel a booking, applying the property's cancellation policy:
 free outside the window, else the configured fee lands on the folio.
 Issues a cancellation number the guest can hold on to. Pass
 waive_fee=1 to cancel graciously (logged).
+
+A Held or Pending Payment booking (the advance was never paid) is
+released at no fee, so the room goes back on sale at once instead of
+waiting for the hold to expire.
 
 The cancellation is recorded in the action log.
 
@@ -1624,6 +1707,11 @@ after the property's credit control: a warning comes back in
 Hotel Admin passes `credit_override_reason` (logged). Agents can't
 override.
 
+The last room of a group in house is refused while the group bill has a
+balance: collect it on the group bill (a company with credit has it moved
+to the city ledger). A Hotel Admin can let the group leave by passing
+`group_bill_override_reason` (logged). Agents can't override.
+
 Leaving before the booked date: pass `early_reason` and the stay is
 first shortened to today with the property's early-departure charge
 (early_departure, below). Without it, a property whose charge is not
@@ -1636,6 +1724,7 @@ under "All Nights" every booked night is billed as before.
 | `credit_override_reason` | no | `None` |
 | `early_reason` | no | `None` |
 | `early_fee` | no | `None` |
+| `group_bill_override_reason` | no | `None` |
 
 ### `kamra.api.early_departure`
 
@@ -1815,7 +1904,10 @@ that type only and beats the property-wide row at the same threshold.
 
 | Param | Required | Default |
 | --- | --- | --- |
-| `name` | yes |  |
+| `name` | no | `None` |
+| `property` | no | `None` |
+| `occupancy_from` | no | `None` |
+| `room_type` | no | `None` |
 
 ### `kamra.api.tape_chart_hourly`
 
@@ -1857,8 +1949,9 @@ unless confirm_price=1 when it changes the bill. A same-type move keeps
 the locked nightly rates; a manually-priced booking keeps its amount.
 
 rate_mode: "destination" (the new type's rate, above), "source" (keep
-what the guest pays now) or "custom" (agreed_rate per night; Revenue
-Manager / admins only).
+what the guest pays now; later changes of dates or meals keep the room
+price of the nights already booked, and added nights take the new type's
+rate) or "custom" (agreed_rate per night; Revenue Manager / admins only).
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -1868,6 +1961,63 @@ Manager / admins only).
 | `confirm_price` | no | `0` |
 | `rate_mode` | no | `'destination'` |
 | `agreed_rate` | no | `None` |
+
+### `kamra.api.stay_rates`
+
+**GET/POST** · permission: `Reservation: view_stays` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Revenue Manager`, `Kamra Agent`
+
+The nights of a booking for the desk's price box on the reservation
+page: what the guest pays for each night now (`price`, tax and the levy
+inside when the property's rates include them), the rate card's price for
+that date today (`rate`), whether the night is already on the bill
+(`posted`: its price is closed) and whether the desk typed it (`hand_set`).
+`editable` is false, with `why_not`, when something else sets the
+booking's price; `can_set` says whether the caller may change it (a
+Revenue Manager or Hotel Admin, as on a new booking). Not an agent tool.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+
+### `kamra.api.stay_prices_preview`
+
+**GET/POST** · permission: `Reservation: plan_stays` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Revenue Manager`, `Kamra Agent`
+
+What new nightly prices ([{date, price}], the nights to change) would do
+to a booking's bill, before anything changes: the current and new totals
+and the new nightly rates, priced by the same code the save runs, plus
+what the guest has paid so far (`paid`) and what they will still owe after
+the change (`new_balance`, below zero when they are in credit; for an
+in-house guest it is the guest folio's balance at check-out, extras
+included, and null when that cannot be worked out). Nights not listed keep
+their rate. set_stay_prices wants the new total back as expected_total. A
+Revenue Manager or Hotel Admin only. Not an agent tool.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `night_prices` | no | `None` |
+
+### `kamra.api.set_stay_prices`
+
+**GET/POST** · permission: `Reservation: plan_stays` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Revenue Manager`, `Kamra Agent`
+
+Change the price of some nights of a confirmed or in-house booking
+([{date, price}], tax included when the property's rates include tax, as
+in create_booking). The nights listed take the typed price; every other
+night keeps the rate it was booked at. A night already on the bill cannot
+be changed here. The change is logged and commented on the booking. Call
+stay_prices_preview first, show the new total, and pass it as
+expected_total: the save is refused when the new total is not the one that
+was shown (someone else changed the booking in between), and a change in
+the total without it is refused too. A Revenue Manager or Hotel Admin
+only. Not an agent tool.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `night_prices` | no | `None` |
+| `expected_total` | no | `None` |
 
 ### `kamra.api.room_move_preview`
 
@@ -1913,11 +2063,15 @@ rate-change policy does to nights already on the folio: kept at their
 charged rate (kept_difference is what the desk may give back as an
 allowance) or credited (credit_total, posted by Kamra).
 
+early_arrival=1 previews check_in(early_arrival=1) instead: the arrival
+moves to today and the passed dates are not used.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `reservation` | yes |  |
 | `check_in_date` | yes |  |
 | `check_out_date` | yes |  |
+| `early_arrival` | no | `0` |
 
 ### `kamra.api.amend_stay`
 
@@ -1926,12 +2080,13 @@ allowance) or credited (credit_total, posted by Kamra).
 Extend / shorten a stay; the overlap guard validates the new window.
 
 An auto-priced stay is re-quoted for its new dates and its nightly
-rates re-locked. That changes what the guest pays, so call
-amend_stay_preview first, show the new price, and pass confirm_price=1;
-without it a change in the total is refused. A manually-priced stay
-keeps its amount. Nights already charged are never re-priced in place:
-the property's rate-change policy keeps them or credits them
-(Reservation.hold_charged_nights).
+rates re-locked. A stay priced as a whole (an OTA total, a typed amount)
+keeps that price: a night it gains is added at that day's rate and a
+night it gives up comes off. Either way that changes what the guest pays,
+so call amend_stay_preview first, show the new price, and pass
+confirm_price=1; without it a change in the total is refused. Nights
+already charged are never re-priced in place: the property's rate-change
+policy keeps them or credits them (Reservation.hold_charged_nights).
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -1939,6 +2094,26 @@ the property's rate-change policy keeps them or credits them
 | `check_in_date` | yes |  |
 | `check_out_date` | yes |  |
 | `confirm_price` | no | `0` |
+
+### `kamra.api.set_levy_exempt`
+
+**POST** · permission: `Reservation: handle_stays` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`
+
+Mark an existing stay exempt from the room levy (city tax), or lift it,
+after booking. The stay is re-quoted without / with the levy, and the levy
+lines already on the bill follow: marking it exempt voids each posted levy
+line (a reversal line with the reason, as any void), lifting it posts the
+levy on the nights billed without it. A reason is required and goes on
+the record. Voiding posted lines needs the right to correct charges, and
+is refused when a line sits on an invoiced folio (post an allowance
+there). dry_run=1 only lists the posted lines.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `exempt` | yes |  |
+| `reason` | no | `''` |
+| `dry_run` | no | `0` |
 
 ### `kamra.api.correct_charged_nights`
 
@@ -2018,6 +2193,7 @@ refused.
 | `check_in_time` | no | `None` |
 | `check_out_time` | no | `None` |
 | `night_prices` | no | `None` |
+| `levy_exempt` | no | `0` |
 
 ### `kamra.api.create_booking`
 
@@ -2093,6 +2269,7 @@ total or group block rate with typed nights is refused.
 | `check_out_time` | no | `None` |
 | `blacklist_override_reason` | no | `None` |
 | `pets` | no | `0` |
+| `levy_exempt` | no | `0` |
 | `credit_override_reason` | no | `None` |
 | `booked_via` | no | `None` |
 | `ota_ref` | no | `None` |
@@ -2269,6 +2446,24 @@ accessible=1 keeps only rooms marked Accessible (#536).
 | `group_booking` | no | `None` |
 | `ready_now` | no | `0` |
 | `accessible` | no | `0` |
+
+### `kamra.api.rooms_to_sell`
+
+**GET/POST** · permission: `Reservation: handle_stays` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`
+
+For each room type on sale, how many stays can still be sold for these
+dates by the rules saving a booking applies. Stays with no room number
+count, so a figure can be lower than the rooms available_rooms lists.
+`without_room` is true when no room can be given for the whole stay but a
+booking without a room number would still be accepted. Pass ready_now=1
+for a guest taking the room now.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `check_in_date` | yes |  |
+| `check_out_date` | yes |  |
+| `ready_now` | no | `0` |
 
 ### `kamra.api.room_blocks`
 
@@ -2576,7 +2771,7 @@ can offer one-tap paths to billing and editing. One endpoint, all types.
 
 ### `kamra.api.property_locale`
 
-**GET/POST** · permission: `Property: view_locale` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`, `Night Auditor`, `F&B Manager`
+**GET/POST** · permission: `Property: view_locale` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`, `Night Auditor`, `F&B Manager`, `Kamra Service Account`
 
 Currency, number locale and tax vocabulary for this property, from its
 localization pack. Drives the frontend's money formatting and tax dropdowns
@@ -3011,8 +3206,9 @@ and fire_kot in one call and one save.
 
 **GET/POST** · permission: `POS Order: take_orders` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `F&B Manager`
 
-The kitchen display: fired orders the kitchen still has work on. Scope
-to one outlet (each restaurant's own kitchen) and/or one station.
+The kitchen display: fired orders the kitchen still has work on, and
+those it finished in the last few minutes. Scope to one outlet (each
+restaurant's own kitchen) and/or one station.
 
 Each line carries a `state` the screen renders directly:
   cooking   - fired, still to make
@@ -3022,9 +3218,12 @@ Each line carries a `state` the screen renders directly:
               now, so it stays on the ticket (loudly) until acknowledged
   done      - already prepared; kept for context and to allow a recall
 
-A ticket is on the board while it has cooking, held or cancelled lines.
-Done lines ride along but never hold a ticket open, so "all ready" still
-clears it.
+A ticket is on the board while it has cooking, held or cancelled lines,
+and for 15 minutes after the last line is marked ready, so a wrong tap
+can be undone. Paying a bill, charging it to a room or making it
+complimentary does not take it off: its sent lines stay until ready.
+Unfinished lines of a closed bill drop off 12 hours after they were sent,
+lines never sent do not show on it, and a bill refunded in full leaves.
 
 `fired_at` per line is what the display ages against - a table that sat an
 hour over drinks must not hand the kitchen a ticket that is already red.
@@ -3063,7 +3262,8 @@ has no evidence anyone has seen it - a KOT can print to an empty pass.
 **POST** · permission: `POS Order: take_orders` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `F&B Manager`
 
 Undo a mark-prepared: the line goes back to Fired and reappears on the
-display. A mis-tap on a greasy touchscreen must not be one-way.
+display. A mis-tap on a greasy touchscreen must not be one-way. On a
+closed bill this works while the bill is still on the display.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -3159,7 +3359,8 @@ Order served - moves to Delivered, which posts it to the room folio
 
 Settle a bill at the outlet (walk-ins, takeaway - or a guest who'd
 rather pay now than post to the room). Records the payment mode and
-closes the order without touching any folio. Posts into the open
+closes the order without touching any folio. For a Card payment,
+card_network / card_last4 record the network from the slip. Posts into the open
 cashier session so FO + POS cash reconcile together.
 
 | Param | Required | Default |
@@ -3167,6 +3368,8 @@ cashier session so FO + POS cash reconcile together.
 | `order` | yes |  |
 | `mode` | yes |  |
 | `pin` | no | `None` |
+| `card_network` | no | `None` |
+| `card_last4` | no | `None` |
 
 ### `kamra.pos.change_payment_mode`
 
@@ -3177,7 +3380,8 @@ pressed for Cash). The till keeps its history: a reversing entry for the
 old mode and a new entry for the right one, same till session, with a
 comment on the bill. Only while that till is still open - once it is
 counted and closed, the day's cash is final and a manager must correct it
-from the till screens.
+from the till screens. Changing to Card can carry the card network (and
+last 4) from the slip; the old mode's card details always go with it.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -3185,6 +3389,8 @@ from the till screens.
 | `mode` | yes |  |
 | `reason` | no | `''` |
 | `pin` | no | `None` |
+| `card_network` | no | `None` |
+| `card_last4` | no | `None` |
 
 ### `kamra.pos.mark_nc`
 
@@ -3411,6 +3617,65 @@ times how long it takes to arrive, which proves live updates work.
 | `echo` | no | `0` |
 
 
+## POS refunds (money back on a paid outlet bill)
+
+> Refunds need the approve right, or an approver's user and cashier PIN; AI agents are refused. A repeated idempotency_key pays once.
+
+### `kamra.pos_refunds.refund_options`
+
+**GET/POST** · permission: `POS Order: take_orders` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `F&B Manager`
+
+Everything the refund window needs: whether the bill can be refunded,
+what is left, its lines, the ways money may go back, the reasons, who may
+approve (and whether the caller can, and needs their own PIN to), and the
+refunds so far.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `order` | yes |  |
+
+### `kamra.pos_refunds.refund_quote`
+
+**POST** · permission: `POS Order: take_orders` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `F&B Manager`
+
+What a refund would give back, line by line, before anyone approves it.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `order` | yes |  |
+| `kind` | yes |  |
+| `lines` | no | `None` |
+| `amount` | no | `None` |
+
+### `kamra.pos_refunds.refund_bill`
+
+**POST** · permission: `POS Order: take_orders` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `F&B Manager`
+
+Give money back on a paid bill: the whole of what is left ("whole"),
+chosen items ("items", lines = [{row, qty, back_to_stock}]), or an amount
+("amount"). The screen sends one idempotency_key per attempt, so a retried
+request answers with the refund already made and pays nothing twice. It also
+sends expected_amount, the figure it showed: if what would be recorded
+differs (another refund came in between), nothing is paid. seen_refunded is
+what the window showed as already given back: once that includes the refund
+made for this key, pressing again is refused rather than answered with it.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `order` | yes |  |
+| `kind` | yes |  |
+| `mode` | yes |  |
+| `reason_code` | yes |  |
+| `supervisor` | no | `None` |
+| `supervisor_pin` | no | `None` |
+| `idempotency_key` | no | `None` |
+| `lines` | no | `None` |
+| `amount` | no | `None` |
+| `note` | no | `None` |
+| `expected_amount` | no | `None` |
+| `seen_refunded` | no | `None` |
+
+
 ## Setup checklist (finish setting up a property)
 
 ### `kamra.onboarding.setup_checklist`
@@ -3463,6 +3728,40 @@ rate, and what the voucher would do. Each total is a real quote.
 | `children` | no | `0` |
 | `meal_plan` | no | `None` |
 | `voucher_code` | no | `None` |
+
+### `kamra.rates.set_night_prices`
+
+**POST** · permission: `Rate Plan: set_rates` · default roles: `System Manager`, `Hotel Admin`, `Revenue Manager`, `Kamra Agent`
+
+Price one or many nights, each [{room_type, date}], with a Season named
+for the night (setting it again changes it): either one `price` for all of
+them, with the limits of a price typed on New booking (above zero, at most 2
+decimals, below the ceiling), or a `percent` that goes on each night as a
+Percent season, taken from its BAR. At most 400 nights, from the business
+date up to 500 days ahead, inside the Rate Guardrails (and, for a price, the
+hurdle minimum). Every night is checked before any is written. `applies`
+says whether that season is the one pricing the night: a hotel season of the
+same room type with a higher priority still wins.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `nights` | yes |  |
+| `price` | no | `None` |
+| `percent` | no | `None` |
+
+### `kamra.rates.clear_night_prices`
+
+**POST** · permission: `Rate Plan: set_rates` · default roles: `System Manager`, `Hotel Admin`, `Revenue Manager`, `Kamra Agent`
+
+Take nights back to what the room type's price and the hotel's own
+seasons say: removes the Seasons set_night_prices made, and only those.
+`cleared` counts the nights.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `nights` | yes |  |
 
 
 ## Service tickets (assign, resolve, timeline)
@@ -4005,6 +4304,164 @@ cleans completed between the dates (default: the last 30 days).
 | `to_date` | no | `None` |
 
 
+## Room assets (rooms x items sheet, housekeeping counts, missing items at checkout)
+
+> Items carry no price: the desk types the amount when it charges a missing item, and the charge posts through post_stay_charge.
+
+### `kamra.room_assets.asset_sheet`
+
+**GET/POST** · permission: `Housekeeping Task: do_housekeeping` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`
+
+The rooms x items sheet: every item in its group, every room with how
+many of each it holds, and each room's last count (what was short).
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+
+### `kamra.room_assets.save_asset_item`
+
+**POST** · permission: `Property: configure` · default roles: `System Manager`, `Hotel Admin`
+
+Add an item to the hotel's list, or rename it / move it to another
+group, and put `quantity` of it in every room of `room_type` and/or the
+`rooms` listed. Those rooms join the sheet.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `item_name` | yes |  |
+| `group_name` | no | `''` |
+| `item` | no | `None` |
+| `quantity` | no | `None` |
+| `rooms` | no | `None` |
+| `room_type` | no | `None` |
+
+### `kamra.room_assets.add_asset_items`
+
+**POST** · permission: `Property: configure` · default roles: `System Manager`, `Hotel Admin`
+
+Add several items at once into the same rooms: items = [{item_name,
+group_name, quantity}]. All or nothing - one bad row (a name already on
+the list, a missing count) saves none of them.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `items` | yes |  |
+| `rooms` | no | `None` |
+| `room_type` | no | `None` |
+
+### `kamra.room_assets.remove_asset_item`
+
+**POST** · permission: `Property: configure` · default roles: `System Manager`, `Hotel Admin`
+
+Take an item off the sheet. Past counts keep it.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `item` | yes |  |
+
+### `kamra.room_assets.set_room_assets`
+
+**POST** · permission: `Property: configure` · default roles: `System Manager`, `Hotel Admin`
+
+Save edited cells of the sheet: [{room, item, quantity}].
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `changes` | yes |  |
+
+### `kamra.room_assets.remove_asset_room`
+
+**POST** · permission: `Property: configure` · default roles: `System Manager`, `Hotel Admin`
+
+Take a room off the sheet with its counts. Past counts are kept.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `room` | yes |  |
+
+### `kamra.room_assets.import_asset_sheet`
+
+**POST** · permission: `Property: configure` · default roles: `System Manager`, `Hotel Admin`
+
+Fill the sheet from the hotel's own Excel/CSV checklist (the first
+sheet in the file). Items are matched by name; a new name becomes a new
+item. Rooms are matched by room number.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+
+### `kamra.room_assets.rooms_to_count`
+
+**GET/POST** · permission: `Housekeeping Task: do_housekeeping` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`
+
+Today's departures on the sheet, for housekeeping to count.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+
+### `kamra.room_assets.room_asset_list`
+
+**GET/POST** · permission: `Housekeeping Task: do_housekeeping` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`
+
+One room's items in their groups, how many it should hold and what
+the last count found - the list housekeeping counts against.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `room` | yes |  |
+
+### `kamra.room_assets.record_room_count`
+
+**POST** · permission: `Housekeeping Task: do_housekeeping` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Housekeeping`, `Kamra Agent`, `Housekeeping Supervisor`
+
+Housekeeping records what is still in the room after the guest leaves.
+
+counts = {item: how many}. Every item the room holds on the sheet must be
+checked. Fewer than the sheet is a missing item (the desk sees it at
+checkout). The sheet itself is the admin's: a count never changes it, so
+a count above it, or of an item the room does not hold, is refused.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `room` | yes |  |
+| `counts` | yes |  |
+| `task` | no | `None` |
+
+### `kamra.room_assets.stay_asset_check`
+
+**GET/POST** · permission: `Reservation: check_in_out` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`, `Night Auditor`
+
+What housekeeping's count of the room found, for the checkout screen:
+missing items (fewer than before) with what the desk decided on each.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+
+### `kamra.room_assets.settle_missing_item`
+
+**POST** · permission: `Folio: bill` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`
+
+Decide one missing item at checkout. Charging needs the confirmed
+tick (the desk called the guest and it really is missing) and an amount
+the desk types; it posts as "Stolen / Damaged Items" on the stay's bill.
+Not charging just records the decision.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `count` | yes |  |
+| `line` | yes |  |
+| `charge` | no | `0` |
+| `confirmed` | no | `0` |
+| `amount` | no | `None` |
+
+
 ## Banquets (functions, quotations, event orders)
 
 ### `kamra.banquet.banquet_catalogue`
@@ -4433,8 +4890,12 @@ have to agree on what it was called.
 
 **POST** · permission: `Venue Booking: bill_functions` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Kamra Agent`, `Finance`, `Revenue Manager`
 
-Push the chargeable lines onto a bill. A function tied to a group
-rides the group's master folio; otherwise pass one explicitly.
+Push the chargeable lines, the service charge and the money already
+received onto a bill. A function tied to a group rides the group's
+master folio; otherwise pass one explicitly.
+
+The bill must be open and belong to the function's property. The
+response lists the lines posted and the payments copied.
 
 Alcohol is reported back rather than posted when the bill is a company
 or group folio - the same rule the folio itself enforces - so it can be
@@ -4642,11 +5103,16 @@ What the kitchen has to buy and pull for this function.
 The artifact that has always sat between the event order and the store
 room, written by hand: chosen dishes x portions x guaranteed pax,
 exploded through the recipes into ingredient quantities, checked against
-what's actually on the shelf.
+what's actually on the shelf. `issued` is what the function has already
+had; `to_issue` and `short_by` are about the rest.
+
+`outlet` counts that shelf only - the one the stock will be issued from.
+Without it `on_hand` adds up every outlet.
 
 | Param | Required | Default |
 | --- | --- | --- |
 | `function` | yes |  |
+| `outlet` | no | `None` |
 
 ### `kamra.banquet.issue_indent`
 
@@ -4655,6 +5121,11 @@ what's actually on the shelf.
 Pull the indent off the shelf. Writes real stock movements through
 the same single writer the restaurant uses, so the store room reflects
 a banquet the way it reflects a table.
+
+Without rows it takes only what the function still lacks: the indent less
+what it has already had, from any outlet. So a second press takes nothing
+and a bigger headcount takes the difference. A smaller one puts nothing
+back; a stock take does that. Rows named by the caller are issued as given.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5201,7 +5672,8 @@ problem are skipped and listed; the rest go in.
 
 **GET/POST** · permission: `Ingredient: view_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `Front Desk`, `Kamra Agent`, `F&B Manager`
 
-The ingredient master - the picker behind the recipe editor.
+The ingredient master - the picker behind the recipe editor. A made one
+without a cost also names what in it still needs one (`missing`).
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5213,7 +5685,9 @@ The ingredient master - the picker behind the recipe editor.
 **GET/POST** · permission: `Menu Item: view_recipes` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `F&B Manager`
 
 One dish's recipe, with each line's unit and what the dish's own outlet
-has on hand right now - so the editor can say "you have 0.4 kg left".
+has on hand right now - so the editor can say "you have 0.4 kg left". The
+menu price and each ingredient's cost come with it only for people who can
+see stock.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5226,6 +5700,9 @@ has on hand right now - so the editor can say "you have 0.4 kg left".
 Every dish and whether it has a recipe yet. Dishes without one are not
 a problem to be nagged about - most menus will only ever cost their big
 movers - but you cannot decide that without seeing the list.
+
+A dish with a recipe also says what one portion costs today and what is
+left of its price; `uncosted` names the ingredients that stop that.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5243,11 +5720,43 @@ Replace a dish's recipe wholesale. An empty list is valid and means
 | `menu_item` | yes |  |
 | `rows` | yes |  |
 
+### `kamra.inventory.track_item_stock`
+
+**POST** · permission: `Menu Item: edit_menu` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `F&B Manager`
+
+Give a menu item its own stock: a stock item (a new one, or one that
+exists, such as the same bottle sold at another outlet) behind a fixed
+recipe of one. Receiving, counting, cost and reports then work on it as on
+any ingredient. A dish already made of 1 x an ingredient can adopt it.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `menu_item` | yes |  |
+| `ingredient` | no | `None` |
+| `ingredient_name` | no | `None` |
+| `uom` | no | `None` |
+| `cost_per_unit` | no | `None` |
+| `buy_uom` | no | `None` |
+| `buy_size` | no | `None` |
+
+### `kamra.inventory.untrack_item_stock`
+
+**POST** · permission: `Menu Item: edit_menu` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `F&B Manager`
+
+Stop tracking: selling the item takes no stock from now on. The stock
+item and its history stay.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `menu_item` | yes |  |
+
 ### `kamra.inventory.save_ingredient`
 
 **POST** · permission: `Ingredient: manage_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `F&B Manager`
 
-Create or update one ingredient.
+Create or update one ingredient. A cost or buying unit that isn't sent is
+left as it is: the cost follows deliveries, and editing something else must
+not put an old figure back.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5255,10 +5764,12 @@ Create or update one ingredient.
 | `ingredient_name` | yes |  |
 | `uom` | yes |  |
 | `category` | no | `None` |
-| `cost_per_unit` | no | `0` |
+| `cost_per_unit` | no | `None` |
 | `gst_rate` | no | `None` |
 | `is_active` | no | `1` |
 | `name` | no | `None` |
+| `buy_uom` | no | `None` |
+| `buy_size` | no | `None` |
 
 ### `kamra.inventory.delete_ingredient`
 
@@ -5271,13 +5782,30 @@ recipe or punch a hole in the ledger. Deactivate instead.
 | --- | --- | --- |
 | `name` | yes |  |
 
+### `kamra.inventory.entry_limit`
+
+**GET/POST** · permission: `Ingredient: manage_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `F&B Manager`
+
+What the date fields of the stock screens allow: `earliest` is the first
+day an entry may be dated, or null when there is no limit.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+
 ### `kamra.inventory.receive_stock`
 
 **POST** · permission: `Ingredient: manage_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `F&B Manager`
 
-Goods in. rows = [{ingredient, qty, cost_per_unit?}]. One batch_id ties
-the delivery together, which is why this needs no Stock Receipt doctype:
-a receipt is just its ledger rows plus a supplier and an invoice number.
+Goods in. rows = [{ingredient, qty, cost_per_unit?, note?, uom?,
+in_buying_unit?, buy_uom?, buy_size?}]. qty and cost_per_unit are in the
+unit chosen: the stock unit, or the buying unit with in_buying_unit
+(buy_size changes the pack size for this delivery only; uom and buy_uom are
+the units the screen showed, and a row is refused if either has changed
+since). One batch_id ties the delivery together, which is why
+this needs no Stock Receipt doctype: a receipt is just its ledger rows plus
+a supplier and an invoice number. posted_at dates a delivery that happened
+earlier; it is costed with the stock and cost as they are now.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5286,6 +5814,7 @@ a receipt is just its ledger rows plus a supplier and an invoice number.
 | `rows` | yes |  |
 | `supplier` | no | `None` |
 | `invoice_no` | no | `None` |
+| `posted_at` | no | `None` |
 
 ### `kamra.inventory.adjust_stock`
 
@@ -5300,12 +5829,17 @@ The note is required on purpose. A write-off with no reason is precisely
 the silence this module exists to remove - the same call laundry's
 shortage guard makes when it refuses to deliver a short bag unexplained.
 
+Every count is recorded, a count with no difference too: it fixes what was
+on the shelf at that moment against anything dated earlier. posted_at says
+when the shelf was counted; the difference is against that moment.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `property` | yes |  |
 | `outlet` | yes |  |
 | `rows` | yes |  |
 | `note` | yes |  |
+| `posted_at` | no | `None` |
 
 ### `kamra.inventory.record_wastage`
 
@@ -5325,6 +5859,43 @@ a Wastage row too would deduct it twice. Use wastage_report() for those.
 | `ingredient` | yes |  |
 | `qty` | yes |  |
 | `reason_note` | yes |  |
+| `posted_at` | no | `None` |
+
+### `kamra.inventory.produce`
+
+**POST** · permission: `Ingredient: manage_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `F&B Manager`
+
+Record a batch made at an outlet: the made ingredient goes into stock and,
+in the recipe's proportion, what it is made from comes out (3 decimals). Too
+little of something goes below zero, as everywhere. The new stock's row is
+costed at what this batch used, each other row at that ingredient's cost now.
+One batch_id, so a cancel takes back the whole batch.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `outlet` | yes |  |
+| `ingredient` | yes |  |
+| `qty` | yes |  |
+| `posted_at` | no | `None` |
+| `note` | no | `None` |
+
+### `kamra.inventory.cancel_stock_entry`
+
+**POST** · permission: `Ingredient: cancel_stock` · default roles: `System Manager`, `Hotel Admin`
+
+Take back a delivery, a stock take or a wastage entry. `entry` is any
+line of it: a delivery or a stock take goes as a whole. The lines stay in
+history, marked cancelled, moving nothing on their date, and later
+balances and stock takes are worked again. A cancelled delivery's price is
+taken out of the cost only while that is safe; `cost_unchanged` names the
+ingredients to check by hand.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `entry` | yes |  |
+| `reason` | yes |  |
 
 ### `kamra.inventory.stock_list`
 
@@ -5333,18 +5904,30 @@ a Wastage row too would deduct it twice. Use wastage_report() for those.
 Everything this outlet holds. Stock is per outlet, so there is no such
 thing as a merged total across outlets and this never offers one.
 
+include_unstocked adds the active ingredients this outlet has never moved,
+at zero and marked stocked = 0, for the receipt, count and wastage pickers:
+a balance row only appears with the first movement, so without them a new
+ingredient could never get one.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `property` | yes |  |
 | `outlet` | yes |  |
 | `status` | no | `None` |
+| `include_unstocked` | no | `0` |
 
 ### `kamra.inventory.ingredient_ledger`
 
 **GET/POST** · permission: `Ingredient: view_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `Front Desk`, `Kamra Agent`, `F&B Manager`
 
-Where did my paneer go? Newest first, each row carrying the balance it
-produced, so the history explains the number on the shelf.
+Where did my paneer go? Newest first by when it happened, each row
+carrying the balance it produced, so the history explains the number on the
+shelf. Cancelled lines stay, saying who took them back and why;
+batch_ingredients names everything in the line's entry.
+
+purchases_only lists the deliveries alone, from every outlet of the
+property (an ingredient has one cost), with their own limit: kitchen usage
+would otherwise push them off the end.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -5352,6 +5935,43 @@ produced, so the history explains the number on the shelf.
 | `outlet` | yes |  |
 | `ingredient` | yes |  |
 | `limit` | no | `50` |
+| `purchases_only` | no | `0` |
+| `from_date` | no | `None` |
+| `to_date` | no | `None` |
+
+### `kamra.inventory.stock_summary`
+
+**GET/POST** · permission: `Ingredient: view_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `Front Desk`, `Kamra Agent`, `F&B Manager`
+
+For a period: what each ingredient started with, what came in and went
+out by kind, and what was left - per outlet, never a merged total. Days are
+the calendar days entries are dated, so a back-dated entry changes its past
+period. A row shows with stock at the start or a standing movement in the
+period; cancelled lines move nothing. low_only keeps what is at or below
+its low-stock level now.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `from_date` | yes |  |
+| `to_date` | yes |  |
+| `outlet` | no | `None` |
+| `search` | no | `None` |
+| `low_only` | no | `0` |
+
+### `kamra.inventory.stock_at`
+
+**GET/POST** · permission: `Ingredient: view_stock` · default roles: `System Manager`, `Hotel Admin`, `Finance`, `Front Desk`, `Kamra Agent`, `F&B Manager`
+
+What the outlet's shelf held at a moment, per ingredient: today's figure
+less everything dated after it. The stock take screen compares against
+this when the count is dated in the past.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `property` | yes |  |
+| `outlet` | yes |  |
+| `at` | yes |  |
 
 ### `kamra.inventory.low_stock`
 
@@ -6304,6 +6924,7 @@ Post the same charge to many folios (group / event).
 | `amount` | yes |  |
 | `description` | no | `None` |
 | `pin` | no | `None` |
+| `levy` | no | `None` |
 
 ### `kamra.ledger.batch_print_folios`
 
@@ -7560,7 +8181,8 @@ Skip a step to finish later. Only the room cannot be skipped.
 
 Correct the primary guest's contact and ID details at the desk, or
 keep what an ID scan read. Only what is passed changes; an ID type must
-be one the country recognises.
+be one the country recognises. A foreign guest's visa (or India OCI
+card) is kept beside the ID  -  types come from the country pack.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -7575,6 +8197,9 @@ be one the country recognises.
 | `id_expiry_date` | no | `None` |
 | `address_line` | no | `None` |
 | `city` | no | `None` |
+| `visa_type` | no | `None` |
+| `visa_number` | no | `None` |
+| `visa_expiry_date` | no | `None` |
 
 ### `kamra.checkin.confirm_billing`
 
@@ -7587,6 +8212,24 @@ The desk confirms who pays (OTA, guest, company, group).
 | `reservation` | yes |  |
 | `payer` | yes |  |
 | `note` | no | `None` |
+
+### `kamra.checkin.bill_room_to_ota_account`
+
+**POST** · permission: `Reservation: guided_check_in` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Night Auditor`
+
+The OTA collected the room: bill the room to the OTA's company account,
+so the room goes to the account at check-out and the guest settles only
+the extras. `company` picks an account that exists; `create` takes the
+OTA's own account, opening it first when there is none (Finance or a Hotel
+Admin). Only for a booking that says the OTA prepaid and has no company -
+what that means for the bill is change_stay_company's job, which this
+calls. Hands back the check-in flow, with Who pays recorded as Company.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `company` | no | `None` |
+| `create` | no | `0` |
 
 ### `kamra.checkin.assign_checkin_room`
 
@@ -8081,6 +8724,7 @@ is free, a child or an adult; without it `children` are all children.
 Each row says whether the room type can take the party: `available`, a
 `reason` when it cannot, and `needs_confirmation` when the party is above
 what it sleeps but within the extra guests it allows by arrangement.
+`rooms` ([{adults, children, child_ages}, ...]) evaluates multi-room availability.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -8094,6 +8738,7 @@ what it sleeps but within the extra guests it allows by arrangement.
 | `pets` | no | `0` |
 | `child_ages` | no | `None` |
 | `voucher_code` | no | `None` |
+| `rooms` | no | `None` |
 
 ### `kamra.public_api.precheckin_info` <Badge type='tip' text='public' />
 
@@ -8197,14 +8842,17 @@ inventory) until the host approves. A party above what the room sleeps,
 within the extra guests it allows, is also Requested: the host confirms
 the sleeping arrangement and agrees the price for them.
 
+`rooms` ([{room_type, adults, children, meal_plan, child_ages}, ...])
+supports booking multiple rooms in a single checkout transaction.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `property` | yes |  |
-| `room_type` | yes |  |
-| `check_in_date` | yes |  |
-| `check_out_date` | yes |  |
-| `guest_name` | yes |  |
-| `phone` | yes |  |
+| `room_type` | no | `''` |
+| `check_in_date` | no | `''` |
+| `check_out_date` | no | `''` |
+| `guest_name` | no | `''` |
+| `phone` | no | `''` |
 | `email` | no | `''` |
 | `adults` | no | `2` |
 | `children` | no | `0` |
@@ -8217,6 +8865,7 @@ the sleeping arrangement and agrees the price for them.
 | `child_ages` | no | `None` |
 | `marketing_consent` | no | `0` |
 | `source_tag` | no | `''` |
+| `rooms` | no | `None` |
 
 ### `kamra.public_api.access_info` <Badge type='tip' text='public' />
 

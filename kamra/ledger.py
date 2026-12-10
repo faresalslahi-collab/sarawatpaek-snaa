@@ -12,7 +12,7 @@ from decimal import ROUND_HALF_UP, ROUND_UP, Decimal
 from typing import Any
 
 import frappe
-from frappe.utils import getdate, now_datetime, nowdate
+from frappe.utils import cint, getdate, now_datetime, nowdate
 
 from kamra.authz import require_perm, require_roles
 from kamra.business_date import get_business_date
@@ -42,12 +42,19 @@ CHARGE_TYPE_TO_CODE = {
 	"Rate Adjustment": ("1010", "Room Rate Adjustment", "Rooms", "Rate Adjustment"),
 	"Discount": ("9000", "Discount", "Adjustment", "Discount"),
 	"Misc": ("8000", "Miscellaneous", "Other", "Misc"),
+	# a guest made to pay for room items taken or broken: recovered income,
+	# not a service sold, so it sits with other income
+	"Stolen / Damaged Items": ("8100", "Stolen / Damaged Items", "Other", "Stolen / Damaged Items"),
 	"Allowance": ("9100", "Allowance", "Adjustment", "Allowance"),
 	# a balance carried over from the previous PMS at go-live (kamra.golive):
 	# not revenue of the day - the old system already counted it
 	"Opening Balance": ("8900", "Opening Balance (go-live)", "Opening Balance",
 	                    "Opening Balance"),
 }
+
+# the bill's rounding to a payable total: its own code (so a hotel can map it
+# to its own GL account), never a charge line and never inside the tax base
+ROUNDING_CODE = ("9200", "Rounding", "Adjustment")
 
 PAYMENT_CODES = {
 	"Payment": ("9001", "Payment", "Payment"),
@@ -73,6 +80,13 @@ def ensure_default_transaction_codes(property: str | None = None) -> None:
 			"subgroup": charge_type,
 			"charge_type": charge_type,
 			"is_alcohol": 0,
+		}).insert(ignore_permissions=True)
+	code, desc, group = ROUNDING_CODE
+	if not frappe.db.exists("Transaction Code", code):
+		frappe.get_doc({
+			"doctype": "Transaction Code", "code": code, "description": desc,
+			"txn_type": "Adjustment", "revenue_group": group,
+			"subgroup": desc, "is_alcohol": 0,
 		}).insert(ignore_permissions=True)
 	for kind, (code, desc, group) in PAYMENT_CODES.items():
 		if frappe.db.exists("Transaction Code", code):
@@ -1907,13 +1921,14 @@ def issue_credit_note(folio: str, amount: float, reason: str,
 	else:
 		# AR credit on the account the bill was last invoiced to (an Account
 		# folio has no stay; a transferred bill lives on the new account),
-		# else the stay's company
+		# else the company the invoice is made out to: a guest's own invoice
+		# takes nothing off what a company owes
 		account = frappe.db.get_value(
 			"City Ledger Entry", {"folio": folio, "kind": "Invoice"}, "account",
 			order_by="creation desc")
-		if not account and doc.get("reservation"):
-			company = frappe.db.get_value(
-				"Reservation", doc.reservation, "company")
+		if not account:
+			from kamra.folio import invoice_company
+			company = invoice_company(doc)
 			account = _ar_account(doc.property, company) if company else None
 		if account:
 			frappe.get_doc({
@@ -2007,7 +2022,8 @@ def folio_history(property: str, query: str | None = None,
 @frappe.whitelist(methods=["POST"])
 @require_perm("Folio", "bill")
 def batch_post_charge(folios: str | list, charge_type: str, amount: float,
-                      description: str | None = None, pin: str | None = None):
+                      description: str | None = None, pin: str | None = None,
+                      levy: int | None = None):
 	"""Post the same charge to many folios (group / event)."""
 	import json as _json
 	if isinstance(folios, str):
@@ -2036,18 +2052,17 @@ def batch_post_charge(folios: str | list, charge_type: str, amount: float,
 			"amount": float(amount),
 			"gst_rate": 0,
 		}
-		doc.append("charges", row)
-		from kamra.folio import _recalculate
+		from kamra.folio import _recalculate, add_extra_lines
+		new_lines = add_extra_lines(doc, row, None if levy is None else cint(levy))
 		_recalculate(doc)
 		doc.save(ignore_permissions=True)
-		# last charge row
-		charge = doc.charges[-1]
 		try:
 			from kamra.cashier import require_open_session
 			sess = require_open_session(prop)
 		except Exception:
 			sess = None
-		record_charge_ledger(doc, charge.as_dict(), session=sess)
+		for charge in doc.charges[-new_lines:]:
+			record_charge_ledger(doc, charge.as_dict(), session=sess)
 		posted.append(fn)
 	return {"posted": posted, "count": len(posted)}
 
@@ -2430,7 +2445,101 @@ def _money(value) -> Decimal:
 
 def round_cents(value) -> float:
 	"""Half up to the cent, in Decimal (float round(2.345, 2) gives 2.34)."""
-	return float(_money(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+	return round_to(value, 2)
+
+
+def round_to(value, digits: int) -> float:
+	"""Half up to `digits` decimals, in Decimal."""
+	return float(_money(value).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
+
+
+# Where Babel's copy of the CLDR currency data differs from the browser's, which
+# the screens print with: a till showing whole rupiah must not record sen.
+_DIGITS_AS_SHOWN = {"COP": 0, "HUF": 0, "IDR": 0, "PKR": 0, "RSD": 2}
+
+
+def currency_digits(currency: str | None) -> int:
+	"""How many decimals an amount in this currency has, as the screens show it."""
+	from babel.numbers import get_currency_precision
+
+	code = (currency or "").upper()
+	return _DIGITS_AS_SHOWN.get(code, get_currency_precision(code))
+
+
+def home_digits(property: str) -> int:
+	return currency_digits(home_currency(property))
+
+
+def rounding_on(property: str | None) -> bool:
+	"""The property's "Round the bill total" switch."""
+	from kamra.settings import get_setting
+
+	return bool(property and int(get_setting(property, "round_bill_total")))
+
+
+def rounding_for(property: str | None, raw) -> Decimal:
+	"""What to add to a bill's raw total (charges plus tax) so it is a whole
+	number of the currency's smallest unit: nearest, half up. Zero when the
+	property switched "Round bills" off. The line sits outside the tax base,
+	so it never changes tax; it is posted to its own code (ROUNDING_CODE)."""
+	raw = _money(raw)
+	if not rounding_on(property):
+		return Decimal(0)
+	unit = Decimal(1).scaleb(-home_digits(property))
+	# to 4 decimals first: rates stored to 6 decimals leave a half at x.4999999
+	near = raw.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+	return near.quantize(unit, rounding=ROUND_HALF_UP) - raw
+
+
+def booked_total(property: str, raw) -> float:
+	"""A booking's total as the bill will total it: the one rounding the
+	quote, the booking and the folio share. Unchanged when the switch is off."""
+	return float(_money(raw) + rounding_for(property, raw))
+
+
+def rounding_slack(property: str) -> float:
+	"""How far a rounded booking total may sit from the sum of its nights,
+	beyond a cent: half the unit of a currency without cents, else nothing."""
+	if not rounding_on(property) or home_digits(property) >= 2:
+		return 0.0
+	return 0.5 * 10 ** -home_digits(property)
+
+
+def settle_tolerance(property: str | None) -> float:
+	"""How little counts as settled: a cent (as before) for currencies with
+	cents, half the smallest unit for the rest. One figure for close,
+	check-out and the group bill instead of 0.009 / 0.01 in each."""
+	digits = home_digits(property) if rounding_on(property) else 2
+	return 0.01 if digits >= 2 else 0.5 * 10 ** -digits
+
+
+def sync_rounding_ledger(folio_doc) -> None:
+	"""Post the change in a folio's rounding line to the Guest ledger, so the
+	ledger balance equals the bill balance. Idempotent: it posts only the
+	difference from what is already booked, so voids, moves and re-saves
+	stay right."""
+	old = folio_doc.get_doc_before_save()
+	adj = _money(folio_doc.get("rounding_adjustment"))
+	if old and _money(old.get("rounding_adjustment")) == adj:
+		return
+	booked = _money(frappe.db.sql(
+		"""SELECT COALESCE(SUM(debit - credit), 0) FROM `tabFolio Ledger Entry`
+		   WHERE source_doctype = 'Folio Rounding' AND source_name = %s
+		     AND folio = %s""", (folio_doc.name, folio_doc.name))[0][0])
+	delta = adj - booked
+	if abs(delta) < Decimal("0.0000005"):
+		return
+	if not frappe.db.exists("Transaction Code", ROUNDING_CODE[0]):
+		ensure_default_transaction_codes()
+	try:
+		write_ledger_entry(
+			property=folio_doc.property, folio=folio_doc.name, ledger="Guest",
+			debit=float(delta) if delta > 0 else 0,
+			credit=float(-delta) if delta < 0 else 0,
+			description=ROUNDING_CODE[1], transaction_code=ROUNDING_CODE[0],
+			source_doctype="Folio Rounding", source_name=folio_doc.name)
+	except Exception:
+		frappe.log_error(title="ledger rounding write failed")
 
 
 def fx_to_home(fx_amount, rate) -> float:
@@ -2515,6 +2624,12 @@ DEFAULT_REASONS = [
 	("REV-BOUNCE", "Cheque bounced", "Payment Reversal", 0),
 	("REV-ACCOUNT", "Posted to the wrong account", "Payment Reversal", 0),
 	("REV-ERR", "Entered in error", "Payment Reversal", 0),
+	# a POS refund always needs a supervisor's PIN, so none needs one itself
+	("POS-REF-WRONG", "Wrong order", "POS Refund", 0),
+	("POS-REF-QUAL", "Quality", "POS Refund", 0),
+	("POS-REF-COMPL", "Guest complaint", "POS Refund", 0),
+	("POS-REF-STAFF", "Staff error", "POS Refund", 0),
+	("POS-REF-OTHER", "Other", "POS Refund", 0),
 ]
 
 
