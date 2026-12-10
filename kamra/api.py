@@ -4756,7 +4756,7 @@ def _stay_balances(names: list) -> dict:
 	folios = _guest_folio_sums(names)
 	# A guest due out has nights the night audit has not posted yet;
 	# check-out posts them before it counts what is owed, so the board does
-	# the same (and throws the postings away) rather than show a balance
+	# the same calculation in memory rather than show a balance
 	# that check-out then refuses.
 	today = getdate(nowdate())
 	due_out = [n for n, r in resv.items() if r.status == "Checked In"
@@ -4809,42 +4809,20 @@ def _guest_folio_sums(names: list) -> dict:
 
 
 def _checkout_projection(names: list, docs: dict | None = None) -> dict:
-	"""Guest-folio sums as they will stand at check-out: every remaining
-	night posted by the same writer check-out uses (post_remaining_nights),
-	inside a savepoint that is rolled back. Nothing is kept - not the
-	charges, the ledger lines, nor the realtime pings their saves queue -
-	so this is a read. Falls back to the posted figures on any error."""
-	from kamra.folio import post_rate_lines, post_remaining_nights
+	"""Project each stay's Guest folios without posting nights or adjustments."""
+	from kamra.checkout_preview import ClosedCheckoutFolio, guest_totals, project
 
-	db = frappe.db
-	queues = (db.before_commit, db.after_commit, db.after_rollback)
-	saved = [list(q._functions) for q in queues]
-	had_log = hasattr(frappe.local, "_realtime_log")
-	saved_log = list(getattr(frappe.local, "_realtime_log", None) or [])
-	sp = "kamra_checkout_projection"
-	db.savepoint(sp)
-	try:
-		for name in names:
-			# `docs` carries a booking as it is about to be saved (new nightly prices),
-			# with the lines that save would post for nights already billed
-			doc = docs[name] if docs and name in docs else frappe.get_doc("Reservation", name)
-			lines = doc.flags.get("rate_change_lines")
-			if lines:
-				post_rate_lines(doc, lines)
-			post_remaining_nights(doc)
-		return _guest_folio_sums(names)
-	except Exception:
-		frappe.log_error(title="Kamra: check-out balance projection")
-		return {}
-	finally:
-		db.rollback(save_point=sp)
-		for q, fns in zip(queues, saved):
-			q._functions.clear()
-			q._functions.extend(fns)
-		if had_log:
-			frappe.local._realtime_log = saved_log
-		elif hasattr(frappe.local, "_realtime_log"):
-			del frappe.local._realtime_log
+	out = {}
+	for name in names:
+		doc = docs[name] if docs and name in docs else frappe.get_doc("Reservation", name)
+		try:
+			preview = project(doc, rate_lines=doc.flags.get("rate_change_lines") or ())
+			out[name] = guest_totals(preview, name)
+		except ClosedCheckoutFolio:
+			# That stay cannot post to its issued invoice. Leave its posted
+			# snapshot alone; a price preview returns no projected amount.
+			continue
+	return out
 
 
 def _stay_balance(reservation: str) -> dict:
@@ -6111,8 +6089,8 @@ def _assert_group_bill_released(doc, group: dict, reason: str | None) -> None:
 def checkout_context(reservation: str):
 	"""Everything the guided check-out needs in one round trip, without
 	changing anything: each folio with its lines and invoice, as it will
-	stand once check-out posts the remaining nights (worked out inside a
-	savepoint that is always rolled back), bills not on the folio yet (open
+	stand once check-out posts the remaining nights (calculated in memory),
+	bills not on the folio yet (open
 	restaurant orders, laundry), a late check-out, what the guest owes
 	(`collect`) or is owed (`refunds`: a held security deposit first, through
 	its own refund path), what moves to the city ledger and its credit
@@ -7559,8 +7537,8 @@ def _stay_balance_after(res, preview: dict) -> tuple[float, float | None]:
 	An in-house stay's bill is its guest folio, so the second figure is that
 	folio as it will stand at check-out at the new prices: the extras already on
 	it are in, so is any credit the save posts for a billed night, and nights
-	billed to a company or group folio are not. The remaining nights are posted
-	inside a savepoint that is rolled back (None when that fails). Before arrival the booking total is the bill: the new total less the
+	billed to a company or group folio are not. Remaining nights are projected
+	in memory (None for a frozen invoice). Before arrival the booking total is the bill: the new total less the
 	folio's payments, else the advance. `res` carries the new prices and is
 	changed in memory only."""
 	folio = _guest_folio_sums([res.name]).get(res.name)
