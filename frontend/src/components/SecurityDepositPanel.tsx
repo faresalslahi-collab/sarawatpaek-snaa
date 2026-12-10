@@ -25,6 +25,7 @@ export interface SecurityDepositState {
   required: number
   collected: number
   withheld: number
+  applied_to_bill?: number // Included in withheld for compatibility with the accounting API.
   refunded: number
   held: number
   due: number
@@ -86,6 +87,9 @@ export default function SecurityDepositPanel(props: {
   const { allowed: may } = useAuth()
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const d = props.deposit
+  const appliedToBill = Math.min(d.withheld, Math.max(0, d.applied_to_bill ?? 0))
+  const withheldForDamage = Math.max(0, d.withheld - appliedToBill)
+  const onlyAppliedToBill = d.status === "Withheld" && appliedToBill > 0 && withheldForDamage < 0.005
   const [mode, setMode] = useState<Mode | null>(null)
   const [amount, setAmount] = useState("")
   const [payMode, setPayMode] = useState(loc.payment_modes[0] ?? "Cash")
@@ -176,13 +180,13 @@ export default function SecurityDepositPanel(props: {
           <ShieldCheck className="size-4 text-zinc-400" aria-hidden />
           {t("Security deposit")}
         </h3>
-        <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (TONE[d.status] ?? TONE.None)}>
-          {d.status === "None" ? t("None taken") : t(d.status)}
+        <span className={"rounded-full px-2 py-0.5 text-xs font-medium " + (onlyAppliedToBill ? TONE.Refunded : (TONE[d.status] ?? TONE.None))}>
+          {onlyAppliedToBill ? t("Applied to the bill") : d.status === "None" ? t("None taken") : t(d.status)}
         </span>
       </div>
 
       {!nothingYet && (
-        <dl className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+        <dl className={"mt-2 grid grid-cols-2 gap-2 text-sm " + (appliedToBill > 0 ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
           <div>
             <dt className="text-xs text-zinc-400">{t("Required")}</dt>
             <dd className="font-semibold tabular-nums text-zinc-900">
@@ -195,10 +199,16 @@ export default function SecurityDepositPanel(props: {
           </div>
           <div>
             <dt className="text-xs text-zinc-400">{t("Withheld")}</dt>
-            <dd className={"font-semibold tabular-nums " + (d.withheld > 0 ? "text-rose-600" : "text-zinc-400")}>
-              {fmt(d.withheld)}
+            <dd className={"font-semibold tabular-nums " + (withheldForDamage > 0 ? "text-rose-600" : "text-zinc-400")}>
+              {fmt(withheldForDamage)}
             </dd>
           </div>
+          {appliedToBill > 0 && (
+            <div>
+              <dt className="text-xs text-zinc-400">{t("Applied to the bill")}</dt>
+              <dd className="font-semibold tabular-nums text-emerald-700">{fmt(appliedToBill)}</dd>
+            </div>
+          )}
           <div>
             <dt className="text-xs text-zinc-400">{t("Refunded")}</dt>
             <dd className={"font-semibold tabular-nums " + (d.refunded > 0 ? "text-emerald-700" : "text-zinc-400")}>
