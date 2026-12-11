@@ -48,6 +48,28 @@ def applies(res):
 	return bool(created and get_datetime(created) >= get_datetime(cfg["not_before"]))
 
 
+def booking_slots(property, room_names):
+	"""Advertise the guarded policy only for new, eligible desk bookings."""
+	from frappe.utils import now_datetime
+
+	now = now_datetime()
+	return {
+		room: {"from": START, "to": END} for room in room_names
+		if applies({"property": property, "room_type": room, "creation": now})
+	}
+
+
+def booked_slot(res):
+	"""Use the persisted times in the confirmation, not the draft form."""
+	if not applies(res) or not res.get("planned_check_in_time") or not res.get("planned_check_out_time"):
+		return {}
+	def hhmm(value):
+		return ":".join(f"{int(part):02d}" for part in str(value).split(":")[:2])
+	return {"majlis_slot": {
+		"from": hhmm(res.planned_check_in_time), "to": hhmm(res.planned_check_out_time),
+	}}
+
+
 def set_slot_defaults(res):
 	if applies(res) and res.is_new() and res.get("check_out_date") and (
 	    getdate(res.check_out_date) > getdate(res.check_in_date)
