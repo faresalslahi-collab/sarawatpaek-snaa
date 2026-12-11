@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="csrf-token" content="{{ csrf_token | e }}">
+  <title>توريد النقد إلى الصندوق الرئيسي (اختبار)</title>
+</head>
+<body>
+  <main>
+    <h1>وارد الصندوق الرئيسي (اختبار)</h1>
+    <p>طابق النقد الذي استلمته فعليًا قبل تأكيد كل تحويل.</p>
+    {% if needs_pin_enrollment %}
+    <form id="enroll-pin">
+      <label>عيّن رمز صندوق خاصًا بك
+        <input name="new_pin" type="password" inputmode="numeric" autocomplete="new-password"
+               pattern="[0-9]{4,8}" minlength="4" maxlength="8" required>
+      </label>
+      <button type="submit">حفظ رمز الصندوق</button>
+      <p role="status" id="enrollment-status"></p>
+    </form>
+    {% endif %}
+    <button type="button" id="refresh">تحديث القائمة</button>
+    <p id="status" role="status"></p>
+    <ul id="transfers"></ul>
+  </main>
+  <script src="/assets/kamra/sarawat-main-cash.js" defer></script>
+</body>
+</html>

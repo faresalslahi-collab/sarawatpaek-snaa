@@ -1305,9 +1305,12 @@ def tills_board(property: str):
 @require_perm("Cashier Session", "operate_till")
 def receive_transfer(transfer: str, pin: str | None = None):
 	"""The cash office confirms a drop arrived."""
-	t = frappe.get_doc("Cash Transfer", transfer)
+	t = frappe.get_doc("Cash Transfer", transfer, for_update=True)
 	from kamra.authz import assert_property_access, require_cashier_pin
+	from kamra.sarawat_cash_receiver import protected_main_drop
 	assert_property_access(t.property)
+	if protected_main_drop(t.property, t.to_terminal):
+		frappe.throw("Use the designated main cash receipt inbox for this drop.", frappe.PermissionError)
 	if t.kind != "Drop" or t.status != "Pending":
 		frappe.throw("This transfer is not waiting to be received.")
 	require_cashier_pin(t.property, pin)
