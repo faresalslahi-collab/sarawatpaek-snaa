@@ -1,0 +1,39 @@
+name: Package scoped Sarawat checkout assets
+on:
+  push:
+    branches: [uat/sarawat-phase1-package-job]
+    paths: [.github/workflows/sarawat-scoped-package.yml]
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      EXPECTED: 9c998f5be0f00e616cfea6eb73fff4fcc5b3c8ed
+      CANDIDATE: uat/sarawat-phase1-scoped
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: uat/sarawat-phase1-scoped
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and verify only the deployable app assets
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          (cd frontend && npm ci && npm run build)
+          (cd kamra/public/frontend
+            grep -F '/assets/kamra/frontend/assets/index-C3mdWLLC.js' index.html
+            sha256sum --check <<'EOF'
+          689169030fb842678555c3929c7c6c078aaedbec3f186376aa6ac75703446103  assets/index-C3mdWLLC.js
+          4980c4f024413859f1022b3a557c3c5789ada5bf2f644bcd88d852e7070d7d68  assets/CheckOutDialog-DyC4hqol.js
+          EOF
+          )
+          git add -A -- kamra/public/frontend
+          test "$(git diff --cached --name-only | grep -cv '^kamra/public/frontend/' || true)" = 0
+          git diff --quiet
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Build verified checkout assets for Sarawat Phase 1'
+          git push origin "HEAD:refs/heads/$CANDIDATE"
+          printf 'Packaged candidate %s\n' "$(git rev-parse HEAD)"
