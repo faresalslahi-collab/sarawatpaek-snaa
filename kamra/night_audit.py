@@ -253,7 +253,18 @@ def check_departures_due(property: str, bd: str) -> dict:
 		         "check_out_date": ("<=", bd)},
 		fields=["name", "guest_name", "room", "check_in_date", "check_out_date"],
 		order_by="check_out_date asc, name asc", limit_page_length=0)
-	items = [_stay_cols(frappe.get_doc("Reservation", r.name)) for r in rows]
+	from kamra.sarawat_majlis_close import applies, due
+	stays = [frappe.get_doc("Reservation", r.name) for r in rows]
+	scoped = {res.name for res in stays if applies(res)}
+	if scoped:
+		from kamra.no_show import property_now
+		now = property_now(property)
+		stays = [res for res in stays if res.name not in scoped or due(res, now)]
+	items = [_stay_cols(res) for res in stays]
+	if any(res.name in scoped for res in stays):
+		return _check("departures_due", "Departures still in house",
+			_severity(property, "departures_due"), items,
+			"Confirm departure for private majlis. Their bookings are not extended automatically.", "/")
 	if cint(_setting(property, "na_auto_extend")):
 		# the run extends them one night itself (auto_extend_departures)
 		return _check(
@@ -278,12 +289,15 @@ def auto_extend_departures(property: str, bd: str) -> list[dict]:
 		return []
 	from frappe.utils import add_days
 	from kamra.api import _amend_dates
+	from kamra.sarawat_majlis_close import applies
 	out = []
 	for name in frappe.get_all(
 		"Reservation", filters={"property": property, "status": "Checked In",
 		                        "check_out_date": ("<=", bd)}, pluck="name",
 		limit_page_length=0):
 		doc = frappe.get_doc("Reservation", name)
+		if applies(doc):
+			continue
 		frappe.db.savepoint("na_auto_extend")
 		try:
 			# the audit is already role-gated; the night auditor may not
