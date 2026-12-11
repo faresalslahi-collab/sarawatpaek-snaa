@@ -72,7 +72,7 @@ jobs:
       - name: Run 11am scheduler scenarios on synthetic database
         run: |
           set -euo pipefail
-          cat > apps/kamra/kamra/tests/test_sarawat_audit_1100.py <<'PY'
+          cat > frappe-bench/apps/kamra/kamra/tests/test_sarawat_audit_1100.py <<'PY'
           from datetime import datetime
           from unittest.mock import patch
           import frappe
