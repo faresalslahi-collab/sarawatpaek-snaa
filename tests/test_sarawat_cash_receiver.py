@@ -53,6 +53,28 @@ class MainCashReceiverTests(unittest.TestCase):
         self.frappe.db.exists.assert_not_called()
         self.frappe.get_all.assert_not_called()
 
+    def test_final_site_only_grants_the_configured_main_receipt(self):
+        self.frappe.local.site = self.receiver.FINAL_SITE
+        key = "sarawat_main_cash_receiver"
+        self.frappe.conf[key] = {
+            "enabled": 1, "property": self.receiver.FINAL_PROPERTY,
+            "terminal": "FINAL-MAIN", "user": self.frappe.session.user,
+        }
+        self.receiver.pending_main_cash()
+        lookup = self.frappe.db.exists.call_args.args[1]
+        self.assertEqual(lookup, {"name": "FINAL-MAIN", "property": self.receiver.FINAL_PROPERTY,
+                                  "kind": "Cash Office", "disabled": 0})
+        self.assertTrue(self.receiver.protected_main_drop(self.receiver.FINAL_PROPERTY, "FINAL-MAIN"))
+        self.assertFalse(self.receiver.protected_main_drop(self.receiver.FINAL_PROPERTY, "OTHER"))
+        self.frappe.session.user = "not-the-configured-receiver@example.invalid"
+        with self.assertRaises(PermissionError):
+            self.receiver.pending_main_cash()
+        self.frappe.local.site = "other.example.invalid"
+        self.frappe.session.user = self.frappe.conf[key]["user"]
+        with self.assertRaises(PermissionError):
+            self.receiver.pending_main_cash()
+        self.assertFalse(self.receiver.protected_main_drop(self.receiver.FINAL_PROPERTY, "FINAL-MAIN"))
+
     def test_role_alone_does_not_authorize_another_user(self):
         self.frappe.session.user = "somebody-else@example.invalid"
         with self.assertRaises(PermissionError):

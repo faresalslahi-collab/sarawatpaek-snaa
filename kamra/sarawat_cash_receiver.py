@@ -1,4 +1,4 @@
-"""Sarawat UAT: a cash transfer inbox without cashier/session privileges."""
+"""Sarawat: a cash transfer inbox without general cashier/session privileges."""
 
 from decimal import Decimal, InvalidOperation
 
@@ -12,16 +12,48 @@ UAT_SITE = "sarawatpark-test.nvi.frappe.cloud"
 UAT_PROPERTY = "Sarawat Park UAT"
 
 
+FINAL_SITE = "sarawatpark-final.frappe.cloud"
+FINAL_PROPERTY = "فندق ومنتجع السروات بارك"
+
+
+def _final_config():
+	"""Disabled unless the owner configures the exact final-site audience."""
+	if frappe.local.site != FINAL_SITE:
+		return {}
+	cfg = frappe.conf.get("sarawat_main_cash_receiver")
+	if (
+		not isinstance(cfg, dict) or cfg.get("enabled") != 1
+		or cfg.get("property") != FINAL_PROPERTY
+		or not isinstance(cfg.get("terminal"), str) or not cfg["terminal"].strip()
+		or not isinstance(cfg.get("user"), str) or not cfg["user"].strip()
+		or cfg["user"] in {"Guest", "Administrator"}
+	):
+		return {}
+	return cfg
+
+
+def protected_main_drop(property_name, destination):
+	"""The ordinary cashier screen must not receive a protected main drop."""
+	cfg = _final_config()
+	return bool(cfg and property_name == cfg["property"] and destination == cfg["terminal"])
+
+
 def _scope():
 	user = frappe.session.user
 	site = frappe.local.site
-	property_name = frappe.conf.get("sarawat_cash_receiver_uat_property")
-	destination = frappe.conf.get("sarawat_cash_receiver_uat_terminal")
-	receiver = frappe.conf.get("sarawat_cash_receiver_uat_user")
+	if site == UAT_SITE:
+		property_name = frappe.conf.get("sarawat_cash_receiver_uat_property")
+		destination = frappe.conf.get("sarawat_cash_receiver_uat_terminal")
+		receiver = frappe.conf.get("sarawat_cash_receiver_uat_user")
+		expected_property = UAT_PROPERTY
+	else:
+		cfg = _final_config()
+		property_name, destination, receiver = (cfg.get(k) for k in ("property", "terminal", "user"))
+		expected_property = FINAL_PROPERTY
 	if (
-		site != UAT_SITE or not user or user in {"Guest", "Administrator"}
+		not user or user in {"Guest", "Administrator"}
 		or user != receiver or ROLE not in frappe.get_roles() or is_agent_identity()
-		or property_name != UAT_PROPERTY or not destination
+		or property_name != expected_property or not destination
 	):
 		frappe.throw("Cash receipt inbox is not available for this user.", frappe.PermissionError)
 	assert_property_access(property_name)
