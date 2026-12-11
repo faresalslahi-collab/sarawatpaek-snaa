@@ -99,6 +99,7 @@ def auto_check_out_for_property(property: str, now: datetime | None = None) -> l
 	from kamra.api import check_out
 	from kamra.savings import log_action
 	done = []
+	from kamra.sarawat_majlis_close import applies
 	for name, out_date in frappe.get_all(
 			"Reservation",
 			filters={"property": property, "status": "Checked In",
@@ -107,6 +108,8 @@ def auto_check_out_for_property(property: str, now: datetime | None = None) -> l
 			as_list=True):
 		if getdate(out_date) == now.date() and now.time() < at:
 			continue
+		if applies(frappe.get_doc("Reservation", name)):
+			continue  # the scoped majlis job owns its own cutoff and departure evidence
 		frappe.db.savepoint("auto_stay")
 		try:
 			check_out(name)
