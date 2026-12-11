@@ -23,6 +23,17 @@ def parse(value):
 
 
 class MajlisClose(unittest.TestCase):
+    def test_booking_and_confirmation_use_only_the_scoped_slot(self):
+        self.assertEqual(self.m.booking_slots("Sarawat Park UAT", ["UAT-STD", "UAT-VMJ"]),
+                         {"UAT-VMJ": {"from": "12:00", "to": "04:00"}})
+        self.res.update(planned_check_in_time="12:00:00", planned_check_out_time="4:00:00")
+        self.assertEqual(self.m.booked_slot(self.res),
+                         {"majlis_slot": {"from": "12:00", "to": "04:00"}})
+        self.res.is_day_use = 1
+        self.assertEqual(self.m.booked_slot(self.res), {})
+        self.fr.local.site = "sarawatpark-final.frappe.cloud"
+        self.assertEqual(self.m.booking_slots("Sarawat Park UAT", ["UAT-VMJ"]), {})
+
     def setUp(self):
         self.clock = datetime(2026, 12, 12, 4)
         self.fr = types.ModuleType("frappe")
