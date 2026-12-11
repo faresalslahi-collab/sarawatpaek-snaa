@@ -1305,7 +1305,7 @@ def tills_board(property: str):
 @require_perm("Cashier Session", "operate_till")
 def receive_transfer(transfer: str, pin: str | None = None):
 	"""The cash office confirms a drop arrived."""
-	t = frappe.get_doc("Cash Transfer", transfer)
+	t = frappe.get_doc("Cash Transfer", transfer, for_update=True)
 	from kamra.authz import assert_property_access, require_cashier_pin
 	assert_property_access(t.property)
 	if t.kind != "Drop" or t.status != "Pending":
