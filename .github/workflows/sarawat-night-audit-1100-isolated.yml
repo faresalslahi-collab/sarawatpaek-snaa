@@ -1,0 +1,143 @@
+name: Sarawat isolated 11am night audit
+on:
+  push:
+    branches: [uat/night-audit-1100-isolated]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: apps/kamra
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y redis-server mariadb-client
+          sudo service redis-server start
+          npm install -g yarn
+
+      - name: Configure MariaDB
+        run: |
+          mysql -h 127.0.0.1 -uroot -proot -e "
+            SET GLOBAL character_set_server = 'utf8mb4';
+            SET GLOBAL collation_server = 'utf8mb4_unicode_ci';"
+
+      - name: Init bench
+        run: |
+          pip install frappe-bench
+          # pinned to the stable release tag: the version-16 branch tip
+          # currently ships an UnboundLocalError in frappe/locale.py
+          bench init --skip-redis-config-generation --skip-assets \
+            --frappe-branch v16.25.0 frappe-bench
+          cd frappe-bench
+          bench set-config -g db_host 127.0.0.1
+          bench set-config -g redis_cache redis://127.0.0.1:6379
+          bench set-config -g redis_queue redis://127.0.0.1:6379
+          bench set-config -g redis_socketio redis://127.0.0.1:6379
+
+      - name: Install app & site
+        run: |
+          cd frappe-bench
+          bench get-app payments
+          bench get-app kamra "${GITHUB_WORKSPACE}/apps/kamra"
+          bench new-site test.localhost \
+            --mariadb-user-host-login-scope='%' \
+            --db-root-password root --admin-password admin
+          bench --site test.localhost install-app kamra
+          bench --site test.localhost set-config developer_mode 1
+      - name: Run 11am scheduler scenarios on synthetic database
+        run: |
+          set -euo pipefail
+          cat > apps/kamra/kamra/tests/test_sarawat_audit_1100.py <<'PY'
+          from datetime import datetime
+          from unittest.mock import patch
+          import frappe
+          from kamra import cashier, folio, night_audit
+          from kamra.tests.audit_fixtures import PROP_A, TODAY, YESTERDAY, charges, d
+          from kamra.tests import test_night_audit_schedule as base
+          
+          class Schedule1100(base.NightAuditScheduleTestCase):
+              def configure(self):
+                  for key, value in {
+                      "night_audit_auto": 1, "night_audit_time": "11:00",
+                      "night_audit_grace_minutes": 0, "na_auto_extend": 0,
+                      "na_auto_audit_with_blockers": "Hold and alert",
+                      "na_block_departures": 1, "na_block_open_tills": 1,
+                  }.items():
+                      self.setting(key, value)
+                  self.setting("night_audit_auto", 0, base.PROP_B)
+                  frappe.db.set_value("Property", PROP_A, "timezone", "Asia/Aden")
+          
+              def local_tick(self, t):
+                  with patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(f"{TODAY} {t}:00")):
+                      self.tick(t)
+                  self.log_error.assert_not_called()
+          
+              def test_1100_clean_closes_and_posts_once(self):
+                  self.configure()
+                  stay = base.make_reservation(PROP_A, self.rt, d(-2), d(2), status="Checked In", room=self.room)
+                  self.local_tick("10:45")
+                  self.assertEqual(self.logs(), [])
+                  self.assertEqual(self.bd(), YESTERDAY)
+                  self.local_tick("11:00")
+                  self.local_tick("11:15")
+                  self.assertEqual(self.closed(), [YESTERDAY])
+                  self.assertEqual(self.bd(), TODAY)
+                  self.assertEqual(len(charges(stay.name, "Room")), 1)
+                  self.assertEqual([(x.status, x.run_trigger) for x in self.logs()], [("Closed", "Scheduled")])
+          
+              def check_hold(self, reason):
+                  self.local_tick("10:45")
+                  self.assertEqual(self.logs(), [])
+                  self.local_tick("11:00")
+                  self.local_tick("11:15")
+                  self.assertEqual(self.closed(), [])
+                  self.assertEqual(self.bd(), YESTERDAY)
+                  self.assertEqual(self.calls.count(PROP_A), 1)
+                  self.assertEqual([(x.status, x.run_trigger) for x in self.logs()], [("Held", "Scheduled")])
+                  self.assertIn(reason, [b["key"] for b in night_audit.open_blockers(night_audit.run_checks(PROP_A, YESTERDAY))])
+                  self.alert.assert_called_once()
+          
+              def test_1100_open_till_holds(self):
+                  self.configure()
+                  cashier.open_session(PROP_A, opening_float=0)
+                  self.check_hold("open_tills")
+          
+              def test_1100_due_departure_holds_without_extension(self):
+                  self.configure()
+                  stay = base.make_reservation(PROP_A, self.rt, d(-2), YESTERDAY, status="Checked In", room=self.room)
+                  self.check_hold("departures_due")
+                  self.assertEqual(str(frappe.db.get_value("Reservation", stay.name, "check_out_date")), YESTERDAY)
+                  self.assertEqual(charges(stay.name, "Room"), [])
+          PY
+          cd frappe-bench
+          bench --site test.localhost set-config allow_tests true
+          for scenario in test_1100_clean_closes_and_posts_once test_1100_open_till_holds test_1100_due_departure_holds_without_extension; do
+            bench --site test.localhost run-tests --module kamra.tests.test_sarawat_audit_1100 --test "$scenario" 2>&1 | tee "$scenario.log"
+            grep -qE '^Ran 1 test ' "$scenario.log"
+            grep -qE '^OK$' "$scenario.log"
+          done
