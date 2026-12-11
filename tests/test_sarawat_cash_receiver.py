@@ -30,6 +30,7 @@ class MainCashReceiverTests(unittest.TestCase):
         }
         self.frappe.get_roles = Mock(return_value=["Sarawat Main Cash Receiver"])
         self.frappe.db = SimpleNamespace(exists=Mock(return_value=True), get_value=Mock(return_value="drop-1"))
+        self.frappe.cache = SimpleNamespace(delete_value=Mock())
         self.frappe.get_all = Mock(return_value=[])
         self.doc = SimpleNamespace(name="drop-1", amount=5000, status="Pending", save=Mock())
         self.frappe.get_doc = Mock(return_value=self.doc)
@@ -96,6 +97,27 @@ class MainCashReceiverTests(unittest.TestCase):
             self.receiver.receive_main_cash("drop-1", "5000.00", "dummy")
         self.assertEqual(self.doc.status, "Pending")
         self.doc.save.assert_not_called()
+
+    def test_first_enrollment_locks_identity_and_cannot_overwrite_existing_pin(self):
+        self.frappe.db.get_value.side_effect = [self.frappe.session.user, None]
+        created = Mock()
+        self.frappe.get_doc.return_value = created
+        self.assertEqual(self.receiver.enroll_main_cash_pin("128459"), {"enrolled": True})
+        self.assertEqual(self.frappe.db.get_value.call_args_list[0].args[:2],
+                         ("User", self.frappe.session.user))
+        self.assertTrue(self.frappe.db.get_value.call_args_list[0].kwargs["for_update"])
+        created.insert.assert_called_once_with(ignore_permissions=True)
+        self.frappe.db.get_value.side_effect = None
+        created.must_reset = 0
+        with self.assertRaises(ValueError):
+            self.receiver.enroll_main_cash_pin("192865")
+        created.save.assert_not_called()
+
+    def test_enrollment_rejects_unscoped_users(self):
+        self.frappe.session.user = "not-synthetic@example.invalid"
+        with self.assertRaises(PermissionError):
+            self.receiver.enroll_main_cash_pin("128459")
+        self.frappe.get_doc.assert_not_called()
 
     def test_single_receipt_and_replay_rejected(self):
         result = self.receiver.receive_main_cash("drop-1", "5000.00", "dummy")

@@ -4,6 +4,35 @@
   const refresh = document.querySelector("#refresh");
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const api = "/api/method/kamra.sarawat_cash_receiver.";
+  const enrollment = document.querySelector("#enroll-pin");
+  if (enrollment) {
+    refresh.disabled = true;
+    enrollment.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = enrollment.elements.namedItem("new_pin");
+      const button = enrollment.querySelector("button");
+      const feedback = document.querySelector("#enrollment-status");
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const response = await fetch(api + "enroll_main_cash_pin", {
+          method: "POST",
+          headers: { "X-Frappe-CSRF-Token": csrf },
+          body: new URLSearchParams({ pin: input.value }),
+        });
+        if (!response.ok || (await response.json()).message?.enrolled !== true) {
+          throw new Error("enrollment");
+        }
+        location.reload();
+      } catch {
+        feedback.textContent = "تعذّر حفظ الرمز. حدّث الصفحة أو راجع المسؤول.";
+      } finally {
+        input.value = "";
+        button.disabled = false;
+      }
+    });
+    return;
+  }
   let busy = false;
   function control(form, label, name, type) {
     const holder = document.createElement("label");

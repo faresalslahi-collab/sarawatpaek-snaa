@@ -34,6 +34,37 @@ def _scope():
 	return user, property_name, destination
 
 
+def needs_pin_enrollment(user):
+	doc = frappe.db.get_value("Cashier PIN", user, ["user", "must_reset"], as_dict=True)
+	return not doc or bool(doc.must_reset)
+
+
+@frappe.whitelist(methods=["POST"])
+def enroll_main_cash_pin(pin: str):
+	"""Enroll only the signed-in scoped receiver, without general till access."""
+	user, _, _ = _scope()
+	pin = str(pin or "").strip()
+	if not pin.isascii() or not pin.isdecimal() or not 4 <= len(pin) <= 8:
+		frappe.throw("The PIN must be 4 to 8 digits.")
+	# The User row exists even for first enrollment. Lock it before looking
+	# at the PIN so parallel enrollment attempts cannot replace one another.
+	frappe.db.get_value("User", user, "name", for_update=True)
+	if frappe.db.get_value("Cashier PIN", user, "user", for_update=True):
+		doc = frappe.get_doc("Cashier PIN", user, for_update=True)
+		if not doc.must_reset:
+			frappe.throw("A cashier PIN is already enrolled. Ask the administrator to reset it if needed.")
+		doc.pin = pin
+		doc.must_reset = 0
+		doc.pin_attempts = 0
+		doc.locked_until = None
+		doc.save(ignore_permissions=True)
+	else:
+		frappe.get_doc({"doctype": "Cashier PIN", "user": user, "pin": pin}).insert(ignore_permissions=True)
+	frappe.cache.delete_value(f"kamra_supervisor_pin_fails:{user}")
+	frappe.cache.delete_value(f"kamra_cashier_unlock:{user}")
+	return {"enrolled": True}
+
+
 @frappe.whitelist(methods=["GET"])
 def pending_main_cash():
 	user, property_name, destination = _scope()
