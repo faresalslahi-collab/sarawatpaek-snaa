@@ -69,14 +69,14 @@ def _recalculate(folio):
 	folio.balance = float(raw + adj - paid)
 
 
-def open_folio(reservation) -> str:
+def open_folio(reservation, *, preview=None) -> str:
 	"""Open (or return) the folio for a reservation. Called at check-in."""
 	existing = frappe.db.get_value(
 		"Folio", {"reservation": reservation.name, "folio_type": "Guest"}
 	)
 	if existing:
-		_post_addons(reservation, existing)
-		_post_pet_charge(reservation, existing)
+		_post_addons(reservation, existing, preview=preview)
+		_post_pet_charge(reservation, existing, preview=preview)
 		return existing
 	folio = frappe.get_doc({
 		"doctype": "Folio",
@@ -110,15 +110,18 @@ def open_folio(reservation) -> str:
 				"auto_posted": 1,
 			})
 	_recalculate(folio)
-	from kamra.ledger import save_folio
-	save_folio(folio)
+	if preview is None:
+		from kamra.ledger import save_folio
+		save_folio(folio)
+	else:
+		preview.add(folio)
 	if reservation.flags.get("carried_forward"):
 		# an in-house guest moved over at go-live: the old system billed
 		# the one-time fees, and they arrive inside the opening balance
 		return folio.name
-	_post_addons(reservation, folio.name)
-	_post_cleaning_fee(reservation, folio.name)
-	_post_pet_charge(reservation, folio.name)
+	_post_addons(reservation, folio.name, preview=preview)
+	_post_cleaning_fee(reservation, folio.name, preview=preview)
+	_post_pet_charge(reservation, folio.name, preview=preview)
 	return folio.name
 
 
@@ -251,16 +254,16 @@ def sync_voucher_discount(reservation):
 	save_folios({folio: doc})
 
 
-def _post_cleaning_fee(reservation, folio_name: str):
+def _post_cleaning_fee(reservation, folio_name: str, *, preview=None):
 	"""Post one-time cleaning fee from quote snapshot / property (ADR-008)."""
 	fallback = float(
 		frappe.db.get_value("Property", reservation.property, "cleaning_fee") or 0
 	)
 	_post_stay_fee(reservation, folio_name, "cleaning_fee", "Cleaning Fee",
-	               "Cleaning fee", fallback)
+	               "Cleaning fee", fallback, preview=preview)
 
 
-def _post_pet_charge(reservation, folio_name: str):
+def _post_pet_charge(reservation, folio_name: str, *, preview=None):
 	"""Post the pet charge once per stay, at what the guest was quoted."""
 	pets = int(reservation.get("pets") or 0)
 	if pets <= 0:
@@ -276,11 +279,11 @@ def _post_pet_charge(reservation, folio_name: str):
 		date_diff(reservation.check_out_date, reservation.check_in_date),
 	)) if prop.get("pets_allowed") else 0.0
 	_post_stay_fee(reservation, folio_name, "pet_charge", "Pet Charge",
-	               f"Pets × {pets}", fallback)
+	               f"Pets × {pets}", fallback, preview=preview)
 
 
 def _post_stay_fee(reservation, folio_name: str, component: str,
-                   charge_type: str, description: str, fallback: float):
+                   charge_type: str, description: str, fallback: float, *, preview=None):
 	"""Post a one-time stay fee at the amount and tax in the booking's quote
 	snapshot, so a later price change never re-bills the guest. Without a
 	snapshot line it posts `fallback` untaxed. Idempotent per folio."""
@@ -313,8 +316,11 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 		{"parent": folio_name, "charge_type": charge_type, "auto_posted": 1},
 	):
 		return
-	doc = frappe.get_doc("Folio", folio_name)
+	doc = preview.load(folio_name) if preview is not None else frappe.get_doc("Folio", folio_name)
 	if doc.status == "Closed":
+		return
+	if preview is not None and any(c.charge_type == charge_type and c.auto_posted
+	                               for c in doc.charges):
 		return
 	line = {
 		"posting_date": nowdate(),
@@ -331,18 +337,19 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	doc.append("charges", line)
 	if levy:
 		doc.append("charges", levy)
-	_recalculate(doc)
-	from kamra.ledger import save_folio
-	save_folio(doc)
+	if preview is None:
+		_recalculate(doc)
+		from kamra.ledger import save_folio
+		save_folio(doc)
 
 
-def _post_addons(reservation, folio_name: str):
+def _post_addons(reservation, folio_name: str, *, preview=None):
 	"""Post booking-time add-ons (experiences) that haven't hit the folio
 	yet. Idempotent via the row's posted flag."""
-	pending = [a for a in reservation.get("addons") or [] if not a.posted]
+	pending = [a for a in reservation.get("addons") or [] if not a.posted and (preview is None or a.name not in preview.addons)]
 	if not pending:
 		return
-	doc = frappe.get_doc("Folio", folio_name)
+	doc = preview.load(folio_name) if preview is not None else frappe.get_doc("Folio", folio_name)
 	if doc.status == "Closed":
 		return
 	for a in pending:
@@ -363,15 +370,19 @@ def _post_addons(reservation, folio_name: str):
 		doc.append("charges", line)
 		if levy:
 			doc.append("charges", levy)
-		frappe.db.set_value("Stay Addon", a.name, "posted", 1,
-		                    update_modified=False)
-		a.posted = 1
-	_recalculate(doc)
-	from kamra.ledger import save_folio
-	save_folio(doc)
+		if preview is None:
+			frappe.db.set_value("Stay Addon", a.name, "posted", 1,
+			                    update_modified=False)
+			a.posted = 1
+		else:
+			preview.addons.add(a.name)
+	if preview is None:
+		_recalculate(doc)
+		from kamra.ledger import save_folio
+		save_folio(doc)
 
 
-def open_group_folio(group_booking: str) -> str:
+def open_group_folio(group_booking: str, *, preview=None) -> str:
 	"""Open (or return) the group's master folio - one consolidated bill
 	for everything the company (or the main room) pays across all rooms of
 	the group. It is anchored to the group's main room when one is set,
@@ -411,11 +422,14 @@ def open_group_folio(group_booking: str) -> str:
 		"opened_on": now_datetime(),
 	})
 	_recalculate(folio)
-	folio.insert(ignore_permissions=True)
+	if preview is None:
+		folio.insert(ignore_permissions=True)
+	else:
+		preview.add(folio)
 	return folio.name
 
 
-def open_company_folio(reservation) -> str:
+def open_company_folio(reservation, *, preview=None) -> str:
 	"""Open (or return) the Company folio of a corporate stay."""
 	existing = frappe.db.get_value(
 		"Folio",
@@ -424,7 +438,7 @@ def open_company_folio(reservation) -> str:
 	)
 	if existing:
 		return existing
-	return split_folio(reservation.name, "Company")
+	return split_folio(reservation.name, "Company", preview=preview)
 
 
 # What a credit company pays when it has NO billing rules of its own - the
@@ -475,7 +489,7 @@ def _company_pays(company: str, charge_type: str,
 	return covered is None or charge_type in covered
 
 
-def target_folio(reservation, charge_type: str, is_alcohol: int = 0) -> str:
+def target_folio(reservation, charge_type: str, is_alcohol: int = 0, *, preview=None) -> str:
 	"""Route a charge to the right folio of the stay.
 
 	Group stays route company-payable charge types to the ONE group
@@ -498,15 +512,15 @@ def target_folio(reservation, charge_type: str, is_alcohol: int = 0) -> str:
 				["company", "master_reservation", "master_pays"], as_dict=True)
 			if g.company and _company_pays(
 					g.company, charge_type, reservation.get("property")):
-				return open_group_folio(group)
+				return preview.target("Group", group) if preview is not None else open_group_folio(group)
 			if g.master_reservation and not reservation.get("pays_own_charges"):
 				covered = COMPANY_BILLING_DEFAULTS.get(g.master_pays, frozenset())
 				if covered is None or charge_type in covered:
-					return open_group_folio(group)
+					return preview.target("Group", group) if preview is not None else open_group_folio(group)
 		if reservation.get("company") and _company_pays(
 				reservation.company, charge_type, reservation.get("property")):
-			return open_company_folio(reservation)
-	return open_folio(reservation)
+			return preview.target("Company", reservation) if preview is not None else open_company_folio(reservation)
+	return preview.target("Guest", reservation) if preview is not None else open_folio(reservation)
 
 
 def invoice_company(folio) -> str | None:
@@ -854,13 +868,17 @@ def _nightly_gst(reservation, date) -> float:
 	return float(gst)
 
 
-def _append_charge(folios, reservation, charge_type, line, is_alcohol=0):
+def _append_charge(folios, reservation, charge_type, line, is_alcohol=0, *, preview=None):
 	"""Append a line to the routed folio, reusing loaded docs so a multi-
 	night posting run saves each folio once."""
-	name = target_folio(reservation, charge_type, is_alcohol)
-	if name not in folios:
-		folios[name] = frappe.get_doc("Folio", name)
-	folios[name].append("charges", line)
+	name = target_folio(reservation, charge_type, is_alcohol, preview=preview)
+	if preview is not None:
+		folios[name] = preview.load(name)
+		preview.append(name, line)
+	else:
+		if name not in folios:
+			folios[name] = frappe.get_doc("Folio", name)
+		folios[name].append("charges", line)
 	return name
 
 
@@ -981,17 +999,17 @@ def repost_levy(folio_name: str, levy, old, new) -> None:
 	emit_folio_posted(folio, folio.charges[-1])
 
 
-def _append_extra(folios, reservation, charge_type, line, reading):
+def _append_extra(folios, reservation, charge_type, line, reading, *, preview=None):
 	"""An extra's line and, where the booking carries the levy on extras, its
 	levy line on the same bill."""
 	levy = levy_line(reservation.property, line, reading["levy_included"]) \
 		if reading["levy_on_extras"] else None
-	name = _append_charge(folios, reservation, charge_type, line)
+	name = _append_charge(folios, reservation, charge_type, line, preview=preview)
 	if levy:
 		folios[name].append("charges", levy)
 
 
-def post_room_night(reservation, date, folios=None) -> bool:
+def post_room_night(reservation, date, folios=None, *, preview=None) -> bool:
 	"""Post one night's room (and meal plan) charge, routed by the
 	company's billing rules. Skips dates already posted - safe to call
 	from both audit and checkout. Pass `folios` (a dict) to batch saves
@@ -1027,9 +1045,9 @@ def post_room_night(reservation, date, folios=None) -> bool:
 			"reception_discount_amount": night.get("reception_discount_amount") if night else 0,
 			"gst_rate": gst_rate,
 			"auto_posted": 1,
-		})
+		}, preview=preview)
 		posted = True
-		_post_room_levy(folios, reservation, date, night_rate)
+		_post_room_levy(folios, reservation, date, night_rate, preview=preview)
 
 	# Its own charge type, not the shared Misc bucket: dedupe is by type and
 	# date, so a sundry the desk had already typed as Misc that day would
@@ -1054,7 +1072,7 @@ def post_room_night(reservation, date, folios=None) -> bool:
 			"amount": net,
 			"gst_rate": gst_rate,
 			"auto_posted": 1,
-		}, reading)
+		}, reading, preview=preview)
 		posted = True
 
 	if reservation.meal_plan and not _charge_posted(
@@ -1080,14 +1098,14 @@ def post_room_night(reservation, date, folios=None) -> bool:
 				"amount": meal_amount,
 				"gst_rate": _fnb_gst(reservation.property),
 				"auto_posted": 1,
-			}, reading)
+			}, reading, preview=preview)
 
-	if own_batch:
+	if own_batch and preview is None:
 		save_folios(folios)
 	return posted
 
 
-def _post_room_levy(folios, reservation, date, night_rate):
+def _post_room_levy(folios, reservation, date, night_rate, *, preview=None):
 	"""The property's per-night levy on the room rate (municipality fee,
 	city / tourism tax) - its own line so the invoice shows it and the
 	ledger books it apart from room revenue."""
@@ -1131,7 +1149,7 @@ def _post_room_levy(folios, reservation, date, night_rate):
 		            if int(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1)
 		            else 0,
 		"auto_posted": 1,
-	})
+	}, preview=preview)
 
 
 def posted_levy_lines(reservation_name: str) -> list:
@@ -1265,7 +1283,7 @@ def voided_levy_nights(reservation_name: str) -> set:
 		""", {"res": reservation_name})}
 
 
-def post_rate_lines(reservation, lines: list) -> None:
+def post_rate_lines(reservation, lines: list, *, preview=None) -> None:
 	"""Post rate-change / rate-correction lines (from
 	Reservation.hold_charged_nights) on the folio each night went to, dated
 	the business date. Posted lines are never edited or deleted; a night
@@ -1278,10 +1296,8 @@ def post_rate_lines(reservation, lines: list) -> None:
 		name = line["folio"]
 		charge_type = line.get("charge_type") or RATE_ADJUSTMENT
 		if not name or frappe.db.get_value("Folio", name, "status") == "Closed":
-			name = target_folio(reservation, charge_type)
-		if name not in folios:
-			folios[name] = frappe.get_doc("Folio", name)
-		folios[name].append("charges", {
+			name = target_folio(reservation, charge_type, preview=preview)
+		charge = {
 			"posting_date": day,
 			"stay_date": line["night"],
 			"charge_type": charge_type,
@@ -1293,8 +1309,15 @@ def post_rate_lines(reservation, lines: list) -> None:
 			"reception_discount_amount": line.get("reception_discount_amount", 0),
 			"gst_rate": line["gst_rate"],
 			"auto_posted": 1,
-		})
-	save_folios(folios)
+		}
+		if preview is not None:
+			preview.append(name, charge)
+		else:
+			if name not in folios:
+				folios[name] = frappe.get_doc("Folio", name)
+			folios[name].append("charges", charge)
+	if preview is None:
+		save_folios(folios)
 
 
 def save_folios(folios: dict):
@@ -1320,10 +1343,13 @@ def carried_forward_until(reservation_name: str):
 	return getdate(cutoff) if cutoff else None
 
 
-def post_remaining_nights(reservation) -> int:
+def post_remaining_nights(reservation, *, preview=None) -> int:
 	"""At checkout: make sure every night of the stay is on its folio(s) -
 	from go-live on, for a stay carried forward from the old system."""
-	open_folio(reservation)  # guest folio always exists after checkout
+	if preview is None:
+		open_folio(reservation)  # guest folio always exists after checkout
+	else:
+		preview.target("Guest", reservation)
 	folios: dict = {}
 	posted = 0
 	date = getdate(reservation.check_in_date)
@@ -1334,14 +1360,15 @@ def post_remaining_nights(reservation) -> int:
 	if getattr(reservation, "is_day_use", 0) and end == date:
 		end = getdate(add_days(date, 1))  # day-use bills its one date
 	while date < end:
-		if post_room_night(reservation, date, folios):
+		if post_room_night(reservation, date, folios, preview=preview):
 			posted += 1
 		date = getdate(add_days(date, 1))
-	save_folios(folios)
+	if preview is None:
+		save_folios(folios)
 	return posted
 
 
-def split_folio(reservation: str, folio_type: str = "Extra") -> str:
+def split_folio(reservation: str, folio_type: str = "Extra", *, preview=None) -> str:
 	"""Open an additional folio for a stay (Extra or Company) so charges
 	can be routed/split - e.g. 70/30 corporate vs personal.
 
@@ -1366,7 +1393,10 @@ def split_folio(reservation: str, folio_type: str = "Extra") -> str:
 		"opened_on": now_datetime(),
 	})
 	_recalculate(folio)
-	folio.insert(ignore_permissions=True)
+	if preview is None:
+		folio.insert(ignore_permissions=True)
+	else:
+		preview.add(folio)
 	return folio.name
 
 
@@ -1797,11 +1827,15 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 		frappe.throw("Allowance amount is required.")
 	if not (reason or "").strip():
 		frappe.throw("An allowance needs a reason - it goes on the record.")
+	from kamra.ledger import code_for_charge_type, save_folio
+
 	folio.append("charges", {
 		# the business date, like every other folio line: the calendar runs a
 		# day ahead between midnight and the audit
 		"posting_date": _business_date(folio.property),
 		"charge_type": "Allowance",
+		# The ERP approval hook validates the saved charge, not just its ledger row.
+		"transaction_code": code_for_charge_type("Allowance"),
 		"description": reason.strip(),
 		"allowance_serial": serial,
 		"qty": 1,
@@ -1810,7 +1844,6 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 		"gst_rate": float(gst_rate or 0),
 	})
 	_recalculate(folio)
-	from kamra.ledger import save_folio
 	save_folio(folio)
 	from kamra.localization import money_text
 	from kamra.savings import log_action

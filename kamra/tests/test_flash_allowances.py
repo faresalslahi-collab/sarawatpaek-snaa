@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import frappe
+
 from kamra import folio as folio_mod
 from kamra.reports import _day_stats, manager_flash
 from kamra.tests.audit_fixtures import (
@@ -41,7 +43,24 @@ class FlashAllowancesTestCase(AuditTestCase):
 		self.assertGreater(self.room_revenue, 0)
 		# post_allowance dates the line with frappe.utils.nowdate()
 		with patch("frappe.utils.nowdate", return_value=TODAY):
-			folio_mod.post_allowance(guest_folio(self.res.name), 20000, "UT goodwill")
+			folio_mod.post_allowance(guest_folio(self.res.name), 20000, "UT goodwill",
+			                         serial="UT-9100")
+
+	def test_allowance_code_is_persisted_on_the_charge_and_ledger(self):
+		folio = frappe.get_doc("Folio", guest_folio(self.res.name))
+		lines = [row for row in folio.charges if row.allowance_serial == "UT-9100"]
+		self.assertEqual(len(lines), 1)
+		row = lines[0]
+		self.assertEqual(row.charge_type, "Allowance")
+		self.assertEqual(row.transaction_code, "9100")
+		self.assertEqual(row.total, -20000)
+		entries = frappe.get_all("Folio Ledger Entry", filters={
+			"folio": folio.name, "source_doctype": "Folio Charge", "source_name": row.name,
+		}, fields=["transaction_code", "debit", "credit"])
+		self.assertEqual(len(entries), 1)
+		self.assertEqual(entries[0].transaction_code, "9100")
+		self.assertEqual(entries[0].debit, 0)
+		self.assertEqual(entries[0].credit, 20000)
 
 	def test_allowance_is_not_other_revenue(self):
 		day = _day_stats(PROP_A, TODAY, 1)

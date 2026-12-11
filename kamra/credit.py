@@ -332,10 +332,10 @@ def _city_ledger_moves(reservation: str) -> list[tuple[str, str, float]]:
 	return out
 
 
-def checkout_credit_checks(reservation: str) -> list[dict]:
+def checkout_credit_checks(reservation: str, *, moves=None) -> list[dict]:
 	"""One credit check per company the stay's bills would move to."""
 	by_company: dict[str, list] = {}
-	for folio, company, bal in _city_ledger_moves(reservation):
+	for folio, company, bal in (_city_ledger_moves(reservation) if moves is None else moves):
 		by_company.setdefault(company, []).append((folio, bal))
 	prop = frappe.db.get_value("Reservation", reservation, "property")
 	out = []
@@ -354,16 +354,16 @@ def checkout_credit_preview(reservation: str):
 	would move to, so the desk can warn, or ask Finance / a Hotel Admin to
 	override a block. Check-out re-runs the same check itself.
 
-	Check-out first posts any night not yet on the folio, so the preview
-	does the same inside a savepoint it rolls back - the amounts match
-	what check-out will move, and nothing is written."""
-	from kamra.folio import post_remaining_nights
-	frappe.db.savepoint("kamra_credit_preview")
-	try:
-		post_remaining_nights(frappe.get_doc("Reservation", reservation))
-		checks = [_for_ui(c) for c in checkout_credit_checks(reservation)]
-	finally:
-		frappe.db.rollback(save_point="kamra_credit_preview")
+	The projected amounts include nights that checkout would post.
+	"""
+	from kamra.authz import assert_property_access
+	from kamra.checkout import settlement_position
+	from kamra.checkout_preview import project
+	stay = frappe.get_doc("Reservation", reservation)
+	assert_property_access(stay.property)
+	preview = project(stay)
+	moves = settlement_position(reservation, preview=preview)["to_city_ledger"]
+	checks = [_for_ui(c) for c in checkout_credit_checks(reservation, moves=moves)]
 	prop = frappe.db.get_value("Reservation", reservation, "property")
 	return {
 		"reservation": reservation,

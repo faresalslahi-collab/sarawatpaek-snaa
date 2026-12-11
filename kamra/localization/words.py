@@ -87,9 +87,39 @@ def number_in_words(n: int, indian: bool = True) -> str:
 	return _grouped(n, INDIAN_GROUPS if indian else INTERNATIONAL_GROUPS).strip()
 
 
+def _yemeni_amount_in_words(whole: int, fraction: int, negative: bool) -> str:
+	# Frappe already ships num2words. Use its Arabic cardinal spellings,
+	# not its currency mode, which falls back to Saudi riyals and halalas.
+	from num2words import num2words
+
+	def spell(number: int) -> str:
+		return num2words(number, lang="ar").replace(" و ", " و")
+
+	if whole == 1:
+		words = "ريال يمني واحد"
+	elif whole == 2:
+		words = "ريالان يمنيان"
+	else:
+		unit = "ريال يمني"
+		if 3 <= whole <= 10:
+			unit = "ريالات يمنية"
+		elif whole % 100 >= 11:
+			unit = "ريالًا يمنيًا"
+		words = f"{spell(whole)} {unit}"
+	if fraction == 1:
+		words += " وفلس واحد"
+	elif fraction == 2:
+		words += " وفلسان"
+	elif fraction:
+		unit = "فلوس" if fraction <= 10 else "فلسًا"
+		words += f" و{spell(fraction)} {unit}"
+	return f"{'سالب ' if negative else ''}{words} فقط"
+
+
 def amount_in_words(amount, currency: str = "INR", indian: bool = True) -> str:
 	"""The full invoice line: "Rupees Three Thousand Five Hundred Only", or
-	with paise when the amount isn't whole."""
+	with paise when the amount isn't whole. YER invoices spell out the
+	amount and currency in Arabic."""
 	value = Decimal(str(amount or 0)).quantize(Decimal("0.01"),
 	                                           rounding=ROUND_HALF_UP)
 	negative = value < 0
@@ -97,8 +127,10 @@ def amount_in_words(amount, currency: str = "INR", indian: bool = True) -> str:
 	whole = int(value)
 	fraction = int((value - whole) * 100)
 
-	main, sub = CURRENCY_WORDS.get(
-		(currency or "").upper(), ((currency or "").upper(), None))
+	currency = (currency or "").strip().upper()
+	if currency == "YER":
+		return _yemeni_amount_in_words(whole, fraction, negative)
+	main, sub = CURRENCY_WORDS.get(currency, (currency, None))
 	words = f"{main} {number_in_words(whole, indian)}".strip()
 	if fraction and sub:
 		words += f" and {number_in_words(fraction, indian)} {sub}"
