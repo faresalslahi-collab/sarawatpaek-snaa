@@ -34,6 +34,12 @@ class ReceptionDiscountAmountTest(unittest.TestCase):
 				with self.subTest(tariff=price, amount=amount), self.assertRaises(frappe.ValidationError):
 					policy.validate_discount_amount(amount, price)
 
+	def test_double_discount_cap_is_scoped_to_the_approved_tariff(self):
+		self.assertEqual(policy.validate_discount_amount(5000, 15000, "DBL"), Decimal(5000))
+		for amount, tariff, code in ((5001, 15000, "DBL"), (5000, 15000, "TWN"), (4001, 16000, "DBL")):
+			with self.subTest(amount=amount, tariff=tariff, code=code), self.assertRaises(frappe.ValidationError):
+				policy.validate_discount_amount(amount, tariff, code)
+
 	def test_malformed_values_cannot_become_discounts(self):
 		for amount in (-1, "free", "NaN", "Infinity", "5000.25"):
 			with self.subTest(amount=amount), self.assertRaises(frappe.ValidationError):
@@ -68,6 +74,12 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		return {"property": self.property_name, "room_type": self.types[code],
 		        "check_in_date": self.ci, "check_out_date": self.co, **kwargs}
 
+	def test_double_quote_and_booking_at_ten_thousand_per_night(self):
+		stay = self.stay("DBL", reception_discount_amount=5000)
+		self.assertEqual(api.get_quote(**stay)["amount_after_tax"], 20000)
+		out = api.create_booking(**stay, guest_name="UT Double Discount Cap")
+		self.assertEqual(frappe.get_doc("Reservation", out["reservation"]).amount_after_tax, 20000)
+
 	def test_options_include_only_eligible_room_tariffs_for_front_desk(self):
 		options = api.booking_options(self.property_name)
 		allowed = options["receptionist_discount_policy"]
@@ -79,6 +91,7 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		                                     self.types["TWN"]: 15_000,
 		                                     self.types["TRP"]: 26_000})
 		self.assertEqual((allowed["min_percent"], allowed["max_percent"]), (12.5, 25))
+		self.assertEqual(allowed["max_amounts"], {self.types["DBL"]: 5000})
 		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- isolated reception test persona
 		admin_options = api.booking_options(self.property_name)
 		self.assertIsNone(admin_options["receptionist_discount_policy"])

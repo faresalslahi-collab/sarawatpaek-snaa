@@ -1154,8 +1154,9 @@ def quote(
 	spreads over several rooms; 0 means the whole voucher. A percentage
 	voucher ignores it."""
 	if reception_tariff:
-		from kamra.sarawat_reception_discount import validate_discount_amount
-		off = validate_discount_amount(reception_discount_amount, reception_tariff)
+		from kamra.sarawat_reception_discount import is_scoped_property, room_code, validate_discount_amount
+		code = room_code(property, room_type) if is_scoped_property(property) else None
+		off = validate_discount_amount(reception_discount_amount, reception_tariff, code)
 		agreed_rate = _dec(reception_tariff) - off
 	# a stay for a company is priced on the plan the company negotiated,
 	# unless the caller named a plan of its own
