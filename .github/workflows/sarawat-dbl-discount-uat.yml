@@ -2,10 +2,14 @@ name: Sarawat Double Room discount UAT
 on:
   push:
     branches: [uat/sarawat-dbl-reception-discount-5000]
+  pull_request:
+    branches: [release/sarawat-final-kamra-guarded]
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
 jobs:
   booking:
+    if: github.event_name == 'push' || github.head_ref == 'uat/sarawat-dbl-reception-discount-5000'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
