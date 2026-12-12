@@ -15,6 +15,8 @@ MAJLIS_CODES = frozenset({"PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", 
 RECEPTION_CODES = ROOM_CODES | MAJLIS_CODES
 MIN_PERCENT = Decimal("12.5")
 MAX_PERCENT = Decimal("25")
+DBL_DISCOUNT_TARIFF = Decimal("15000")
+DBL_DISCOUNT_MAX = Decimal("5000")
 
 
 def is_scoped_property(property):
@@ -53,6 +55,12 @@ def eligible_stay(code, first, last):
 	return first < last or (first == last and code in MAJLIS_CODES)
 
 
+def _max_discount(tariff, code):
+	if code == "DBL" and tariff == DBL_DISCOUNT_TARIFF:
+		return DBL_DISCOUNT_MAX
+	return tariff * MAX_PERCENT / 100
+
+
 def policy_options(property, rooms):
 	if not is_scoped_receptionist(property):
 		return None
@@ -60,10 +68,12 @@ def policy_options(property, rooms):
 		"min_percent": float(MIN_PERCENT), "max_percent": float(MAX_PERCENT),
 		"daily_majlis": [r.name for r in rooms if r.room_type_code in MAJLIS_CODES],
 		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in RECEPTION_CODES},
+		"max_amounts": {r.name: int(DBL_DISCOUNT_MAX) for r in rooms
+		                if r.room_type_code == "DBL" and flt(r.base_price) == float(DBL_DISCOUNT_TARIFF)},
 	}
 
 
-def validate_discount_amount(amount, tariff):
+def validate_discount_amount(amount, tariff, code=None):
 	"""Whole Yemeni rials. Zero means the full tariff, independently of the positive range."""
 	try:
 		value = Decimal(0) if amount is None or amount == "" else Decimal(str(amount))
@@ -72,8 +82,11 @@ def validate_discount_amount(amount, tariff):
 		frappe.throw(_("أدخل مبلغ الخصم بالريال اليمني."))
 	if not base.is_finite() or base <= 0:
 		frappe.throw(_("تعرفة هذا النوع غير محددة. راجع إدارة الفندق."))
+	maximum = _max_discount(base, code)
 	if (not value.is_finite() or value != value.to_integral_value() or value < 0
-			or (value and not base * MIN_PERCENT / 100 <= value <= base * MAX_PERCENT / 100)):
+			or (value and not base * MIN_PERCENT / 100 <= value <= maximum)):
+		if code == "DBL" and base == DBL_DISCOUNT_TARIFF:
+			frappe.throw(_("يمكن بيع الغرفة المزدوجة بالتعرفة الكاملة، أو بخصم من ١٬٨٧٥ إلى ٥٬٠٠٠ ريال لليلة."))
 		frappe.throw(_("يمكن البيع بالتعرفة الكاملة، أو بخصم من ١٢٫٥٪ إلى ٢٥٪ من تعرفة الليلة، بالريال الصحيح."))
 	return value
 
@@ -115,7 +128,7 @@ def booking_terms(property, room_type, first, last, amount=None, *, night_prices
 		return {}
 	tariff = frappe.db.get_value("Room Type", room_type, "base_price")
 	return {"reception_tariff": float(tariff or 0),
-	        "reception_discount_amount": float(validate_discount_amount(amount, tariff))}
+	        "reception_discount_amount": float(validate_discount_amount(amount, tariff, code))}
 
 
 def _locked_rows(doc):
@@ -202,5 +215,5 @@ def prepare_reservation(doc):
 	if not old and doc.get("reception_tariff") and flt(doc.reception_tariff) != flt(tariff):
 		_no_custom_price()
 	amount = doc.get("reception_discount_amount") if not old or same_type else 0
-	doc.reception_discount_amount = float(validate_discount_amount(amount, tariff))
+	doc.reception_discount_amount = float(validate_discount_amount(amount, tariff, code))
 	doc.reception_tariff = float(tariff)
