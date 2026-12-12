@@ -249,6 +249,9 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.assertEqual(float(stay.amount_after_tax), original)
 
 	def test_checked_in_double_extension_keeps_invoiced_night_and_posts_only_added_nights(self):
+		# Reproduce the final hotel's tax-free invoice, not the fresh site's 5% default.
+		frappe.db.set_value("Property", self.property_name, {"gst_rate_low": 0, "gst_rate_high": 0})
+		frappe.clear_document_cache("Property", self.property_name)
 		today = nowdate()
 		original_out = str(add_days(today, 1))
 		new_out = str(add_days(today, 3))
@@ -284,6 +287,10 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.assertEqual(float(saved["amount_after_tax"]), 31250)
 		stay.reload()
 		self.assertEqual([float(r.rate) for r in stay.night_rates], [11250, 10000, 10000])
+		from kamra.checkout_preview import guest_totals, project
+		projected = guest_totals(project(stay), name)
+		self.assertEqual((projected.total, projected.paid, projected.due), (31250, 11250, 20000))
+		self.assertEqual(frappe.db.count("Folio Charge", {"parent": successor}), 0)
 		self.assertEqual(folio.post_remaining_nights(stay), 2)
 		self.assertEqual(folio.post_remaining_nights(stay), 0)
 		first.reload()

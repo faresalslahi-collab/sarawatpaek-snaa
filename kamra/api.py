@@ -7819,7 +7819,7 @@ def _supports_priced_dbl_extension(doc):
 	        and not any(doc.get(k) for k in ("company", "group_booking", "meal_plan", "over_capacity_charge", "pets")))
 
 
-def _priced_dbl_extension(doc, check_in_date, check_out_date, rate):
+def _priced_dbl_extension(doc, check_in_date, check_out_date, rate, *, lock=False):
 	"""Prepare an exact-price Sarawat extension without reopening a settled invoice."""
 	from kamra.folio import _business_date, _charge_posted, charged_nights
 	from kamra.sarawat_reception_discount import DBL_DISCOUNT_TARIFF, validate_discount_amount
@@ -7848,9 +7848,11 @@ def _priced_dbl_extension(doc, check_in_date, check_out_date, rate):
 	filters = {"reservation": doc.name, "folio_type": "Guest"}
 	bills = frappe.get_all("Folio", filters=filters, fields=["name", "status", "invoice_number"])
 	closed = {r.name for r in bills if r.status == "Closed" and r.invoice_number}
-	if ({v["folio"] for v in held.values()} - closed
-			or sum(r.status == "Open" for r in bills) != 1):
+	open_bills = [r.name for r in bills if r.status == "Open"]
+	if {v["folio"] for v in held.values()} - closed or len(open_bills) != 1:
 		frappe.throw(_("The settled original and exactly one open guest folio are required."))
+	if lock and frappe.db.get_value("Folio", open_bills[0], "status", for_update=True) != "Open":
+		frappe.throw(_("The guest folio was closed before the extension could be saved."))
 	current = sum(held[d]["base"] for d in prior)
 	if current != flt(doc.amount_after_tax):
 		frappe.throw(_("The booked total does not match the billed nights."))
@@ -7928,11 +7930,13 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	if extension_nightly_rate is None:
 		preview = _reprice_preview(doc, check_in_date=check_in_date, check_out_date=check_out_date)
 	else:
-		preview = _priced_dbl_extension(doc, check_in_date, check_out_date, extension_nightly_rate)
+		preview = _priced_dbl_extension(doc, check_in_date, check_out_date, extension_nightly_rate, lock=True)
 		_require_shown_total(doc.property, preview, expected_total)
 		note += f"; added nights at {extension_nightly_rate} each; settled nights kept"
 	_require_price_confirmation(preview, confirm_price)
 	doc.save()
+	if extension_nightly_rate is not None and flt(doc.amount_after_tax) != preview["new_amount"]:
+		frappe.throw(_("The saved price would differ from the approved quote."))
 	from kamra.savings import log_action
 	log_action("amend_stay", "Reservation", doc.name, doc.property,
 	           rationale=f"{old} → {check_in_date}→{check_out_date}; "
