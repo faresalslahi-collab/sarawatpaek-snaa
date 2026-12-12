@@ -272,6 +272,9 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		first.reload()
 		unchanged = [(c.name, c.amount) for c in first.charges]
 		payments = [(p.name, p.amount) for p in first.payments]
+		from kamra.checkout_preview import guest_totals, project
+		# No split bill is needed to preview departure from a fully settled stay.
+		self.assertEqual(guest_totals(project(stay), name).due, 0)
 		successor = folio.split_folio(name, "Guest")
 		self.assertNotEqual(successor, first.name)
 		self.assertEqual(api.amend_stay_preview(name, today, new_out)["difference"], 22500)
@@ -287,7 +290,6 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.assertEqual(float(saved["amount_after_tax"]), 31250)
 		stay.reload()
 		self.assertEqual([float(r.rate) for r in stay.night_rates], [11250, 10000, 10000])
-		from kamra.checkout_preview import guest_totals, project
 		projected = guest_totals(project(stay), name)
 		self.assertEqual((projected.total, projected.paid, projected.due), (31250, 11250, 20000))
 		self.assertEqual(frappe.db.count("Folio Charge", {"parent": successor}), 0)

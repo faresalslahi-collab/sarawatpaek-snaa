@@ -79,9 +79,10 @@ def open_folio(reservation, *, preview=None) -> str:
 			# An in-house stay can have a settled invoice and a successor bill.
 			# Never put another night on the issued invoice or pick between two open bills.
 			open_bills = frappe.get_all("Folio", filters={**guest_filters, "status": "Open"}, pluck="name")
-			if len(open_bills) != 1:
+			if len(open_bills) > 1:
 				frappe.throw(frappe._("Select one open guest folio for this in-house reservation."))
-			existing = frappe._dict(name=open_bills[0])
+			if open_bills:
+				existing = frappe._dict(name=open_bills[0])
 	if existing:
 		existing = existing.name
 		_post_addons(reservation, existing, preview=preview)
