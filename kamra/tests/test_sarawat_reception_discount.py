@@ -248,6 +248,53 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 		self.assertEqual(stay.special_requests, "Late arrival")
 		self.assertEqual(float(stay.amount_after_tax), original)
 
+	def test_checked_in_double_extension_keeps_invoiced_night_and_posts_only_added_nights(self):
+		today = nowdate()
+		original_out = str(add_days(today, 1))
+		new_out = str(add_days(today, 3))
+		out = api.walk_in(property=self.property_name, room_type=self.types["DBL"],
+		                  room=self.rooms["DBL"], check_out_date=original_out,
+		                  guest_name="UT Extension Split Bill", reception_discount_amount=3750)
+		name = out["reservation"]
+		stay = frappe.get_doc("Reservation", name)
+		with self.assertRaises(frappe.PermissionError):
+			api.amend_stay_preview(name, today, new_out, extension_nightly_rate=10000)
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- isolated test persona
+		self.assertTrue(folio.post_room_night(stay, today))
+		first = frappe.get_doc("Folio", out["folio"])
+		first.append("payments", {"posting_date": today, "mode": "Cash", "amount": 11250,
+		                          "payment_kind": "Advance"})
+		folio.save_folios({first.name: first})
+		invoice = folio.close_folio(first.name)
+		first.reload()
+		unchanged = [(c.name, c.amount) for c in first.charges]
+		payments = [(p.name, p.amount) for p in first.payments]
+		successor = folio.split_folio(name, "Guest")
+		self.assertNotEqual(successor, first.name)
+		self.assertEqual(api.amend_stay_preview(name, today, new_out)["difference"], 22500)
+		preview = api.amend_stay_preview(name, today, new_out, extension_nightly_rate=10000)
+		self.assertEqual((preview["current_amount"], preview["difference"], preview["new_amount"]),
+		                 (11250, 20000, 31250))
+		with self.assertRaises(api.PriceConfirmationRequired):
+			api.amend_stay(name, today, new_out, confirm_price=1, extension_nightly_rate=10000,
+			               expected_total=33750)
+		self.assertEqual(str(frappe.db.get_value("Reservation", name, "check_out_date")), original_out)
+		saved = api.amend_stay(name, today, new_out, confirm_price=1, extension_nightly_rate=10000,
+		                      expected_total=31250)
+		self.assertEqual(float(saved["amount_after_tax"]), 31250)
+		stay.reload()
+		self.assertEqual([float(r.rate) for r in stay.night_rates], [11250, 10000, 10000])
+		self.assertEqual(folio.post_remaining_nights(stay), 2)
+		self.assertEqual(folio.post_remaining_nights(stay), 0)
+		first.reload()
+		self.assertEqual((first.status, first.invoice_number), ("Closed", invoice))
+		self.assertEqual([(c.name, c.amount) for c in first.charges], unchanged)
+		self.assertEqual([(p.name, p.amount) for p in first.payments], payments)
+		new = frappe.get_doc("Folio", successor)
+		self.assertFalse(new.payments)
+		self.assertEqual([(str(c.posting_date), float(c.amount)) for c in new.charges],
+		                 [(original_out, 10_000), (str(add_days(today, 2)), 10_000)])
+
 	def test_extension_keeps_the_original_tariff_after_a_rate_card_update(self):
 		out = api.create_booking(**self.stay("DBL", reception_discount_amount=1875), guest_name="UT Extension")
 		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- isolated reception test persona
