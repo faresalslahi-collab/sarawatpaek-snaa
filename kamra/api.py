@@ -5198,6 +5198,7 @@ def reservation_detail(reservation: str):
 			"can_no_show": res.status == "Confirmed"
 			and getdate(res.check_in_date) <= getdate(get_business_date(res.property)),
 			"can_amend": res.status in ("Confirmed", "Checked In"),
+			"can_price_dbl_extension": bool(_can_set_rate() and _supports_priced_dbl_extension(res)),
 			# undo checkout: same business day only (reinstate_checkout)
 			"can_reinstate": res.status == "Checked Out" and bool(res.get("check_out_business_date"))
 			and str(res.check_out_business_date) == str(get_business_date(res.property)),
@@ -7810,10 +7811,70 @@ def movable_rooms(reservation: str, check_in_date: str | None = None,
 	return out
 
 
+def _supports_priced_dbl_extension(doc):
+	from kamra.sarawat_reception_discount import DBL_DISCOUNT_TARIFF, is_scoped_property, room_code
+	return (doc.status == "Checked In" and is_scoped_property(doc.property)
+	        and room_code(doc.property, doc.room_type) == "DBL"
+	        and flt(doc.get("reception_tariff")) == float(DBL_DISCOUNT_TARIFF)
+	        and not any(doc.get(k) for k in ("company", "group_booking", "meal_plan", "over_capacity_charge", "pets")))
+
+
+def _priced_dbl_extension(doc, check_in_date, check_out_date, rate, *, lock=False):
+	"""Prepare an exact-price Sarawat extension without reopening a settled invoice."""
+	from kamra.folio import _business_date, _charge_posted, charged_nights
+	from kamra.sarawat_reception_discount import DBL_DISCOUNT_TARIFF, validate_discount_amount
+	_require_night_prices_right()
+	if not _supports_priced_dbl_extension(doc):
+		frappe.throw(_("This priced extension is only available for a checked-in Sarawat Double Room at the reception tariff."))
+	why = _stay_prices_blocker(doc)
+	if why:
+		frappe.throw(why)
+	first, old_last = getdate(doc.check_in_date), getdate(doc.check_out_date)
+	last = getdate(check_out_date)
+	if getdate(check_in_date) != first or last <= old_last or old_last < getdate(_business_date(doc.property)):
+		frappe.throw(_("Only add nights on or after the current business date without changing arrival."))
+	amount = flt(rate)
+	off = validate_discount_amount(float(DBL_DISCOUNT_TARIFF) - amount, DBL_DISCOUNT_TARIFF, "DBL")
+	if amount <= 0 or not off:
+		frappe.throw(_("Enter an approved reception price for the added nights."))
+	held = charged_nights(doc.name)
+	prior = {str(add_days(first, i)) for i in range((old_last - first).days)}
+	rows = {str(r.stay_date): r for r in doc.night_rates}
+	if (set(held) != prior or set(rows) != prior or
+			any(held[d]["tax"] or held[d]["levy_base"] or held[d]["levy_tax"]
+			    or held[d]["base"] != flt(rows[d].rate)
+			    or not _charge_posted(doc.name, "Room", d) for d in prior)):
+		frappe.throw(_("Previously billed nights do not match the booking. Reconcile the original bill first."))
+	filters = {"reservation": doc.name, "folio_type": "Guest"}
+	bills = frappe.get_all("Folio", filters=filters, fields=["name", "status", "invoice_number"])
+	closed = {r.name for r in bills if r.status == "Closed" and r.invoice_number}
+	open_bills = [r.name for r in bills if r.status == "Open"]
+	if {v["folio"] for v in held.values()} - closed or len(open_bills) != 1:
+		frappe.throw(_("The settled original and exactly one open guest folio are required."))
+	if lock and frappe.db.get_value("Folio", open_bills[0], "status", for_update=True) != "Open":
+		frappe.throw(_("The guest folio was closed before the extension could be saved."))
+	current = sum(held[d]["base"] for d in prior)
+	if current != flt(doc.amount_after_tax):
+		frappe.throw(_("The booked total does not match the billed nights."))
+	for d in prior:
+		rows[d].hand_price = held[d]["base"]
+	for i in range((last - old_last).days):
+		doc.append("night_rates", {"stay_date": add_days(old_last, i), "hand_price": amount})
+	# Use the same supported nightly-price lock as the administrative rate screen.
+	# An existing posted night is passed to the quote at its original price.
+	doc.auto_price = 0
+	doc.reception_tariff = doc.reception_discount_amount = 0
+	out = _reprice_preview(doc, check_in_date=check_in_date, check_out_date=check_out_date)
+	if (out["new_amount"] != current + (last - old_last).days * amount
+			or out.get("charged_nights", {}).get("credit_total")):
+		frappe.throw(_("The quote would change the original bill or add other fees. Nothing was changed."))
+	return out
+
+
 @frappe.whitelist()
 @require_perm("Reservation", "handle_stays")
 def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str,
-                       early_arrival: int = 0):
+                       early_arrival: int = 0, extension_nightly_rate: float | None = None):
 	"""What new dates would do to the bill, before anything changes: the
 	current and new totals and the new nightly rates, priced by the engine
 	from today's rules. amend_stay needs confirm_price=1 when the total
@@ -7827,6 +7888,8 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	doc = frappe.get_doc("Reservation", reservation)
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
+	if extension_nightly_rate is not None:
+		return _priced_dbl_extension(doc, check_in_date, check_out_date, extension_nightly_rate)
 	if cint(early_arrival):
 		return _early_arrival_preview(doc)
 	return _reprice_preview(doc, check_in_date=check_in_date,
@@ -7836,7 +7899,8 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 @frappe.whitelist()
 @require_perm("Reservation", "handle_stays")
 def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
-               confirm_price: int = 0):
+               confirm_price: int = 0, extension_nightly_rate: float | None = None,
+               expected_total: float | None = None):
 	"""Extend / shorten a stay; the overlap guard validates the new window.
 
 	An auto-priced stay is re-quoted for its new dates and its nightly
@@ -7850,21 +7914,29 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 	doc = frappe.get_doc("Reservation", reservation)
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
-	return _amend_dates(doc, check_in_date, check_out_date, confirm_price)
+	return _amend_dates(doc, check_in_date, check_out_date, confirm_price,
+	                    extension_nightly_rate=extension_nightly_rate, expected_total=expected_total)
 
 
 def _amend_dates(doc, check_in_date: str, check_out_date: str,
-                 confirm_price: int = 0, note: str = "") -> dict:
+                 confirm_price: int = 0, note: str = "", *, extension_nightly_rate=None,
+                 expected_total=None) -> dict:
 	"""amend_stay's writer, for callers that already checked access (the
 	early check-out shortens a stay through it)."""
 	if doc.status not in ("Confirmed", "Checked In"):
 		frappe.throw("Only active reservations can be amended.")
 	old = f"{doc.check_in_date}→{doc.check_out_date}"
 	old_amount = float(doc.amount_after_tax or 0)
-	_require_price_confirmation(
-		_reprice_preview(doc, check_in_date=check_in_date,
-		                 check_out_date=check_out_date), confirm_price)
+	if extension_nightly_rate is None:
+		preview = _reprice_preview(doc, check_in_date=check_in_date, check_out_date=check_out_date)
+	else:
+		preview = _priced_dbl_extension(doc, check_in_date, check_out_date, extension_nightly_rate, lock=True)
+		_require_shown_total(doc.property, preview, expected_total)
+		note += f"; added nights at {extension_nightly_rate} each; settled nights kept"
+	_require_price_confirmation(preview, confirm_price)
 	doc.save()
+	if extension_nightly_rate is not None and flt(doc.amount_after_tax) != preview["new_amount"]:
+		frappe.throw(_("The saved price would differ from the approved quote."))
 	from kamra.savings import log_action
 	log_action("amend_stay", "Reservation", doc.name, doc.property,
 	           rationale=f"{old} → {check_in_date}→{check_out_date}; "
