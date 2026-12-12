@@ -1,0 +1,61 @@
+name: Sarawat Double Room discount UAT
+on:
+  push:
+    branches: [uat/sarawat-dbl-reception-discount-5000]
+permissions:
+  contents: read
+jobs:
+  booking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: apps/kamra
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y redis-server mariadb-client
+          sudo service redis-server start
+          npm install -g yarn
+          mysql -h 127.0.0.1 -uroot -proot -e "SET GLOBAL character_set_server = 'utf8mb4'; SET GLOBAL collation_server = 'utf8mb4_unicode_ci';"
+      - name: Build and install on synthetic Frappe site
+        run: |
+          pip install frappe-bench
+          bench init --skip-redis-config-generation --skip-assets --frappe-branch v16.25.0 frappe-bench
+          cd frappe-bench
+          bench set-config -g db_host 127.0.0.1
+          bench set-config -g redis_cache redis://127.0.0.1:6379
+          bench set-config -g redis_queue redis://127.0.0.1:6379
+          bench set-config -g redis_socketio redis://127.0.0.1:6379
+          bench get-app payments
+          bench get-app kamra "$GITHUB_WORKSPACE/apps/kamra"
+          bench new-site test.localhost --mariadb-user-host-login-scope='%' --db-root-password root --admin-password admin
+          bench --site test.localhost install-app kamra
+          bench --site test.localhost set-config developer_mode 1
+          bench --site test.localhost set-config allow_tests true
+      - name: Verify Double Room quote, booking, and limits
+        run: |
+          set -eo pipefail
+          cd frappe-bench
+          for scenario in test_double_discount_cap_is_scoped_to_the_approved_tariff test_double_quote_and_booking_at_ten_thousand_per_night test_options_include_only_eligible_room_tariffs_for_front_desk; do
+            bench --site test.localhost run-tests --module kamra.tests.test_sarawat_reception_discount --test "$scenario" 2>&1 | tee "$scenario.log"
+            grep -Eq 'Ran [1-9][0-9]* test' "$scenario.log"
+          done
