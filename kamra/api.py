@@ -5198,6 +5198,7 @@ def reservation_detail(reservation: str):
 			"can_no_show": res.status == "Confirmed"
 			and getdate(res.check_in_date) <= getdate(get_business_date(res.property)),
 			"can_amend": res.status in ("Confirmed", "Checked In"),
+			"can_price_dbl_extension": bool(_can_set_rate() and _supports_priced_dbl_extension(res)),
 			# undo checkout: same business day only (reinstate_checkout)
 			"can_reinstate": res.status == "Checked Out" and bool(res.get("check_out_business_date"))
 			and str(res.check_out_business_date) == str(get_business_date(res.property)),
@@ -7810,17 +7811,20 @@ def movable_rooms(reservation: str, check_in_date: str | None = None,
 	return out
 
 
+def _supports_priced_dbl_extension(doc):
+	from kamra.sarawat_reception_discount import DBL_DISCOUNT_TARIFF, is_scoped_property, room_code
+	return (doc.status == "Checked In" and is_scoped_property(doc.property)
+	        and room_code(doc.property, doc.room_type) == "DBL"
+	        and flt(doc.get("reception_tariff")) == float(DBL_DISCOUNT_TARIFF)
+	        and not any(doc.get(k) for k in ("company", "group_booking", "meal_plan", "over_capacity_charge", "pets")))
+
+
 def _priced_dbl_extension(doc, check_in_date, check_out_date, rate):
 	"""Prepare an exact-price Sarawat extension without reopening a settled invoice."""
 	from kamra.folio import _business_date, _charge_posted, charged_nights
-	from kamra.sarawat_reception_discount import (
-		DBL_DISCOUNT_TARIFF, is_scoped_property, room_code, validate_discount_amount,
-	)
+	from kamra.sarawat_reception_discount import DBL_DISCOUNT_TARIFF, validate_discount_amount
 	_require_night_prices_right()
-	if (doc.status != "Checked In" or not is_scoped_property(doc.property)
-			or room_code(doc.property, doc.room_type) != "DBL"
-			or flt(doc.get("reception_tariff")) != float(DBL_DISCOUNT_TARIFF)
-			or any(doc.get(k) for k in ("company", "group_booking", "meal_plan", "over_capacity_charge", "pets"))):
+	if not _supports_priced_dbl_extension(doc):
 		frappe.throw(_("This priced extension is only available for a checked-in Sarawat Double Room at the reception tariff."))
 	why = _stay_prices_blocker(doc)
 	if why:

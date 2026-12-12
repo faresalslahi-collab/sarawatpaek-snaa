@@ -2009,6 +2009,7 @@ export interface ReservationDetail {
     can_cancel: boolean
     can_no_show?: boolean
     can_amend: boolean
+    can_price_dbl_extension?: boolean
     can_reinstate: boolean
     /** same-day check-in with nothing on the bill (api.reverse_check_in) */
     can_reverse_check_in?: boolean
@@ -2078,12 +2079,14 @@ export const amendStayPreview = (
   check_in_date: string,
   check_out_date: string,
   early_arrival = 0,
+  extension_nightly_rate?: number,
 ) =>
   call<RepricePreview>("kamra.api.amend_stay_preview", {
     reservation,
     check_in_date,
     check_out_date,
     early_arrival,
+    ...(extension_nightly_rate !== undefined ? { extension_nightly_rate } : {}),
   })
 
 export const amendStay = (
@@ -2091,12 +2094,15 @@ export const amendStay = (
   check_in_date: string,
   check_out_date: string,
   confirm_price = 0,
+  extension_nightly_rate?: number,
+  expected_total?: number,
 ) =>
   call<{ nights: number; amount_after_tax: number }>("kamra.api.amend_stay", {
     reservation,
     check_in_date,
     check_out_date,
     confirm_price,
+    ...(extension_nightly_rate !== undefined ? { extension_nightly_rate, expected_total } : {}),
   })
 
 /** Preview the new price, ask the user when it changes, then amend with the
@@ -2106,10 +2112,12 @@ export async function amendStayConfirmed(
   check_in_date: string,
   check_out_date: string,
   ask: (p: RepricePreview) => boolean,
+  extension_nightly_rate?: number,
 ) {
-  const p = await amendStayPreview(reservation, check_in_date, check_out_date)
+  const p = await amendStayPreview(reservation, check_in_date, check_out_date, 0, extension_nightly_rate)
   if (p.needs_confirmation && !ask(p)) return null
-  return amendStay(reservation, check_in_date, check_out_date, p.needs_confirmation ? 1 : 0)
+  return amendStay(reservation, check_in_date, check_out_date, p.needs_confirmation ? 1 : 0,
+    extension_nightly_rate, p.new_amount)
 }
 
 export const setLateArrival = (reservation: string, late_arrival: boolean, eta?: string) =>

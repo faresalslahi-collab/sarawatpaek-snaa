@@ -244,11 +244,13 @@ export default function ReservationDetail({
   // background refresh never wipes what staff are typing
   const [ci, setCi] = useState("")
   const [co, setCo] = useState("")
+  const [extensionPrice, setExtensionPrice] = useState("")
   const savedCi = d?.check_in_date
   const savedCo = d?.check_out_date
   useEffect(() => {
     if (savedCi) setCi(savedCi)
     if (savedCo) setCo(savedCo)
+    setExtensionPrice("")
   }, [savedCi, savedCo])
 
   // editable special requests
@@ -310,6 +312,9 @@ export default function ReservationDetail({
     )
 
   const datesChanged = ci !== d.check_in_date || co !== d.check_out_date
+  const offersExtensionPrice = d.actions.can_price_dbl_extension && ci === d.check_in_date && co > d.check_out_date
+  const addedNightPrice = offersExtensionPrice && extensionPrice ? Number(extensionPrice) : undefined
+  const invalidExtensionPrice = addedNightPrice !== undefined && (!Number.isInteger(addedNightPrice) || addedNightPrice <= 0)
   const money = d.money
 
   return (
@@ -459,10 +464,23 @@ export default function ReservationDetail({
               />
             </label>
           </div>
+          {offersExtensionPrice && (
+            <label className="mt-3 block text-xs text-zinc-500">
+              {translate("Price per night")} · {d.check_out_date} → {co}
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={extensionPrice}
+                onChange={(e) => setExtensionPrice(e.target.value)}
+                className="mt-0.5 w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm"
+              />
+            </label>
+          )}
           {datesChanged && d.actions.can_amend && (
             <Button
               className="mt-3"
-              disabled={busy}
+              disabled={busy || invalidExtensionPrice}
               onClick={() =>
                 act(() =>
                   amendStayConfirmed(name, ci, co, (p) =>
@@ -471,6 +489,7 @@ export default function ReservationDetail({
                         ` (${p.difference >= 0 ? "+" : "−"}${inr(Math.abs(p.difference))}).` +
                         translate(" Confirm the new price with the guest?"),
                     ),
+                    addedNightPrice,
                   ),
                 )
               }
