@@ -14,6 +14,7 @@ import {
   guestAlert,
   guestSearch,
   type BookingOptions,
+  type MajlisBookingSlot,
   type GuestAlert,
   type GuestHit,
   type Quote,
@@ -100,6 +101,7 @@ interface WalkInResult {
   amount_after_tax?: number
   /** 0: booked and room assigned, check-in still to finish (defer_check_in) */
   checked_in?: 0 | 1
+  majlis_slot?: MajlisBookingSlot
 }
 
 function todayLocal() {
@@ -140,6 +142,7 @@ export function BookingDialog(props: {
     room: string | null
     waitlist?: boolean
     walkIn?: WalkInResult
+    confirmedMajlisSlot?: MajlisBookingSlot
     /** a single booking: take the deposit right here (#114) */
     deposit?: DepositState
   } | null>(
@@ -312,8 +315,9 @@ export function BookingDialog(props: {
   // property's standard check-in / check-out time until the desk changes them,
   // and are kept on the reservation as planned times (display only, never price).
   const [stayTimes, setStayTimes] = useState<{ from: string | null; to: string | null }>({ from: null, to: null })
-  const stayIn = stayTimes.from ?? (options?.property?.checkin_time ?? "").slice(0, 5)
-  const stayOut = stayTimes.to ?? (options?.property?.checkout_time ?? "").slice(0, 5)
+  const fixedMajlisSlot = dayUse ? undefined : options?.majlis_booking_slots?.[form.room_type]
+  const stayIn = fixedMajlisSlot?.from ?? stayTimes.from ?? (options?.property?.checkin_time ?? "").slice(0, 5)
+  const stayOut = fixedMajlisSlot?.to ?? stayTimes.to ?? (options?.property?.checkout_time ?? "").slice(0, 5)
   // what is typed in the check-out box until it is a valid date after check-in;
   // null once it is (the nights then follow it)
   const [outDraft, setOutDraft] = useState<string | null>(null)
@@ -855,7 +859,7 @@ export function BookingDialog(props: {
         ...priceParams,
       })
       await addOthers(res.reservation)
-      setDone({ ref: res.reservation, room: res.room })
+      setDone({ ref: res.reservation, room: res.room, confirmedMajlisSlot: res.majlis_slot })
       props.onBooked()
       call<{ deposit: DepositState }>("kamra.api.reservation_detail", {
         reservation: res.reservation,
@@ -922,7 +926,7 @@ export function BookingDialog(props: {
         defer_check_in: 1,
       })
       await addOthers(res.reservation)
-      setDone({ ref: res.reservation, room: res.room, walkIn: res })
+      setDone({ ref: res.reservation, room: res.room, walkIn: res, confirmedMajlisSlot: res.majlis_slot })
       setGuidedCheckIn(res.checked_in === 0 ? res.reservation : null)
       props.onBooked()
     } catch (e) {
@@ -1183,14 +1187,14 @@ export function BookingDialog(props: {
                 <span className="text-zinc-500">{t("Check-in")}</span>
                 <span className="font-medium">
                   {form.check_in_date}
-                  {!dayUse && !walkIn && stayIn ? ` · ${stayIn}` : ""}
+                  {done.confirmedMajlisSlot ? ` · ${done.confirmedMajlisSlot.from}` : !dayUse && !walkIn && stayIn ? ` · ${stayIn}` : ""}
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-zinc-500">{t("Check-out")}</span>
                 <span className="font-medium">
                   {checkOut}
-                  {!dayUse && !walkIn && stayOut ? ` · ${stayOut}` : ""}
+                  {done.confirmedMajlisSlot ? ` · ${done.confirmedMajlisSlot.to}` : !dayUse && !walkIn && stayOut ? ` · ${stayOut}` : ""}
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1712,7 +1716,13 @@ export function BookingDialog(props: {
                   </Field>
                 </div>
 
-                {!dayUse && !walkIn && (
+                {fixedMajlisSlot && (
+                  <div className="grid grid-cols-2 gap-3 text-sm">
+                    <p>{t("Arrival time")}: <strong>{fixedMajlisSlot.from}</strong></p>
+                    <p>{t("Departure time")}: <strong>{fixedMajlisSlot.to}</strong></p>
+                  </div>
+                )}
+                {!dayUse && !walkIn && !fixedMajlisSlot && (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <Field label={t("Arrival time")}>
                       <TimeSelect

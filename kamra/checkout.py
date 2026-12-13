@@ -359,7 +359,9 @@ def _late_checkout(res, prop, folio_rows) -> dict | None:
 	Late Checkout charge line and never suggests an amount."""
 	if res.status != "Checked In" or res.get("is_day_use"):
 		return None
-	cutoff = prop.get("checkout_time")
+	from kamra.sarawat_majlis_close import END, applies
+	scoped = applies(res)
+	cutoff = END if scoped else prop.get("checkout_time")
 	if not cutoff:
 		return None
 	from kamra.no_show import property_now

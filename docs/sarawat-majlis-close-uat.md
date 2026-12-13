@@ -1,0 +1,7 @@
+# Sarawat private/VIP majlis close (UAT only)
+
+- Default planned window for newly created, explicitly listed overnight majlis types: noon to 04:00 local time on the scheduled departure date. This is not a room discount or an hourly day-use pricing change.
+- Configure `sarawat_majlis_close_uat` on `sarawatpark-test.nvi.frappe.cloud` only: `enabled: 1`, an exact synthetic `property`, the exact `room_types` document names and a site-local `not_before` timestamp. Without the test site and explicit scope there is no behavior change. Do not reuse real guest folios.
+- The normal 15-minute scheduler only completes a checkout after the cutoff, with a staff-recorded actual departure, no late hold or pending allowance, no unpaid/refundable balance, no additional night to post, and no pending outlet bill, deposit or company/group processing. Otherwise it sends a deduplicated front-desk notification. It does not charge, collect, refund, force settlement or extend. The original actual-departure time is preserved.
+- On scoped stays the general checkout and generic night-audit auto-extension do not take over. The normal checkout still creates the cleaning task; no new booking or early room occupancy is authorized. The two guard paths are not enabled for production in this candidate.
+- Run `python tests/test_sarawat_majlis_close.py` for the isolated scheduler cases. The CI Bench case uses a disposable property and the real standard booking/settlement/checkout path. Hosted UAT and ERPNext posting evidence are separate gates.

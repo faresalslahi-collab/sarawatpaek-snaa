@@ -5583,6 +5583,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 			"room_number": frappe.db.get_value("Room", room, "room_number"),
 			"folio": folio or frappe.db.get_value("Folio", folio_filter),
 			"checked_in": 0,
+			**({"majlis_slot": booked["majlis_slot"]} if booked.get("majlis_slot") else {}),
 			"amount_after_tax": booked.get("amount_after_tax"),
 			"paid": amount,
 			**({"credit_warning": booked["credit_warning"]}
@@ -8092,7 +8093,10 @@ def booking_options(property: str):
 		order_by="base_price asc, room_type_name asc",
 	)
 	from kamra.pricing import offered_extras
+	from kamra.sarawat_majlis_close import booking_slots
+	slots = booking_slots(property, [r.name for r in rooms])
 	return {
+		**({"majlis_booking_slots": slots} if slots else {}),
 		"room_types": rooms,
 		"receptionist_discount_policy": policy_options(property, rooms),
 		"hotel_room_type_defaults": ([r.name for r in rooms if r.room_type_code in ROOM_CODES]
@@ -8463,7 +8467,9 @@ def agent_channel() -> str | None:
 
 def _booking_result(doc) -> dict:
 	"""create_booking's response for a reservation document."""
+	from kamra.sarawat_majlis_close import booked_slot
 	return {
+		**booked_slot(doc),
 		"reservation": doc.name,
 		"room": doc.room,
 		"guest": doc.guest,

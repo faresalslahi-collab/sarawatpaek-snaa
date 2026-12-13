@@ -472,7 +472,10 @@ export interface CalendarData {
   room_types: CalendarRow[]
 }
 
+export type MajlisBookingSlot = { from: string; to: string }
+
 export interface BookingOptions {
+  majlis_booking_slots?: Record<string, MajlisBookingSlot>
   receptionist_discount_policy?: ReceptionDiscountPolicy | null
   hotel_room_type_defaults?: string[] | null
   daily_majlis_type_names?: string[] | null
@@ -731,6 +734,7 @@ export const createBooking = (
     room: string | null
     amount_after_tax: number
     status?: string
+    majlis_slot?: MajlisBookingSlot
     credit_warning?: { company: string; reasons: string[]; overridden: boolean }
   }>("kamra.api.create_booking", { property: getCurrentProperty(), ...params })
 
