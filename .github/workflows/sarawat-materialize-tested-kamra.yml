@@ -1,0 +1,61 @@
+name: Materialize the tested Sarawat 2.8.9 tree
+on:
+  push:
+    branches: [uat/sarawat-kamra-289-rehearsal]
+    paths: ['.github/workflows/sarawat-materialize-tested-kamra.yml']
+permissions:
+  contents: read
+jobs:
+  transport:
+    if: github.repository == 'faresalslahi-collab/sarawatpaek-snaa' && github.ref_name == 'uat/sarawat-kamra-289-rehearsal'
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    env:
+      BASE: a50029c8552dbbbe7d6350e14554fa9586bbccaa
+      UPSTREAM: 3e6c39c3757b67393ff9447178771ad81354f281
+      EXPECTED_TREE: 4cfec854e07ddb26ee68c2ec336b6a33c6102c94
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: Verify exact tested app tree and store it on the transport branch
+        run: |
+          set -eu
+          test "$(npm --version)" = "11.19.1"
+          cp -r .github/sarawat-uat/kamra289 "${RUNNER_TEMP}/kamra289"
+          git fetch --unshallow origin release/sarawat-final-kamra-guarded
+          git fetch https://github.com/Kamra-PMS/kamra-pms.git refs/tags/v2.8.9:refs/tags/v2.8.9
+          test "$(git rev-parse v2.8.9^{commit})" = "$UPSTREAM"
+          git config user.name 'Sarawat isolated QA'
+          git config user.email 'sarawat-isolated-qa@example.com'
+          git switch --detach "$BASE"
+          git merge --no-commit --no-ff v2.8.9 || test -e "$(git rev-parse --git-path MERGE_HEAD)"
+          root="${RUNNER_TEMP}/kamra289"
+          gzip -dc "$root/resolutions.patch.gz" | patch --batch --no-backup-if-mismatch -p1
+          sed -i 's/\r$//' kamra/translations/ar.csv
+          sha256sum -c "$root/resolutions.sha256"
+          while read -r digest source_path; do
+            test -n "$digest" && test -f "$source_path"
+            git add -- "$source_path"
+          done < "$root/resolutions.sha256"
+          (
+            cd frontend
+            npm ci
+            npm run build
+          )
+          git add -A -- kamra/public/frontend
+          git diff --cached --check
+          tree="$(git write-tree)"
+          echo "Reproduced tree: $tree"
+          test "$tree" = "$EXPECTED_TREE"
+          export GIT_INDEX_FILE="${RUNNER_TEMP}/sarawat-transport.idx"
+          git read-tree "$BASE"
+          git read-tree --prefix=sarawat-tested-tree/ "$tree"
+          transport_tree="$(git write-tree)"
+          transport="$(git commit-tree "$transport_tree" -p "$BASE" -m 'Transport exact tested 2.8.9 app tree (not a release branch)')"
+          git push origin "$transport:refs/heads/uat/sarawat-kamra-289-tested-tree"
+          test "$(git ls-remote origin refs/heads/uat/sarawat-kamra-289-tested-tree | cut -f1)" = "$transport"
+          echo "Verified transport: $transport, exact tested tree: $tree"
