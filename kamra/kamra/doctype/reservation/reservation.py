@@ -404,6 +404,8 @@ class Reservation(Document):
 			!= (str(self.check_in_date), str(self.check_out_date), self.room_type)
 
 	def validate(self):
+		from kamra.sarawat_majlis_close import set_slot_defaults
+		set_slot_defaults(self)
 		# Before any other inventory lock, so villa vs room and category
 		# capacity take this row in the same order as booking and accept.
 		if self.property:
