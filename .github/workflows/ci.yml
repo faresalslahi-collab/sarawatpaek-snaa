@@ -235,6 +235,16 @@ jobs:
             2>&1 | tee banquet.out
           grep -qE "^OK$" banquet.out
 
+      - name: Run the scoped Sarawat majlis exit checks
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 apps/kamra/tests/test_sarawat_majlis_close.py
+          cd frappe-bench
+          set -o pipefail
+          bench --site test.localhost run-tests --module kamra.tests.test_sarawat_majlis_close \
+            2>&1 | tee sarawat-majlis-close.out
+          grep -qE "^OK$" sarawat-majlis-close.out
+
       - name: Run the night audit, ledger and scheduled-audit unit tests
         id: audit_units
         run: |
