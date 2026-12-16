@@ -1795,7 +1795,9 @@ def force_advance_bill(reservation: str, nights: str = "entire",
 	from frappe.utils import add_days, date_diff, getdate
 
 	from kamra.authz import require_cashier_pin
-	from kamra.folio import _recalculate, open_folio, post_room_night
+	from kamra.folio import (
+		_charge_posted, _recalculate, carried_forward_until, open_folio, post_room_night,
+	)
 
 	res = frappe.get_doc("Reservation", reservation)
 	require_cashier_pin(res.property, pin)
@@ -1805,6 +1807,9 @@ def force_advance_bill(reservation: str, nights: str = "entire",
 	folio = frappe.get_doc("Folio", folio_name)
 	ci = getdate(res.check_in_date)
 	co = getdate(res.check_out_date)
+	# A same-date day-use stay has one billable date, just like checkout.
+	if getattr(res, "is_day_use", 0) and co == ci:
+		co = getdate(add_days(ci, 1))
 	stay = max(date_diff(co, ci), 1)
 	if str(nights).lower() in ("tonight", "1"):
 		n = 1
@@ -1814,21 +1819,20 @@ def force_advance_bill(reservation: str, nights: str = "entire",
 		n = max(1, min(int(nights), stay))
 
 	posted = []
-	start = ci if res.status != "Checked In" else getdate(
-		get_business_date(res.property))
+	# A lagging business date cannot create nights before the reservation.
+	# A carried-forward balance already includes nights before that cutoff.
+	start = ci
+	if res.status == "Checked In":
+		start = max(start, getdate(get_business_date(res.property)))
+	cutoff = carried_forward_until(res.name)
+	if cutoff:
+		start = max(start, cutoff)
 	for i in range(n):
-		day = add_days(start, i)
-		if getdate(day) >= co:
+		day = getdate(add_days(start, i))
+		if day >= co:
 			break
-		# Skip if already auto-posted for this date
-		from kamra.folio import voided_rows
-		voided = voided_rows(folio)
-		exists = any(
-			c.charge_type == "Room" and str(c.posting_date) == str(day)
-			and c.auto_posted and not c.get("reversal_of") and c.name not in voided
-			for c in folio.charges
-		)
-		if exists:
+		# Charge routing can place the night on another folio of this stay.
+		if _charge_posted(res.name, "Room", str(day)):
 			continue
 		ok = post_room_night(res, str(day))
 		if ok:

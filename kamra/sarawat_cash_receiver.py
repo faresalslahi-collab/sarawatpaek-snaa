@@ -32,8 +32,36 @@ def _final_config():
 	return cfg
 
 
+RELEASE_KEY = "sarawat_main_cash_receiver_release_scope"
+
+
+def _release_config():
+	"""The release has no receiver until the deployment and audience agree."""
+	cfg = frappe.conf.get(RELEASE_KEY)
+	if (
+		not isinstance(cfg, dict) or type(cfg.get("enabled")) is not int
+		or cfg["enabled"] != 1 or not frappe.local.site
+		or cfg.get("site") != frappe.local.site
+		or not isinstance(cfg.get("property"), str) or not cfg["property"].strip()
+		or cfg["property"] != frappe.conf.get("kamra_finance_property")
+		or not isinstance(cfg.get("terminal"), str) or not cfg["terminal"].strip()
+		or not isinstance(cfg.get("user"), str) or not cfg["user"].strip()
+		or cfg["user"] in {"Guest", "Administrator"}
+	):
+		return {}
+	return cfg
+
+
 def protected_main_drop(property_name, destination):
 	"""The ordinary cashier screen must not receive a protected main drop."""
+	if frappe.local.site not in {FINAL_SITE, UAT_SITE} and RELEASE_KEY in frappe.conf:
+		# A staged deployment must never send the protected drop through the
+		# ordinary flow when its receipt authorization is unavailable.
+		cfg = frappe.conf.get(RELEASE_KEY)
+		target = cfg.get("terminal") if isinstance(cfg, dict) else None
+		# A malformed terminal selector blocks ordinary receipt on this
+		# opted-in deployment until the intended terminal can be identified.
+		return not isinstance(target, str) or not target.strip() or destination == target
 	cfg = _final_config()
 	return bool(cfg and property_name == cfg["property"] and destination == cfg["terminal"])
 
@@ -46,10 +74,14 @@ def _scope():
 		destination = frappe.conf.get("sarawat_cash_receiver_uat_terminal")
 		receiver = frappe.conf.get("sarawat_cash_receiver_uat_user")
 		expected_property = UAT_PROPERTY
-	else:
+	elif site == FINAL_SITE:
 		cfg = _final_config()
 		property_name, destination, receiver = (cfg.get(k) for k in ("property", "terminal", "user"))
 		expected_property = FINAL_PROPERTY
+	else:
+		cfg = _release_config()
+		property_name, destination, receiver = (cfg.get(k) for k in ("property", "terminal", "user"))
+		expected_property = cfg.get("property")
 	if (
 		not user or user in {"Guest", "Administrator"}
 		or user != receiver or ROLE not in frappe.get_roles() or is_agent_identity()

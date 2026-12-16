@@ -24,7 +24,16 @@ def is_scoped_property(property):
 		return False
 	site = getattr(frappe.local, "site", "") or ""
 	test_site = site.startswith("test_") and frappe.conf.get("kamra_reception_discount_test_property") == property
-	return site in (UAT_SITE, FINAL_SITE) or test_site
+	if site in (UAT_SITE, FINAL_SITE) or test_site:
+		return True
+	release = frappe.conf.get("kamra_sarawat_reception_discount_release_scope")
+	return bool(
+		isinstance(release, dict) and type(release.get("enabled")) is int and release["enabled"] == 1
+		and site and release.get("site") == site
+		and release.get("property") == property == frappe.conf.get("kamra_finance_property")
+		and isinstance(release.get("company"), str) and release["company"].strip()
+		and release["company"] == frappe.conf.get("kamra_finance_company")
+	)
 
 
 def is_scoped_receptionist(property):

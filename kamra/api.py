@@ -1898,6 +1898,50 @@ def _pin_guard(folio: str, pin=None):
 	from kamra.authz import require_cashier_pin
 	require_cashier_pin(frappe.db.get_value("Folio", folio, "property"), pin)
 
+def _native_room_receipt_site_scope(site, property_id, conf):
+	"""Resolve receipt routing from the trusted runtime site; grants no authorization."""
+	from datetime import datetime
+
+	if site == "sarawatpark-final.frappe.cloud":
+		return True, conf.get("kamra_sarawat_grocery_room_enabled") == 1, False
+	if site == "sarawatpark-test.nvi.frappe.cloud":
+		return False, True, False
+
+	scope_key = "kamra_native_room_receipt_release_scope"
+	release_requested = (scope_key in conf
+		or conf.get("kamra_native_pos_room_enabled") == 1
+		or conf.get("kamra_sarawat_grocery_room_enabled") == 1
+		or bool(conf.get("kamra_native_room_cutover")))
+	if not release_requested:
+		return False, False, False
+
+	scope = conf.get(scope_key)
+	company = conf.get("kamra_finance_company")
+	cutover = conf.get("kamra_native_room_cutover")
+	policy = conf.get("kamra_finance_immediate_settlement")
+	valid = (
+		isinstance(scope, dict) and type(scope.get("enabled")) is int and scope["enabled"] == 1
+		and isinstance(site, str) and bool(site) and scope.get("site") == site
+		and isinstance(property_id, str) and bool(property_id)
+		and scope.get("property") == property_id == conf.get("kamra_finance_property")
+		and isinstance(company, str) and bool(company) and scope.get("company") == company
+		and conf.get("kamra_native_pos_room_enabled") == 1
+		and all(isinstance(part, dict) and part.get("property") == property_id
+		        and part.get("company") == company for part in (cutover, policy))
+		and isinstance(policy.get("customer"), str) and bool(policy["customer"].strip())
+	)
+	if valid:
+		start = cutover.get("not_before")
+		try:
+			valid = (isinstance(start, str) and start == policy.get("not_before")
+			         and datetime.strptime(start, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d %H:%M:%S") == start)
+		except ValueError:
+			valid = False
+	if not valid:
+		raise ValueError("Native room receipts are not approved for this site, property and company.")
+	return True, conf.get("kamra_sarawat_grocery_room_enabled") == 1, True
+
+
 @frappe.whitelist()
 @require_perm("Folio", "bill")
 def add_folio_payment(folio: str, mode: str, amount: float,
@@ -1974,8 +2018,17 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		mode = "Foreign Cash"
 	# Native receivables settle through the Cashier Transaction after_insert hook.
 	# No administrator/service-account shortcut may bypass the till on an enrolled stay.
+	try:
+		individual_site, pos_room_site, require_released_receipt = _native_room_receipt_site_scope(
+			frappe.local.site, doc.property, frappe.conf,
+		)
+	except ValueError:
+		frappe.throw(_("Native room receipts are not approved for this site, property and company."))
+	# A fresh release is cash-only until independently scoped provider/mixed tests pass.
+	if require_released_receipt and mode != "Cash":
+		frappe.throw(_("Only home-currency cash is approved for this release."))
 	native_individual_stay = False
-	if (frappe.local.site == "sarawatpark-final.frappe.cloud"
+	if (individual_site
 		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
 		and frappe.conf.get("kamra_native_room_cutover")
 		and doc.property == frappe.conf.get("kamra_finance_property")
@@ -1990,13 +2043,13 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		if native_individual_stay and kind == "Payment" and not doc.charges:
 			frappe.throw(_("No charges have been posted yet. Record an advance instead."))
 	native_receipt = native_individual_stay or (
-		(frappe.local.site == "sarawatpark-test.nvi.frappe.cloud"
-		 or (frappe.local.site == "sarawatpark-final.frappe.cloud"
-		     and frappe.conf.get("kamra_sarawat_grocery_room_enabled") == 1))
+		pos_room_site
 		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
 		and doc.property == frappe.conf.get("kamra_finance_property")
 		and any(row.get("source_pos_order") for row in doc.charges)
 	)
+	if require_released_receipt and not native_receipt:
+		frappe.throw(_("This folio is outside the approved native room receipt flow."))
 	sess = None
 	if native_receipt:
 		tills = frappe.get_all("Cashier Session", filters={
