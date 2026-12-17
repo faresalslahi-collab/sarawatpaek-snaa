@@ -1512,9 +1512,7 @@ export function BookingDialog(props: {
                     ) : null}
                     {options?.room_types.map((rt) => (
                       <option key={rt.name} value={rt.name}>
-                        {rt.room_type_name} · {policy?.tariffs[rt.name] ? t("Official nightly rate") : t("BAR")} {cur()}
-                        {inr(policy?.tariffs[rt.name] ?? rt.base_price)}/{t("night")}
-                        {saleSuffix(rt.name)}
+                        {`${rt.room_type_name} · ${policy?.tariffs[rt.name] ? t("Official nightly rate") : t("BAR")} ${cur()}${inr(policy?.tariffs[rt.name] ?? rt.base_price)}/${t("night")}${saleSuffix(rt.name)}`}
                       </option>
                     ))}
                   </select>
@@ -1550,10 +1548,7 @@ export function BookingDialog(props: {
                       ) : (
                         walkRooms.map((r) => (
                           <option key={r.name} value={r.name}>
-                            {r.room_number}
-                            {r.housekeeping_status
-                              ? ` · ${t(r.housekeeping_status)}`
-                              : ""}
+                            {`${r.room_number}${r.housekeeping_status ? ` · ${t(r.housekeeping_status)}` : ""}`}
                           </option>
                         ))
                       )}
@@ -1849,8 +1844,7 @@ export function BookingDialog(props: {
                       <option value="">{t("Room only")}</option>
                       {options?.meal_plans.map((mp) => (
                         <option key={mp.name} value={mp.name}>
-                          {translate(mp.label)} (+{cur()}
-                          {inr(mp.price_per_adult)}{translate("/adult)")}</option>
+                          {`${translate(mp.label)} (+${cur()}${inr(mp.price_per_adult)}${translate("/adult)")}`}</option>
                       ))}
                     </select>
                   </Field>
@@ -1868,8 +1862,7 @@ export function BookingDialog(props: {
                         </option>
                         {plans.map((rp) => (
                           <option key={rp.name} value={rp.name}>
-                            {rp.rate_plan_name}
-                            {rp.code ? ` (${rp.code})` : ""}
+                            {`${rp.rate_plan_name}${rp.code ? ` (${rp.code})` : ""}`}
                           </option>
                         ))}
                       </select>
@@ -2028,8 +2021,7 @@ export function BookingDialog(props: {
                     >
                       {options?.room_types.map((rt) => (
                         <option key={rt.name} value={rt.name}>
-                          {rt.room_type_name}
-                          {saleSuffix(rt.name)}
+                          {`${rt.room_type_name}${saleSuffix(rt.name)}`}
                         </option>
                       ))}
                     </select>
@@ -2323,7 +2315,7 @@ export function BookingDialog(props: {
                             <option value="">-</option>
                             {options?.travel_agents.map((t) => (
                               <option key={t.name} value={t.name}>
-                                {t.agent_name} ({t.commission_pct}%)
+                                {`${t.agent_name} (${t.commission_pct}%)`}
                               </option>
                             ))}
                           </select>

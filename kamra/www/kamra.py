@@ -42,11 +42,24 @@ def get_context(context):
 	        f'window.kamra_sarawat_retail = {retail};</script>')
 	# Inject before the module script so the token is set before the app boots.
 	html = html.replace("</head>", boot + "</head>", 1)
-	html = _with_meta(html, frappe.request.path if frappe.request else "/")
+	path = frappe.request.path if frappe.request else "/"
+	html = _with_meta(html, path)
+	# The staff SPA has its own language switcher. Browser page translation
+	# rewrites React-owned text nodes (notably live select options) and can
+	# crash reconciliation with NotFoundError/removeChild. Keep native i18n.
+	if not _GUEST.match(path or "/"):
+		html = _protect_staff_dom(html)
 
 	context.spa_html = html
 	context.no_cache = 1
 	return context
+
+
+def _protect_staff_dom(html: str) -> str:
+	"""Mark the staff document and React mount as browser-translation-free."""
+	html = re.sub(r"<html(?=\s|>)", '<html translate="no" class="notranslate"', html, count=1)
+	html = html.replace('<div id="root">', '<div id="root" translate="no" class="notranslate">', 1)
+	return html.replace("</head>", '<meta name="google" content="notranslate" /></head>', 1)
 
 
 # Link previews and most crawlers never run the SPA, so the guest pages get
