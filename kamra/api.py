@@ -2028,18 +2028,32 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		)
 	except ValueError:
 		frappe.throw(_("Native room receipts are not approved for this site, property and company."))
-	# A fresh release is cash-only until independently scoped provider/mixed tests pass.
-	if require_released_receipt and mode != "Cash":
-		frappe.throw(_("Only home-currency cash is approved for this release."))
+	# Other release sites remain cash-only. The new official site can accept
+	# named providers only under a separately enabled independent review scope.
+	from kamra.sarawat_finance_scope import independent_finance, UAT, OFFICIAL
+	live_provider = False
+	if require_released_receipt and frappe.local.site == OFFICIAL and transfer_provider:
+		from kamra_erpnext_integration.live_room_transfer import enabled_providers
+		live_provider = transfer_provider in enabled_providers(doc.property)
+	if require_released_receipt and mode != "Cash" and not (
+		live_provider and mode == "Bank Transfer" and kind == "Payment" and not fx):
+		frappe.throw(_("Only home-currency cash or independently approved named transfers are allowed."))
 	if transfer_provider:
-		from kamra.sarawat_finance_scope import independent_finance, UAT
 		providers = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("providers") or {}
-		if (frappe.local.site != UAT or not independent_finance(doc.property)
-			or mode != "Bank Transfer" or transfer_provider not in ("KURAIMI", "ONE_CASH")
+		if (not independent_finance(doc.property)
+			or (frappe.local.site != UAT and not live_provider)
+			or mode != "Bank Transfer" or transfer_provider not in ("KURAIMI", "ONE_CASH", "JIB")
 			or not providers.get(transfer_provider) or not reference or not reference.strip()):
 			frappe.throw(_("This transfer method is not approved."))
 		from kamra_erpnext_integration.uat_transfer_review import room_review_enabled
-		if room_review_enabled(doc.property):
+		if live_provider:
+			reference = reference.strip().upper()
+			provider = frappe.db.get_value("Kamra Transfer Review", {
+				"source_folio": doc.name, "source_reservation": doc.reservation,
+				"room_payment_kind": "Payment", "property": doc.property, "reference": reference,
+				"status": "Approved", "collector": frappe.session.user,
+			}, "provider")
+		elif room_review_enabled(doc.property):
 			provider = frappe.db.get_value("Kamra Transfer Review", {
 				"source_folio": doc.name, "property": doc.property, "reference": reference.strip(),
 				"status": "Approved", "collector": frappe.session.user,
@@ -4192,13 +4206,18 @@ def folio_invoice(folio: str):
 	} for p in doc.payments]
 	from kamra.deposit import security_collection_disabled
 	from kamra.sarawat_folio_discount import booking_discount_only
-	from kamra.sarawat_finance_scope import independent_finance, UAT
+	from kamra.sarawat_finance_scope import independent_finance, UAT, OFFICIAL
 	independent = independent_finance(doc.property)
 	providers = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("providers") or {}
+	transfer_options = []
+	if independent and frappe.local.site == UAT:
+		transfer_options = [p for p in ("KURAIMI", "ONE_CASH", "JIB") if providers.get(p)]
+	elif independent and frappe.local.site == OFFICIAL:
+		from kamra_erpnext_integration.live_room_transfer import enabled_providers
+		transfer_options = enabled_providers(doc.property)
 	return {
 		"independent_finance": independent,
-		"independent_transfer_providers": [p for p in ("KURAIMI", "ONE_CASH") if providers.get(p)]
-			if independent and frappe.local.site == UAT else [],
+		"independent_transfer_providers": transfer_options,
 		"security_collection_disabled": security_collection_disabled(doc.property),
 		"folio": doc.as_dict(),
 		"booking_discount_only": booking_discount_only(doc),
