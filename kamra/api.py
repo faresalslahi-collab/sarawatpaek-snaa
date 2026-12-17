@@ -2070,7 +2070,24 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		and doc.property == frappe.conf.get("kamra_finance_property")
 		and any(row.get("source_pos_order") for row in doc.charges)
 	)
-	if (require_released_receipt or transfer_provider) and not native_receipt:
+	# UAT's integration hook also posts ordinary room-night receivables with
+	# an explicit/persisted binding, not just room POS orders. Match that
+	# eligibility without enabling providers on any other site.
+	if transfer_provider:
+		from kamra_erpnext_integration.folio_binding import cutover_excludes_reservation, for_folio
+		binding = for_folio(doc) or {}
+		if (kind != "Payment" or fx or doc.status != "Open"
+			or doc.folio_type != "Guest" or not doc.charges
+			or frappe.conf.get("kamra_native_pos_room_enabled") != 1
+			or doc.property != frappe.conf.get("kamra_finance_property")
+			or cutover_excludes_reservation(doc.property, doc.reservation)
+			or binding.get("property") != doc.property
+			or binding.get("company") != frappe.conf.get("kamra_finance_company")
+			or not binding.get("customer")
+			or not (native_receipt or frappe.conf.get("kamra_native_folio_services"))):
+			frappe.throw(_("This folio is outside the approved native room receipt flow."))
+		native_receipt = True
+	if require_released_receipt and not native_receipt:
 		frappe.throw(_("This folio is outside the approved native room receipt flow."))
 	sess = None
 	if native_receipt:
