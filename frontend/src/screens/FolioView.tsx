@@ -35,6 +35,7 @@ const inr = (n: unknown) =>
 interface InvoiceData {
   booking_discount_only: boolean
   independent_finance?: boolean
+  independent_transfer_providers?: string[]
   security_collection_disabled?: boolean
   /** the levy's name where it can be chosen per charge, else null */
   levy?: string | null
@@ -306,6 +307,7 @@ export default function FolioView() {
   const PAY_MODES = [...loc.payment_modes, "Payment Link"]
   const [payment, setPayment] = useState({
     mode: locale().payment_modes[0] ?? "Cash",
+    provider: "",
     amount: "",
     reference: "",
     network: "",
@@ -715,7 +717,7 @@ export default function FolioView() {
             }>
             {t("Proforma")}
           </Button>}
-          {!compactReceptionFolio && open && stay?.reservation ? (
+          {!data.independent_finance && !compactReceptionFolio && open && stay?.reservation ? (
             <Button variant="outline" disabled={busy}
               title={t("Post future room & tax ahead of night audit")}
               onClick={() =>
@@ -1701,7 +1703,7 @@ export default function FolioView() {
                   ))}
                 </select>
               )}
-              {sellsAlcohol() && (
+              {!data.independent_finance && sellsAlcohol() && (
               <label className="flex items-center gap-1.5 text-sm text-zinc-600">
                 <input
                   type="checkbox"
@@ -1737,7 +1739,7 @@ export default function FolioView() {
                       gst_rate: noTax ? 0 : fixedRate !== null && rates.includes(fixedRate)
                         ? fixedRate
                         : Number(shownRate || (rates[0] ?? 0)),
-                      is_alcohol: charge.is_alcohol ? 1 : 0,
+                      is_alcohol: !data.independent_finance && charge.is_alcohol ? 1 : 0,
                       levy: charge.levy ? 1 : 0,
                     }),
                   )
@@ -1931,10 +1933,18 @@ export default function FolioView() {
               </select>
               <select
                 className={inputCls}
-                value={payment.mode}
-                onChange={(e) => setPayment({ ...payment, mode: e.target.value })}
+                value={data.independent_finance ? payment.provider || "Cash" : payment.mode}
+                onChange={(e) => {
+                  const choice = e.target.value
+                  setPayment({ ...payment, mode: data.independent_finance && choice !== "Cash" ? "Bank Transfer" : choice,
+                    provider: data.independent_finance && choice !== "Cash" ? choice : "", reference: "" })
+                }}
               >
-                {payModes.map((m) => (
+                {data.independent_finance ? <>
+                  <option value="Cash">نقدًا</option>
+                  {[["KURAIMI", "الكريمي"], ["ONE_CASH", "ون كاش"], ["JIB", "جيب"]].map(([key, label]) =>
+                    <option key={key} value={key} disabled={!data.independent_transfer_providers?.includes(key)}>{label}{!data.independent_transfer_providers?.includes(key) ? " — غير مفعل" : ""}</option>)}
+                </> : payModes.map((m) => (
                   <option key={m} value={m}>{t(m)}</option>
                 ))}
               </select>
@@ -1943,7 +1953,7 @@ export default function FolioView() {
                   <CardNetworkPicker network={payment.network} last4={payment.last4} onChange={(patch) => setPayment({ ...payment, ...patch })} />
                 </div>
               )}
-              {fxRates.length > 0 && (
+              {!data.independent_finance && fxRates.length > 0 && (
                 <select
                   className={inputCls}
                   value={payment.currency}
@@ -1973,7 +1983,7 @@ export default function FolioView() {
               />
               <input
                 className={`${inputCls} flex-1`}
-                placeholder={t("Reference (optional)")}
+                placeholder={payment.provider ? "مرجع التحويل المعتمد (إلزامي)" : t("Reference (optional)")}
                 value={payment.reference}
                 onChange={(e) =>
                   setPayment({ ...payment, reference: e.target.value })
@@ -1987,7 +1997,8 @@ export default function FolioView() {
                 </span>
               )}
               <Button
-                disabled={busy || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)}
+                disabled={busy || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
+                  || (data.independent_finance && (payment.mode !== "Cash" && !payment.provider || !!payment.provider && (!data.independent_transfer_providers?.includes(payment.provider) || !payment.reference.trim())))}
                 onClick={() =>
                   act(async () => {
                     await call("kamra.api.add_folio_payment", withPin({
@@ -1996,12 +2007,13 @@ export default function FolioView() {
                       kind: payment.kind,
                       amount: Number(payment.amount),
                       reference: payment.reference || undefined,
+                      transfer_provider: payment.provider || undefined,
                       currency: payment.currency || undefined,
                       ...cardArgs(payment.mode, payment.network, payment.last4),
                       idempotency_key: paymentKey,
                     }))
                     // the card details belong to that payment: the next one starts blank
-                    setPayment((p) => ({ ...p, network: "", last4: "" }))
+                    setPayment((p) => ({ ...p, network: "", last4: "", reference: "" }))
                     setPaymentKey(newIdempotencyKey())
                   })
                 }
