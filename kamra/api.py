@@ -1923,7 +1923,7 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	the payment and the till entry so collections can be split by network."""
 	if kind not in ("Payment", "Advance", "Security Deposit"):
 		frappe.throw("kind must be Payment, Advance or Security Deposit.")
-	if float(amount) <= 0:
+	if not math.isfinite(float(amount)) or float(amount) <= 0:
 		frappe.throw("Amount must be positive.")
 	_pin_guard(folio, pin)
 	key = (idempotency_key or "").strip() or None
@@ -2168,7 +2168,8 @@ def add_folio_payments(payments, pin: str | None = None,
 	for i, row in enumerate(payments, 1):
 		if not isinstance(row, dict) or not row.get("folio") or not row.get("mode"):
 			frappe.throw(f"Payment {i}: a folio and a mode are needed.")
-		if float(row.get("amount") or 0) <= 0:
+		amount = float(row.get("amount") or 0)
+		if not math.isfinite(amount) or amount <= 0:
 			frappe.throw(f"Payment {i}: the amount must be positive.")
 	folios: list[str] = []
 	# a savepoint, so a refused row undoes the rows before it even when the
@@ -3388,6 +3389,22 @@ def close_folio(folio: str, pin: str | None = None):
 	return {"invoice_number": invoice_number}
 
 
+def _matching_pending_reception_allowance(doc, amount, gst_rate, reason_code, text):
+	"""Coalesce another identical pending reception request, not a decision.
+
+	Use locking reads so a parallel submit sees the committed first request
+	even if its transaction performed reads before taking the folio lock.
+	"""
+	if frappe.db.get_value("Folio", doc.name, "status", for_update=True) != "Open":
+		frappe.throw(_("This folio is no longer open for allowances."))
+	return frappe.db.get_value("Allowance Request", {
+		"property": doc.property, "folio": doc.name, "reservation": doc.reservation,
+		"kind": "Allowance", "status": "Pending", "requested_by": frappe.session.user,
+		"amount": amount, "gst_rate": flt(gst_rate),
+		"reason_code": reason_code or ["is", "not set"], "reason": text,
+	}, "name", for_update=True)
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Folio", "bill")
 def post_allowance(folio: str, amount: float, reason: str = "",
@@ -3408,6 +3425,10 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	_pin_guard(folio, pin)
 	doc = frappe.get_doc("Folio", folio)
 	if doc.status == "Closed":
+		from kamra.sarawat_reception_discount import is_scoped_property
+		if is_scoped_property(doc.property):
+			frappe.throw(_("Send Finance a linked correction request. "
+			               "Do not reopen or cancel the original invoice."))
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
 	amount = round(abs(flt(amount)), 2)
@@ -3420,6 +3441,11 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	if desk_request or _allowance_needs_approval(doc.property, amount, reason_code):
 		from kamra.credit import _is_agent
 		if desk_request or _is_agent() or not _may_approve_allowance(doc.property):
+			if desk_request:
+				previous = _matching_pending_reception_allowance(doc, amount, gst_rate, reason_code, text)
+				if previous:
+					return {"ok": True, "pending": True, "request": previous,
+					        "folio": folio, "idempotent_replay": 1}
 			req = frappe.get_doc({
 				"doctype": "Allowance Request", "property": doc.property,
 				"folio": doc.name, "reservation": doc.reservation,
@@ -3731,6 +3757,13 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	if _is_agent():
 		frappe.throw(_("An AI agent can't approve or reject an allowance. "
 		               "Ask a manager."), frappe.PermissionError)
+	# Reception request retries and approvals lock the folio before the
+	# request, avoiding a cycle while they serialize on the same record.
+	from kamra.sarawat_reception_discount import is_scoped_property
+	scope = frappe.db.get_value("Allowance Request", allowance_request,
+	                            ["property", "folio"], as_dict=True)
+	if scope and is_scoped_property(scope.property):
+		frappe.db.get_value("Folio", scope.folio, "name", for_update=True)
 	req = frappe.get_doc("Allowance Request", allowance_request, for_update=True)
 	if req.status != "Pending":
 		frappe.throw(_("This allowance was already {0}.").format(
@@ -3762,6 +3795,9 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		req.status = "Approved"
 	elif cint(approve):
 		if frappe.db.get_value("Folio", req.folio, "status") == "Closed":
+			if is_scoped_property(req.property):
+				frappe.throw(_("Send Finance a linked correction request. "
+				               "Do not reopen or cancel the original invoice."))
 			frappe.throw(_("This folio is settled now. Reject this request and "
 			               "pass the allowance on the guest's open folio."))
 		_post_allowance(req.folio, flt(req.amount), req.reason, req.gst_rate,
