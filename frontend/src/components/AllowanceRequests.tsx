@@ -17,7 +17,7 @@ import { Button } from "./ui/button"
 interface Req {
   name: string
   serial: string | null
-  kind?: "Allowance" | "Write Off" | null
+  kind?: "Allowance" | "Write Off" | "Closed Folio Correction" | null
   city_ledger_account?: string | null
   folio: string
   amount: number
@@ -109,7 +109,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
     <div className="space-y-2">
       {!showStay && (
         <p className="text-xs font-medium uppercase tracking-wider text-amber-700">
-          {t("Waiting for a manager's approval")}
+          {status === "Pending" ? t("Waiting for a manager's approval") : "طلبات الخصم والتصحيح"}
         </p>
       )}
       {rows.map((r) => (
@@ -120,6 +120,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
               {r.kind === "Write Off" && (
                 <span className="mr-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-xs font-medium text-rose-800">{t("Bad debt write-off")}</span>
               )}
+              {r.kind === "Closed Folio Correction" && <span className="mx-1 rounded bg-blue-100 px-1 text-xs">تصحيح فاتورة مغلقة</span>}
               {r.reason}
             </span>
             {showStay && r.kind === "Write Off" && r.city_ledger_account ? (
@@ -146,6 +147,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                       })
                     : t("Posted without approval"))
                 : t("Rejected by {who}: {why}", { who: r.decided_by ?? "", why: r.decision_note ?? "" })}
+              {r.kind === "Closed Folio Correction" && r.status === "Approved" && r.decision_note && <span> · {r.decision_note}</span>}
               {r.serial && (
                 <>
                   {" · "}
@@ -165,7 +167,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                   <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off"
                     value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
                     placeholder={t("Your PIN")} aria-label={t("Your PIN")} />
-                  <Button variant="outline" disabled={busy || !pin || (r.kind !== "Write Off" && r.folio_status === "Closed")}
+                  <Button variant="outline" disabled={busy || !pin || (r.kind !== "Write Off" && r.kind !== "Closed Folio Correction" && r.folio_status === "Closed")}
                     onClick={() => void decide(r.name, { approve: 1, pin }, false)}>
                     {t("Approve")}
                   </Button>
@@ -198,7 +200,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                   )}
                 </>
               )}
-              {r.kind !== "Write Off" && r.folio_status === "Closed" && (
+              {r.kind !== "Write Off" && r.kind !== "Closed Folio Correction" && r.folio_status === "Closed" && (
                 <span className="text-xs text-rose-700">{t("This bill is settled now. Reject it and pass the allowance on an open bill.")}</span>
               )}
             </div>

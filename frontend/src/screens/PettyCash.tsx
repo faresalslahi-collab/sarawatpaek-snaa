@@ -29,9 +29,13 @@ type Voucher = {
   amount?: number
   reason?: string
   status?: string
+  requested_by?: string
+  erp_journal?: string
 }
 
 type Report = {
+  independent_imprest?: boolean
+  can_approve_imprest?: boolean
   property: string
   property_name: string
   imprest: number
@@ -112,6 +116,18 @@ export default function PettyCash() {
     }
   }
 
+  const approveExpense = async (voucher: string) => {
+    setBusy(true)
+    setErr(null)
+    try {
+      await call("kamra_erpnext_integration.sarawat_imprest.approve_expense", { voucher })
+      load()
+    } catch (e) {
+      setErr(serverError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   const rows = report?.vouchers || []
   return (
     <div className="w-full max-w-none space-y-4">
@@ -162,7 +178,7 @@ export default function PettyCash() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 px-4 py-3">
+      {!report?.independent_imprest && <div className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 px-4 py-3">
         <label className="block text-sm">
           <span className="mb-1 block text-zinc-600">
             {t("Imprest for this property")}
@@ -186,7 +202,7 @@ export default function PettyCash() {
             "Each hotel / branch keeps its own float and voucher list. Changing property in the header switches the box.",
           )}
         </p>
-      </div>
+      </div>}
 
       <Card>
         <CardHeader className="pb-2">
@@ -194,9 +210,9 @@ export default function PettyCash() {
             <Wallet className="size-4" /> {t("New voucher")}
           </CardTitle>
           <p className="text-sm font-normal text-zinc-500">
-            {t(
-              "Posts against this property's open till. Open My Till first if the drawer is closed.",
-            )}
+            {report?.independent_imprest
+              ? "تسجّل المصروفات على العهدة المستقلة فقط. تُرحَّل بعد اعتماد المحاسب، ولا تخصم من الوردية."
+              : t("Posts against this property's open till. Open My Till first if the drawer is closed.")}
           </p>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
@@ -231,7 +247,7 @@ export default function PettyCash() {
             disabled={busy || !payee || !amount || !reason}
             onClick={() => void submit()}
           >
-            {t("Post voucher")}
+            {report?.independent_imprest ? "إرسال المصروف للاعتماد" : t("Post voucher")}
           </Button>
         </CardContent>
       </Card>
@@ -264,6 +280,11 @@ export default function PettyCash() {
                 <td className="px-3 py-2 tabular-nums">{inr(r.amount)}</td>
                 <td className="truncate px-3 py-2 text-zinc-500">
                   {String(r.reason ?? "")}
+                  {report?.independent_imprest && <div className="mt-1 text-xs">
+                    {r.status === "Pending" ? "بانتظار الاعتماد" : r.erp_journal || r.status}
+                    {r.status === "Pending" && report.can_approve_imprest &&
+                      <Button variant="outline" disabled={busy} onClick={() => void approveExpense(r.name)}>اعتماد وترحيل</Button>}
+                  </div>}
                 </td>
               </tr>
             ))}

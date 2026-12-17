@@ -13,7 +13,10 @@
   "amount",
   "reason",
   "approver",
-  "status"
+  "status",
+  "requested_by",
+  "independent_key",
+  "erp_journal"
  ],
  "fields": [
   {
@@ -28,8 +31,7 @@
    "fieldname": "session",
    "fieldtype": "Link",
    "label": "Session",
-   "options": "Cashier Session",
-   "reqd": 1
+   "options": "Cashier Session"
   },
   {
    "fieldname": "voucher_date",
@@ -80,8 +82,29 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Posted\nCancelled",
+   "options": "Pending\nPosted\nCancelled",
    "default": "Posted"
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "independent_key",
+   "fieldtype": "Data",
+   "label": "Independent request key",
+   "unique": 1,
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "erp_journal",
+   "fieldtype": "Data",
+   "label": "ERP Journal Entry",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,

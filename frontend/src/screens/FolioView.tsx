@@ -34,6 +34,8 @@ const inr = (n: unknown) =>
 
 interface InvoiceData {
   booking_discount_only: boolean
+  independent_finance?: boolean
+  independent_transfer_providers?: string[]
   security_collection_disabled?: boolean
   /** the levy's name where it can be chosen per charge, else null */
   levy?: string | null
@@ -305,6 +307,7 @@ export default function FolioView() {
   const PAY_MODES = [...loc.payment_modes, "Payment Link"]
   const [payment, setPayment] = useState({
     mode: locale().payment_modes[0] ?? "Cash",
+    provider: "",
     amount: "",
     reference: "",
     network: "",
@@ -377,7 +380,7 @@ export default function FolioView() {
   }, [])
 
   const [pendingAllowance, setPendingAllowance] = useState<number | null>(null)
-  const sarawatFolio = data?.folio.property === "فندق ومنتجع السروات بارك"
+  const sarawatFolio = data?.independent_finance || data?.folio.property === "فندق ومنتجع السروات بارك"
   const folioProperty = data?.folio.property
   useEffect(() => {
     if (!name || !sarawatFolio || !folioProperty) return
@@ -516,9 +519,9 @@ export default function FolioView() {
 
   return (
     <div>
-      {open && sarawatFolioPresentation && (
+      {sarawatFolioPresentation && (
         <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
-          <h2 className="mb-3 text-sm font-semibold">ملخص الحساب قبل الإغلاق</h2>
+          <h2 className="mb-3 text-sm font-semibold">{open ? "ملخص الحساب قبل الإغلاق" : "ملخص الفاتورة الأصلية"}</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {(unallocatedAdvance ? [
               ["الرسوم المسجّلة", folio.grand_total],
@@ -714,7 +717,7 @@ export default function FolioView() {
             }>
             {t("Proforma")}
           </Button>}
-          {open && stay?.reservation ? (
+          {!data.independent_finance && !compactReceptionFolio && open && stay?.reservation ? (
             <Button variant="outline" disabled={busy}
               title={t("Post future room & tax ahead of night audit")}
               onClick={() =>
@@ -724,7 +727,7 @@ export default function FolioView() {
               {t("Advance bill")}
             </Button>
           ) : null}
-          {!compactReceptionFolio && !open && folio.invoice_number ? (
+          {!data.independent_finance && !compactReceptionFolio && !open && folio.invoice_number ? (
             <Button variant="outline" disabled={busy} onClick={() => {
               const amt = window.prompt(t("Credit note amount"))
               const reason = window.prompt(t("Reason"))
@@ -790,6 +793,30 @@ export default function FolioView() {
           )}
         </div>
       </div>
+
+      {data.independent_finance && !open && folio.folio_type === "Guest" && folio.invoice_number && (
+        <section dir="rtl" className="mb-4 space-y-3 rounded-xl border border-zinc-200 bg-white p-4 print:hidden">
+          <h2 className="text-sm font-semibold">طلب خصم على الفاتورة المغلقة</h2>
+          <p className="text-xs text-zinc-600">الطلب لا يغيّر الفاتورة الأصلية. يعتمد مدير المالية التصحيح المرتبط بها في ERPNext؛ لا يتم رد نقد تلقائيًا.</p>
+          <div className="flex flex-wrap gap-2">
+            <input className={inputCls} type="number" min="0" placeholder="مبلغ الخصم" value={allowance.amount}
+              onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} />
+            <input className={inputCls} placeholder="سبب الطلب" value={allowance.reason}
+              onChange={(e) => setAllowance({ ...allowance, reason: e.target.value })} />
+            <Button disabled={busy || !Number.isFinite(Number(allowance.amount)) || Number(allowance.amount) <= 0 || !allowance.reason.trim()}
+              onClick={() => act(async () => {
+                await call("kamra.api.post_allowance", withPin({ folio: folio.name, amount: Number(allowance.amount),
+                  reason: allowance.reason.trim(), gst_rate: 0 }))
+                setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+                setAllowanceNote("تم تسجيل الطلب بانتظار مراجعة مدير المالية.")
+                setAllowanceKey((k) => k + 1)
+              })}>إرسال طلب الخصم</Button>
+          </div>
+          {allowanceNote && <p className="text-xs text-amber-700">{allowanceNote}</p>}
+          <AllowanceRequests property={folio.property ?? getCurrentProperty()} folio={folio.name}
+            refreshKey={allowanceKey} onChanged={load} status="" />
+        </section>
+      )}
 
       {!compactReceptionFolio && showCancel && !open && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm print:hidden">
@@ -1676,7 +1703,7 @@ export default function FolioView() {
                   ))}
                 </select>
               )}
-              {sellsAlcohol() && (
+              {!data.independent_finance && sellsAlcohol() && (
               <label className="flex items-center gap-1.5 text-sm text-zinc-600">
                 <input
                   type="checkbox"
@@ -1712,7 +1739,7 @@ export default function FolioView() {
                       gst_rate: noTax ? 0 : fixedRate !== null && rates.includes(fixedRate)
                         ? fixedRate
                         : Number(shownRate || (rates[0] ?? 0)),
-                      is_alcohol: charge.is_alcohol ? 1 : 0,
+                      is_alcohol: !data.independent_finance && charge.is_alcohol ? 1 : 0,
                       levy: charge.levy ? 1 : 0,
                     }),
                   )
@@ -1906,10 +1933,18 @@ export default function FolioView() {
               </select>
               <select
                 className={inputCls}
-                value={payment.mode}
-                onChange={(e) => setPayment({ ...payment, mode: e.target.value })}
+                value={data.independent_finance ? payment.provider || "Cash" : payment.mode}
+                onChange={(e) => {
+                  const choice = e.target.value
+                  setPayment({ ...payment, mode: data.independent_finance && choice !== "Cash" ? "Bank Transfer" : choice,
+                    provider: data.independent_finance && choice !== "Cash" ? choice : "", reference: "" })
+                }}
               >
-                {payModes.map((m) => (
+                {data.independent_finance ? <>
+                  <option value="Cash">نقدًا</option>
+                  {[["KURAIMI", "الكريمي"], ["ONE_CASH", "ون كاش"], ["JIB", "جيب"]].map(([key, label]) =>
+                    <option key={key} value={key} disabled={!data.independent_transfer_providers?.includes(key)}>{label}{!data.independent_transfer_providers?.includes(key) ? " — غير مفعل" : ""}</option>)}
+                </> : payModes.map((m) => (
                   <option key={m} value={m}>{t(m)}</option>
                 ))}
               </select>
@@ -1918,7 +1953,7 @@ export default function FolioView() {
                   <CardNetworkPicker network={payment.network} last4={payment.last4} onChange={(patch) => setPayment({ ...payment, ...patch })} />
                 </div>
               )}
-              {fxRates.length > 0 && (
+              {!data.independent_finance && fxRates.length > 0 && (
                 <select
                   className={inputCls}
                   value={payment.currency}
@@ -1948,7 +1983,7 @@ export default function FolioView() {
               />
               <input
                 className={`${inputCls} flex-1`}
-                placeholder={t("Reference (optional)")}
+                placeholder={payment.provider ? "مرجع التحويل المعتمد (إلزامي)" : t("Reference (optional)")}
                 value={payment.reference}
                 onChange={(e) =>
                   setPayment({ ...payment, reference: e.target.value })
@@ -1962,7 +1997,8 @@ export default function FolioView() {
                 </span>
               )}
               <Button
-                disabled={busy || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)}
+                disabled={busy || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
+                  || (data.independent_finance && (payment.mode !== "Cash" && !payment.provider || !!payment.provider && (!data.independent_transfer_providers?.includes(payment.provider) || !payment.reference.trim())))}
                 onClick={() =>
                   act(async () => {
                     await call("kamra.api.add_folio_payment", withPin({
@@ -1971,12 +2007,13 @@ export default function FolioView() {
                       kind: payment.kind,
                       amount: Number(payment.amount),
                       reference: payment.reference || undefined,
+                      transfer_provider: payment.provider || undefined,
                       currency: payment.currency || undefined,
                       ...cardArgs(payment.mode, payment.network, payment.last4),
                       idempotency_key: paymentKey,
                     }))
                     // the card details belong to that payment: the next one starts blank
-                    setPayment((p) => ({ ...p, network: "", last4: "" }))
+                    setPayment((p) => ({ ...p, network: "", last4: "", reference: "" }))
                     setPaymentKey(newIdempotencyKey())
                   })
                 }

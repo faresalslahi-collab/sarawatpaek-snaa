@@ -1782,6 +1782,9 @@ def add_folio_charge(folio: str, charge_type: str, description: str,
                      levy: int | None = None):
 	_refuse_opening_balance(charge_type)
 	_refuse_discount_charge(charge_type)
+	from kamra.sarawat_finance_scope import independent_finance
+	if cint(is_alcohol) and independent_finance(frappe.db.get_value("Folio", folio, "property")):
+		frappe.throw(_("Alcohol charges are not allowed for this property."))
 	# check what the caller sent, before the hotel's own rules pick a rate
 	_check_charge_amount_and_tax(
 		frappe.db.get_value("Folio", folio, "property"), amount, gst_rate)
@@ -1949,7 +1952,8 @@ def add_folio_payment(folio: str, mode: str, amount: float,
                       kind: str = "Payment", currency: str | None = None,
                       idempotency_key: str | None = None,
                       card_network: str | None = None,
-                      card_last4: str | None = None):
+                      card_last4: str | None = None,
+                      transfer_provider: str | None = None):
 	"""Record money received on the stay ledger. kind labels WHY it came
 	in - Payment (against the bill), Advance (collected before/at
 	check-in) or Security Deposit (held, refundable). Refunds go through
@@ -2024,9 +2028,41 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		)
 	except ValueError:
 		frappe.throw(_("Native room receipts are not approved for this site, property and company."))
-	# A fresh release is cash-only until independently scoped provider/mixed tests pass.
-	if require_released_receipt and mode != "Cash":
-		frappe.throw(_("Only home-currency cash is approved for this release."))
+	# Other release sites remain cash-only. The new official site can accept
+	# named providers only under a separately enabled independent review scope.
+	from kamra.sarawat_finance_scope import independent_finance, UAT, OFFICIAL
+	live_provider = False
+	if require_released_receipt and frappe.local.site == OFFICIAL and transfer_provider:
+		from kamra_erpnext_integration.live_room_transfer import enabled_providers
+		live_provider = transfer_provider in enabled_providers(doc.property)
+	if require_released_receipt and mode != "Cash" and not (
+		live_provider and mode == "Bank Transfer" and kind == "Payment" and not fx):
+		frappe.throw(_("Only home-currency cash or independently approved named transfers are allowed."))
+	if transfer_provider:
+		providers = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("providers") or {}
+		if (not independent_finance(doc.property)
+			or (frappe.local.site != UAT and not live_provider)
+			or mode != "Bank Transfer" or transfer_provider not in ("KURAIMI", "ONE_CASH", "JIB")
+			or not providers.get(transfer_provider) or not reference or not reference.strip()):
+			frappe.throw(_("This transfer method is not approved."))
+		from kamra_erpnext_integration.uat_transfer_review import room_review_enabled
+		if live_provider:
+			reference = reference.strip().upper()
+			provider = frappe.db.get_value("Kamra Transfer Review", {
+				"source_folio": doc.name, "source_reservation": doc.reservation,
+				"room_payment_kind": "Payment", "property": doc.property, "reference": reference,
+				"status": "Approved", "collector": frappe.session.user,
+			}, "provider")
+		elif room_review_enabled(doc.property):
+			provider = frappe.db.get_value("Kamra Transfer Review", {
+				"source_folio": doc.name, "property": doc.property, "reference": reference.strip(),
+				"status": "Approved", "collector": frappe.session.user,
+			}, "provider")
+		else:
+			evidence = (frappe.conf.get("kamra_native_verified_room_transfers") or {}).get(reference)
+			provider = evidence.get("provider") if isinstance(evidence, dict) else None
+		if provider != transfer_provider:
+			frappe.throw(_("The selected transfer provider does not match approved evidence."))
 	native_individual_stay = False
 	if (individual_site
 		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
@@ -2048,6 +2084,23 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		and doc.property == frappe.conf.get("kamra_finance_property")
 		and any(row.get("source_pos_order") for row in doc.charges)
 	)
+	# UAT's integration hook also posts ordinary room-night receivables with
+	# an explicit/persisted binding, not just room POS orders. Match that
+	# eligibility without enabling providers on any other site.
+	if transfer_provider:
+		from kamra_erpnext_integration.folio_binding import cutover_excludes_reservation, for_folio
+		binding = for_folio(doc) or {}
+		if (kind != "Payment" or fx or doc.status != "Open"
+			or doc.folio_type != "Guest" or not doc.charges
+			or frappe.conf.get("kamra_native_pos_room_enabled") != 1
+			or doc.property != frappe.conf.get("kamra_finance_property")
+			or cutover_excludes_reservation(doc.property, doc.reservation)
+			or binding.get("property") != doc.property
+			or binding.get("company") != frappe.conf.get("kamra_finance_company")
+			or not binding.get("customer")
+			or not (native_receipt or frappe.conf.get("kamra_native_folio_services"))):
+			frappe.throw(_("This folio is outside the approved native room receipt flow."))
+		native_receipt = True
 	if require_released_receipt and not native_receipt:
 		frappe.throw(_("This folio is outside the approved native room receipt flow."))
 	sess = None
@@ -3477,6 +3530,30 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
 	doc = frappe.get_doc("Folio", folio)
+	assert_property_access(doc.property)
+	from kamra.sarawat_finance_scope import independent_finance
+	if doc.status == "Closed" and independent_finance(doc.property):
+		if not math.isfinite(float(amount)) or float(amount) <= 0 or flt(gst_rate):
+			frappe.throw(_("A positive zero-tax correction amount is required."))
+		amount = round(float(amount), 2)
+		text = _allowance_reason(reason_code, reason)
+		if not amount or doc.folio_type != "Guest" or not doc.invoice_number or amount > flt(doc.grand_total):
+			frappe.throw(_("Invalid correction on the issued guest invoice."))
+		frappe.db.get_value("Folio", doc.name, "name", for_update=True)
+		previous = frappe.db.get_value("Allowance Request", {
+			"folio": doc.name, "kind": "Closed Folio Correction", "status": ["in", ["Pending", "Approved"]],
+		}, ["name", "status", "amount", "reason", "requested_by"], as_dict=True, for_update=True)
+		if previous:
+			if previous.status == "Pending" and previous.amount == amount and previous.reason == text and previous.requested_by == frappe.session.user:
+				return {"ok": True, "pending": True, "request": previous.name, "folio": folio, "idempotent_replay": 1}
+			frappe.throw(_("A linked correction already exists; ask Finance."))
+		req = frappe.get_doc({"doctype": "Allowance Request", "property": doc.property, "folio": doc.name,
+			"reservation": doc.reservation, "kind": "Closed Folio Correction", "amount": amount, "gst_rate": 0,
+			"reason": text, "reason_code": reason_code or None, "status": "Pending",
+			"requested_by": frappe.session.user, "requested_on": now_datetime(), "channel": agent_channel() or "Desk"}).insert(ignore_permissions=True)
+		from kamra.webhooks import emit_approval
+		emit_approval("approval.requested", req)
+		return {"ok": True, "pending": True, "request": req.name, "folio": folio}
 	if doc.status == "Closed":
 		from kamra.sarawat_reception_discount import is_scoped_property
 		if is_scoped_property(doc.property):
@@ -3484,13 +3561,15 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			               "Do not reopen or cancel the original invoice."))
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
+	if independent_finance(doc.property) and (not math.isfinite(float(amount)) or float(amount) <= 0):
+		frappe.throw(_("Allowance amount must be positive and finite."))
 	amount = round(abs(flt(amount)), 2)
 	if not amount:
 		frappe.throw(_("Allowance amount is required."))
 	text = _allowance_reason(reason_code, reason)
 	_check_allowance_tax(doc.name, gst_rate)
 	from kamra.sarawat_folio_discount import booking_discount_only
-	desk_request = booking_discount_only(doc)
+	desk_request = booking_discount_only(doc) or (independent_finance(doc.property) and doc.folio_type == "Guest" and "Front Desk" in frappe.get_roles())
 	if desk_request or _allowance_needs_approval(doc.property, amount, reason_code):
 		from kamra.credit import _is_agent
 		if desk_request or _is_agent() or not _may_approve_allowance(doc.property):
@@ -3815,9 +3894,11 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	from kamra.sarawat_reception_discount import is_scoped_property
 	scope = frappe.db.get_value("Allowance Request", allowance_request,
 	                            ["property", "folio"], as_dict=True)
-	if scope and is_scoped_property(scope.property):
+	from kamra.sarawat_finance_scope import independent_finance
+	if scope and (is_scoped_property(scope.property) or independent_finance(scope.property)):
 		frappe.db.get_value("Folio", scope.folio, "name", for_update=True)
 	req = frappe.get_doc("Allowance Request", allowance_request, for_update=True)
+	assert_property_access(req.property)
 	if req.status != "Pending":
 		frappe.throw(_("This allowance was already {0}.").format(
 			_(req.status).lower()))
@@ -3838,7 +3919,12 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	else:
 		_pin_guard(req.folio, pin)
 	note = (note or "").strip()
-	if cint(approve) and req.get("kind") == "Write Off":
+	if cint(approve) and req.get("kind") == "Closed Folio Correction":
+		from kamra_erpnext_integration.closed_folio_correction import post
+		journal = post(req, approver)
+		note = (note + " / " if note else "") + "ERPNext: " + journal
+		req.status = "Approved"
+	elif cint(approve) and req.get("kind") == "Write Off":
 		# a bad-debt write-off on a company's account (#522): the bill is
 		# settled by design, so no open-folio check; post_write_off rechecks
 		# what the bill owes now
@@ -4120,7 +4206,18 @@ def folio_invoice(folio: str):
 	} for p in doc.payments]
 	from kamra.deposit import security_collection_disabled
 	from kamra.sarawat_folio_discount import booking_discount_only
+	from kamra.sarawat_finance_scope import independent_finance, UAT, OFFICIAL
+	independent = independent_finance(doc.property)
+	providers = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("providers") or {}
+	transfer_options = []
+	if independent and frappe.local.site == UAT:
+		transfer_options = [p for p in ("KURAIMI", "ONE_CASH", "JIB") if providers.get(p)]
+	elif independent and frappe.local.site == OFFICIAL:
+		from kamra_erpnext_integration.live_room_transfer import enabled_providers
+		transfer_options = enabled_providers(doc.property)
 	return {
+		"independent_finance": independent,
+		"independent_transfer_providers": transfer_options,
 		"security_collection_disabled": security_collection_disabled(doc.property),
 		"folio": doc.as_dict(),
 		"booking_discount_only": booking_discount_only(doc),

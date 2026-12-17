@@ -34,6 +34,14 @@ jobs:
         run: python3 -m unittest kamra.tests.test_ui_language_logic
       - run: npm run build
         working-directory: frontend
+      - name: Archive candidate generated frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: sarawat-candidate-frontend
+          path: kamra/public/frontend
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Verify production serve base
         # The served SPA must reference its assets under /assets/kamra/frontend/;
         # a wrong base here silently breaks the /kamra install.
@@ -212,7 +220,11 @@ jobs:
       - name: Install app & site
         run: |
           cd frappe-bench
-          bench get-app payments
+          git init "${RUNNER_TEMP}/payments-source"
+          git -C "${RUNNER_TEMP}/payments-source" fetch --depth=1 https://github.com/frappe/payments.git 1978965f38b8a1f0ea30c5f5dfd1c37d4888afe3
+          git -C "${RUNNER_TEMP}/payments-source" checkout -b pinned FETCH_HEAD
+          bench get-app payments "${RUNNER_TEMP}/payments-source"
+          test "$(git -C apps/payments rev-parse HEAD)" = "1978965f38b8a1f0ea30c5f5dfd1c37d4888afe3"
           bench get-app kamra "${GITHUB_WORKSPACE}/apps/kamra"
           bench new-site test.localhost \
             --mariadb-user-host-login-scope='%' \
