@@ -331,6 +331,9 @@ def record_cashier_txn(
 	card_last4: str | None = None,
 ) -> str | None:
 	"""Append a Cashier Transaction. Returns session name (or None)."""
+	from kamra.sarawat_finance_scope import independent_finance
+	if independent_finance(property) and kind in ("Petty Cash", "Paid Out"):
+		frappe.throw("Expenses must use the independent imprest, never the revenue shift.")
 	from kamra.localization import assert_payment_mode
 	assert_payment_mode(property, mode)
 	sess = session
@@ -751,6 +754,10 @@ def post_petty_cash(property: str, amount: float, payee: str, category: str,
 	from kamra.authz import assert_property_access, require_cashier_pin
 	assert_property_access(property)
 	require_cashier_pin(property, pin)
+	from kamra.sarawat_finance_scope import independent_finance
+	if independent_finance(property):
+		from kamra_erpnext_integration.sarawat_imprest import request_expense
+		return request_expense(property, amount, payee, category, reason)
 	sess = require_open_session(property, till_only=True)
 	bd = get_business_date(property)
 	voucher = frappe.get_doc({
@@ -789,9 +796,9 @@ def petty_cash_report(property: str, limit: int = 50):
 	imprest = float(frappe.db.get_value("Property", property, "petty_cash_float") or 0)
 	vouchers = frappe.get_all(
 		"Petty Cash Voucher",
-		filters={"property": property, "status": "Posted"},
+		filters={"property": property, "status": ["in", ["Posted", "Pending"]]},
 		fields=["name", "voucher_date", "payee", "category", "amount",
-		        "reason", "status", "session"],
+		        "reason", "status", "session", "requested_by", "erp_journal"],
 		order_by="voucher_date desc, creation desc",
 		limit_page_length=int(limit or 50),
 	)
@@ -808,7 +815,10 @@ def petty_cash_report(property: str, limit: int = 50):
 		{"property": property, "today": today, "month_start": month_start},
 		as_dict=True,
 	)[0]
+	from kamra.sarawat_finance_scope import independent_finance
 	return {
+		"independent_imprest": independent_finance(property),
+		"can_approve_imprest": frappe.session.user not in ("Administrator", "Guest") and "Accounts Manager" in frappe.get_roles(),
 		"property": property,
 		"property_name": prop_name,
 		"imprest": imprest,

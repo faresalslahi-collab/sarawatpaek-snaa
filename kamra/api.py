@@ -3477,6 +3477,30 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
 	doc = frappe.get_doc("Folio", folio)
+	assert_property_access(doc.property)
+	from kamra.sarawat_finance_scope import independent_finance
+	if doc.status == "Closed" and independent_finance(doc.property):
+		if not math.isfinite(float(amount)) or float(amount) <= 0 or flt(gst_rate):
+			frappe.throw(_("A positive zero-tax correction amount is required."))
+		amount = round(float(amount), 2)
+		text = _allowance_reason(reason_code, reason)
+		if not amount or doc.folio_type != "Guest" or not doc.invoice_number or amount > flt(doc.grand_total):
+			frappe.throw(_("Invalid correction on the issued guest invoice."))
+		frappe.db.get_value("Folio", doc.name, "name", for_update=True)
+		previous = frappe.db.get_value("Allowance Request", {
+			"folio": doc.name, "kind": "Closed Folio Correction", "status": ["in", ["Pending", "Approved"]],
+		}, ["name", "status", "amount", "reason", "requested_by"], as_dict=True, for_update=True)
+		if previous:
+			if previous.status == "Pending" and previous.amount == amount and previous.reason == text and previous.requested_by == frappe.session.user:
+				return {"ok": True, "pending": True, "request": previous.name, "folio": folio, "idempotent_replay": 1}
+			frappe.throw(_("A linked correction already exists; ask Finance."))
+		req = frappe.get_doc({"doctype": "Allowance Request", "property": doc.property, "folio": doc.name,
+			"reservation": doc.reservation, "kind": "Closed Folio Correction", "amount": amount, "gst_rate": 0,
+			"reason": text, "reason_code": reason_code or None, "status": "Pending",
+			"requested_by": frappe.session.user, "requested_on": now_datetime(), "channel": agent_channel() or "Desk"}).insert(ignore_permissions=True)
+		from kamra.webhooks import emit_approval
+		emit_approval("approval.requested", req)
+		return {"ok": True, "pending": True, "request": req.name, "folio": folio}
 	if doc.status == "Closed":
 		from kamra.sarawat_reception_discount import is_scoped_property
 		if is_scoped_property(doc.property):
@@ -3484,13 +3508,15 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			               "Do not reopen or cancel the original invoice."))
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
+	if independent_finance(doc.property) and (not math.isfinite(float(amount)) or float(amount) <= 0):
+		frappe.throw(_("Allowance amount must be positive and finite."))
 	amount = round(abs(flt(amount)), 2)
 	if not amount:
 		frappe.throw(_("Allowance amount is required."))
 	text = _allowance_reason(reason_code, reason)
 	_check_allowance_tax(doc.name, gst_rate)
 	from kamra.sarawat_folio_discount import booking_discount_only
-	desk_request = booking_discount_only(doc)
+	desk_request = booking_discount_only(doc) or (independent_finance(doc.property) and doc.folio_type == "Guest" and "Front Desk" in frappe.get_roles())
 	if desk_request or _allowance_needs_approval(doc.property, amount, reason_code):
 		from kamra.credit import _is_agent
 		if desk_request or _is_agent() or not _may_approve_allowance(doc.property):
@@ -3815,9 +3841,11 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	from kamra.sarawat_reception_discount import is_scoped_property
 	scope = frappe.db.get_value("Allowance Request", allowance_request,
 	                            ["property", "folio"], as_dict=True)
-	if scope and is_scoped_property(scope.property):
+	from kamra.sarawat_finance_scope import independent_finance
+	if scope and (is_scoped_property(scope.property) or independent_finance(scope.property)):
 		frappe.db.get_value("Folio", scope.folio, "name", for_update=True)
 	req = frappe.get_doc("Allowance Request", allowance_request, for_update=True)
+	assert_property_access(req.property)
 	if req.status != "Pending":
 		frappe.throw(_("This allowance was already {0}.").format(
 			_(req.status).lower()))
@@ -3838,7 +3866,12 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	else:
 		_pin_guard(req.folio, pin)
 	note = (note or "").strip()
-	if cint(approve) and req.get("kind") == "Write Off":
+	if cint(approve) and req.get("kind") == "Closed Folio Correction":
+		from kamra_erpnext_integration.closed_folio_correction import post
+		journal = post(req, approver)
+		note = (note + " / " if note else "") + "ERPNext: " + journal
+		req.status = "Approved"
+	elif cint(approve) and req.get("kind") == "Write Off":
 		# a bad-debt write-off on a company's account (#522): the bill is
 		# settled by design, so no open-folio check; post_write_off rechecks
 		# what the bill owes now
@@ -4120,7 +4153,9 @@ def folio_invoice(folio: str):
 	} for p in doc.payments]
 	from kamra.deposit import security_collection_disabled
 	from kamra.sarawat_folio_discount import booking_discount_only
+	from kamra.sarawat_finance_scope import independent_finance
 	return {
+		"independent_finance": independent_finance(doc.property),
 		"security_collection_disabled": security_collection_disabled(doc.property),
 		"folio": doc.as_dict(),
 		"booking_discount_only": booking_discount_only(doc),

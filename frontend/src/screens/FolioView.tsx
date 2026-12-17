@@ -34,6 +34,7 @@ const inr = (n: unknown) =>
 
 interface InvoiceData {
   booking_discount_only: boolean
+  independent_finance?: boolean
   security_collection_disabled?: boolean
   /** the levy's name where it can be chosen per charge, else null */
   levy?: string | null
@@ -377,7 +378,7 @@ export default function FolioView() {
   }, [])
 
   const [pendingAllowance, setPendingAllowance] = useState<number | null>(null)
-  const sarawatFolio = data?.folio.property === "فندق ومنتجع السروات بارك"
+  const sarawatFolio = data?.independent_finance || data?.folio.property === "فندق ومنتجع السروات بارك"
   const folioProperty = data?.folio.property
   useEffect(() => {
     if (!name || !sarawatFolio || !folioProperty) return
@@ -516,9 +517,9 @@ export default function FolioView() {
 
   return (
     <div>
-      {open && sarawatFolioPresentation && (
+      {sarawatFolioPresentation && (
         <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
-          <h2 className="mb-3 text-sm font-semibold">ملخص الحساب قبل الإغلاق</h2>
+          <h2 className="mb-3 text-sm font-semibold">{open ? "ملخص الحساب قبل الإغلاق" : "ملخص الفاتورة الأصلية"}</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {(unallocatedAdvance ? [
               ["الرسوم المسجّلة", folio.grand_total],
@@ -714,7 +715,7 @@ export default function FolioView() {
             }>
             {t("Proforma")}
           </Button>}
-          {open && stay?.reservation ? (
+          {!compactReceptionFolio && open && stay?.reservation ? (
             <Button variant="outline" disabled={busy}
               title={t("Post future room & tax ahead of night audit")}
               onClick={() =>
@@ -724,7 +725,7 @@ export default function FolioView() {
               {t("Advance bill")}
             </Button>
           ) : null}
-          {!compactReceptionFolio && !open && folio.invoice_number ? (
+          {!data.independent_finance && !compactReceptionFolio && !open && folio.invoice_number ? (
             <Button variant="outline" disabled={busy} onClick={() => {
               const amt = window.prompt(t("Credit note amount"))
               const reason = window.prompt(t("Reason"))
@@ -790,6 +791,30 @@ export default function FolioView() {
           )}
         </div>
       </div>
+
+      {data.independent_finance && !open && folio.folio_type === "Guest" && folio.invoice_number && (
+        <section dir="rtl" className="mb-4 space-y-3 rounded-xl border border-zinc-200 bg-white p-4 print:hidden">
+          <h2 className="text-sm font-semibold">طلب خصم على الفاتورة المغلقة</h2>
+          <p className="text-xs text-zinc-600">الطلب لا يغيّر الفاتورة الأصلية. يعتمد مدير المالية التصحيح المرتبط بها في ERPNext؛ لا يتم رد نقد تلقائيًا.</p>
+          <div className="flex flex-wrap gap-2">
+            <input className={inputCls} type="number" min="0" placeholder="مبلغ الخصم" value={allowance.amount}
+              onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} />
+            <input className={inputCls} placeholder="سبب الطلب" value={allowance.reason}
+              onChange={(e) => setAllowance({ ...allowance, reason: e.target.value })} />
+            <Button disabled={busy || !Number.isFinite(Number(allowance.amount)) || Number(allowance.amount) <= 0 || !allowance.reason.trim()}
+              onClick={() => act(async () => {
+                await call("kamra.api.post_allowance", withPin({ folio: folio.name, amount: Number(allowance.amount),
+                  reason: allowance.reason.trim(), gst_rate: 0 }))
+                setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+                setAllowanceNote("تم تسجيل الطلب بانتظار مراجعة مدير المالية.")
+                setAllowanceKey((k) => k + 1)
+              })}>إرسال طلب الخصم</Button>
+          </div>
+          {allowanceNote && <p className="text-xs text-amber-700">{allowanceNote}</p>}
+          <AllowanceRequests property={folio.property ?? getCurrentProperty()} folio={folio.name}
+            refreshKey={allowanceKey} onChanged={load} status="" />
+        </section>
+      )}
 
       {!compactReceptionFolio && showCancel && !open && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm print:hidden">

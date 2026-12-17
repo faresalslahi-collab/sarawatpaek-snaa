@@ -1883,6 +1883,9 @@ def issue_credit_note(folio: str, amount: float, reason: str,
 	from kamra.authz import require_cashier_pin
 	doc = frappe.get_doc("Folio", folio)
 	require_cashier_pin(doc.property, pin)
+	from kamra.sarawat_finance_scope import independent_finance
+	if independent_finance(doc.property):
+		frappe.throw("Request a linked correction through the folio allowance workflow.")
 	if not doc.invoice_number:
 		frappe.throw("Credit notes need a closed invoice as the original.")
 	if float(amount) <= 0:
