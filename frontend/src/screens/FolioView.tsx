@@ -328,6 +328,8 @@ export default function FolioView() {
       .then((r) => setFxRates(r.rates.filter((x) => x.rate_date === r.business_date)))
       .catch(() => setFxRates([]))
   }, [])
+  const receivedAmount = Number(payment.amount)
+  const validReceiptAmount = Number.isFinite(receivedAmount) && receivedAmount > 0
   const fxRate = fxRates.find((r) => r.currency === payment.currency)?.buy_rate
   const payModes = fxRate ? PAY_MODES.filter((m) => m === "Cash" || m === "Bank Transfer") : PAY_MODES
   const [refund, setRefund] = useState<{ amount: string; mode: string; reason: string } | null>(null)
@@ -487,29 +489,55 @@ export default function FolioView() {
     const method = p.mode || "Other"
     netByMethod.set(method, (netByMethod.get(method) ?? 0) + Number(p.amount || 0))
   }
+  // A provisional, charge-free folio can hold a booking Advance; that
+  // is neither a posted invoice nor a finalized guest credit.
+  // A per-page UAT opt-in exercises only the presentation. Do not use
+  // this flag for allowance/refund API calls or server authorization.
+  const previewFlags = typeof window !== "undefined" &&
+    window.location.origin === "https://sarawatpark-test.nvi.frappe.cloud" &&
+    folio.property === "Sarawat Park UAT"
+    ? new URLSearchParams(window.location.search).getAll("sarawat_billing_preview")
+    : []
+  const sarawatFolioPresentation = sarawatFolio ||
+    (previewFlags.length === 1 && previewFlags[0] === "1")
+  const unallocatedAdvance = sarawatFolioPresentation && open && folio.folio_type === "Guest"
+    && !folio.invoice_number && folio.charges.length === 0 && folio.balance < 0
+    && folio.payments.length > 0
+    && folio.payments.every((row) => row.payment_kind === "Advance" && Number(row.amount) > 0)
   const linkedCredit = sarawatFolio && open && folio.balance < 0
     && folio.charges.some((line) => line.charge_type === "Allowance" && !!line.allowance_serial
       && !line.reversal_of && Number(line.amount) < 0)
   const canRecordLinkedCredit = isAdministrator || roles.includes("System Manager")
+  // Presentation only: server-side permissions are unchanged. Keep the
+  // accounting tools available to users who also hold an elevated role.
+  const compactReceptionFolio = sarawatFolioPresentation && folio.folio_type === "Guest"
+    && roles.includes("Front Desk") && !isAdministrator
+    && !roles.some((role) => ["Finance", "Hotel Admin", "System Manager", "Administrator", "Revenue Manager"].includes(role))
 
   return (
     <div>
-      {open && sarawatFolio && (
+      {open && sarawatFolioPresentation && (
         <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
           <h2 className="mb-3 text-sm font-semibold">ملخص الحساب قبل الإغلاق</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[
+            {(unallocatedAdvance ? [
+              ["الرسوم المسجّلة", folio.grand_total],
+              ["دفعة مقدمة غير مخصصة", Math.abs(folio.balance)],
+            ] : [
               ["صافي الفاتورة", folio.grand_total],
               ["صافي المدفوعات", folio.payments_total],
               ["المتبقي على النزيل", Math.max(0, folio.balance)],
               ["رصيد لصالح النزيل", Math.max(0, -folio.balance)],
-            ].map(([label, amount]) => (
+            ]).map(([label, amount]) => (
               <div key={String(label)} className="rounded-lg border border-zinc-200 p-3">
                 <p className="text-xs text-zinc-500">{label}</p>
                 <p className="mt-1 text-lg font-semibold tabular-nums">{cur()}{inr(amount)}</p>
               </div>
             ))}
           </div>
+          {unallocatedAdvance && (
+            <p className="mt-2 text-xs text-zinc-600">هذا حساب مبدئي بلا رسوم أو فاتورة مثبتة. قيمة الحجز المتوقعة ليست فاتورة.</p>
+          )}
           <dl className="mt-3 grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
             {[
               ["رسوم الإقامة قبل خصم الاستقبال", roomAfterDiscount + receptionDiscount],
@@ -621,7 +649,7 @@ export default function FolioView() {
               {t("Payment link")}
             </Button>
           )}
-          {open && (
+          {!compactReceptionFolio && open && (
             <Button
               variant="outline"
               disabled={busy}
@@ -639,7 +667,7 @@ export default function FolioView() {
               {t("Split folio")}
             </Button>
           )}
-          {open && siblings.find((s) => s.folio_type === "Guest" && s.status === "Open")?.name === folio.name && (
+          {!compactReceptionFolio && open && siblings.find((s) => s.folio_type === "Guest" && s.status === "Open")?.name === folio.name && (
             <Button
               variant="outline"
               disabled={busy}
@@ -654,13 +682,13 @@ export default function FolioView() {
               {t("Bill each guest")}
             </Button>
           )}
-          {open && data.stay.reservation && (
+          {!compactReceptionFolio && open && data.stay.reservation && (
             <Button variant="outline" disabled={busy}
               onClick={() => setPanel(panel === "company" ? null : "company")}>
               {t("Change company")}
             </Button>
           )}
-          {open &&
+          {!compactReceptionFolio && open &&
             data.stay.group_booking &&
             !siblings.some((s) => s.folio_type === "Group") && (
               <Button
@@ -678,14 +706,14 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
-          <Button variant="outline" disabled={busy} onClick={() =>
+          {!compactReceptionFolio && <Button variant="outline" disabled={busy} onClick={() =>
               act(async () => {
                 await call("kamra.ledger.generate_proforma", { folio: folio.name })
                 printAs(fileName)
               })
             }>
             {t("Proforma")}
-          </Button>
+          </Button>}
           {open && stay?.reservation ? (
             <Button variant="outline" disabled={busy}
               title={t("Post future room & tax ahead of night audit")}
@@ -696,7 +724,7 @@ export default function FolioView() {
               {t("Advance bill")}
             </Button>
           ) : null}
-          {!open && folio.invoice_number ? (
+          {!compactReceptionFolio && !open && folio.invoice_number ? (
             <Button variant="outline" disabled={busy} onClick={() => {
               const amt = window.prompt(t("Credit note amount"))
               const reason = window.prompt(t("Reason"))
@@ -741,7 +769,7 @@ export default function FolioView() {
                 {t("Settle & continue stay")}
               </Button>
             )}
-          {!open && folio.invoice_number && folio.folio_type !== "Account" && (
+          {!compactReceptionFolio && !open && folio.invoice_number && folio.folio_type !== "Account" && (
             <Button
               variant="outline"
               disabled={busy}
@@ -763,7 +791,7 @@ export default function FolioView() {
         </div>
       </div>
 
-      {showCancel && !open && (
+      {!compactReceptionFolio && showCancel && !open && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm print:hidden">
           <span className="text-amber-800">
             {t("Cancel {invoice}? The number goes on the cancelled register and the folio reopens for correction.", {
@@ -826,14 +854,14 @@ export default function FolioView() {
           {translate(error)}
         </div>
       )}
-      {panel === "company" && data.stay.reservation && (
+      {!compactReceptionFolio && panel === "company" && data.stay.reservation && (
         <div className="mb-4 print:hidden">
           <ChangeCompany reservation={data.stay.reservation} current={data.stay.company}
             onCancel={() => setPanel(null)}
             onDone={() => { setPanel(null); load() }} />
         </div>
       )}
-      {panel === "share" && open && (() => {
+      {!compactReceptionFolio && panel === "share" && open && (() => {
         const bills = siblings.filter((s) => s.bill_to_name && s.status === "Open" && s.name !== folio.name)
         const rows = selected.size
           ? folio.charges.filter((c) => selected.has(c.name))
@@ -1476,7 +1504,7 @@ export default function FolioView() {
               <p className="text-zinc-500">
                 {t("Paid")}: {cur()}{inr(folio.payments_total)} ·{" "}
                 {/* paid more than charged so far: that money is the guest's advance */}
-                {folio.balance < 0 ? (sarawatFolio ? "رصيد لصالح النزيل" : t("Advance")) : t("Balance")}:{" "}
+                {unallocatedAdvance ? "دفعة مقدمة غير مخصصة" : folio.balance < 0 ? (sarawatFolio ? "رصيد لصالح النزيل" : t("Advance")) : t("Balance")}:{" "}
                 <span
                   className={
                     folio.balance > 0
@@ -1910,6 +1938,8 @@ export default function FolioView() {
               <input
                 className={`${inputCls} w-28`}
                 type="number"
+                min="0"
+                step="any"
                 placeholder={fxRate ? payment.currency : translate(`${cur()}`)}
                 value={payment.amount}
                 onChange={(e) =>
@@ -1932,7 +1962,7 @@ export default function FolioView() {
                 </span>
               )}
               <Button
-                disabled={busy || !payment.amount || !!cardProblem(payment.mode, payment.network, payment.last4)}
+                disabled={busy || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)}
                 onClick={() =>
                   act(async () => {
                     await call("kamra.api.add_folio_payment", withPin({
