@@ -19,13 +19,7 @@ DBL_DISCOUNT_TARIFF = Decimal("15000")
 DBL_DISCOUNT_MAX = Decimal("5000")
 
 
-def is_scoped_property(property):
-	if property != PROPERTY:
-		return False
-	site = getattr(frappe.local, "site", "") or ""
-	test_site = site.startswith("test_") and frappe.conf.get("kamra_reception_discount_test_property") == property
-	if site in (UAT_SITE, FINAL_SITE) or test_site:
-		return True
+def _explicit_release_scope(site, property):
 	release = frappe.conf.get("kamra_sarawat_reception_discount_release_scope")
 	return bool(
 		isinstance(release, dict) and type(release.get("enabled")) is int and release["enabled"] == 1
@@ -36,6 +30,20 @@ def is_scoped_property(property):
 	)
 
 
+def is_scoped_property(property):
+	site = getattr(frappe.local, "site", "") or ""
+	# The financial UAT property is deliberately separate from the Arabic
+	# operational mirror. Require an explicit exact-site/company/property opt-in.
+	if property == "Sarawat Park UAT":
+		return site == UAT_SITE and _explicit_release_scope(site, property)
+	if property != PROPERTY:
+		return False
+	test_site = site.startswith("test_") and frappe.conf.get("kamra_reception_discount_test_property") == property
+	if site in (UAT_SITE, FINAL_SITE) or test_site:
+		return True
+	return _explicit_release_scope(site, property)
+
+
 def is_scoped_receptionist(property):
 	if not is_scoped_property(property):
 		return False
@@ -44,7 +52,7 @@ def is_scoped_receptionist(property):
 
 
 def room_code(property, room_type):
-	if property == PROPERTY and room_type:
+	if is_scoped_property(property) and room_type:
 		return frappe.db.get_value("Room Type", {"name": room_type, "property": property}, "room_type_code")
 	return None
 
