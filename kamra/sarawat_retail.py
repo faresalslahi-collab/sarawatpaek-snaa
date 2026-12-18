@@ -15,10 +15,28 @@ def retail_counters_only(site: str) -> bool:
     return frappe.conf.get("kamra_sarawat_retail_enabled") == 1
 
 
+OFFICIAL_SITE = "sarawatpark-official.nvi.frappe.cloud"
+
+
+def official_hall():
+    """Expose only the venue identifier for the configured rental site."""
+    import frappe
+    if getattr(frappe.local, "site", None) != OFFICIAL_SITE:
+        return None
+    cfg = frappe.conf.get("sarawat_hall_finance")
+    if (isinstance(cfg, dict) and cfg.get("site") == OFFICIAL_SITE
+            and type(cfg.get("enabled")) is int and cfg["enabled"] == 1
+            and cfg.get("property") == frappe.conf.get("kamra_finance_property")
+            and cfg.get("company") == frappe.conf.get("kamra_finance_company")
+            and cfg.get("property") and cfg.get("company") and cfg.get("not_before")):
+        return cfg.get("venue")
+    return None
+
+
 def hall_rental_enabled() -> bool:
     import frappe
     site = getattr(frappe.local, "site", None)
-    return site == FINAL_SITE and retail_counters_only(site)
+    return bool(official_hall()) or (site == FINAL_SITE and retail_counters_only(site))
 
 
 def is_retail_counter(outlet_name: str, kitchen_mode: str) -> bool:

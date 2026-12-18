@@ -3,6 +3,7 @@ import { Link, useNavigate, useOutletContext, useSearchParams } from "react-rout
 import { Button } from "../../components/ui/button"
 import { Sheet } from "../../components/ui/sheet"
 import { banquet, getCurrentProperty, isNetworkError, type AvailabilityVenue, type FunctionStatus } from "../../lib/api"
+import { officialHallVenue } from "../../lib/sarawatRetail"
 import { useAuth } from "../../lib/auth"
 import { useUILanguage } from "../../lib/i18n"
 import { listResource, serverError, type Row } from "../../lib/resource"
@@ -55,7 +56,7 @@ export default function HallRentalBookings() {
   const label = (en: string, ar: string) => arabic ? ar : en
   const { allowed, user } = useAuth()
   const canCreate = allowed("Venue Booking", "manage_functions")
-  const canBill = allowed("Venue Booking", "bill_functions")
+  const canBill = !officialHallVenue && allowed("Venue Booking", "bill_functions")
   const { refreshKey } = useOutletContext<ShellContext>()
   const property = getCurrentProperty()
   const scope = "kamra:pending-hall:" + JSON.stringify([property, user])
@@ -100,7 +101,7 @@ export default function HallRentalBookings() {
     const term = query.trim()
     listResource("Venue Booking", {
       fields: ["name", "customer_name", "event_date", "venue", "session", "attendees", "status", "grand_total", "advance_received", "balance_due"],
-      filters: [["property", "=", property]],
+      filters: [["property", "=", property], ...(officialHallVenue ? [["venue", "=", officialHallVenue]] : [])],
       orFilters: term ? ["name", "customer_name", "customer_phone", "venue"].map(field => [field, "like", `%${term}%`]) : undefined,
       orderBy: "event_date desc, creation desc", start: offset, limit: pageSize + 1,
     }).then(result => { if (current) setRows(result as RentalRow[]) })
@@ -116,9 +117,9 @@ export default function HallRentalBookings() {
 
   return <section dir={arabic ? "rtl" : "ltr"} className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-xl font-semibold">{label("Hall bookings", "حجوزات القاعات")}</h1>
+      <h1 className="text-xl font-semibold">{label("Hall bookings", "حجوزات القاعة")}</h1>
       <div className="flex items-center gap-3">
-        <Link className="text-sm underline" to="/banquet-month">{label("Hall calendar", "تقويم القاعات")}</Link>
+        <Link className="text-sm underline" to="/banquet-month">{label("Hall calendar", "تقويم القاعة")}</Link>
         {canCreate && <Button disabled={!!pending} onClick={() => setOpen(true)}>{label("Book a hall", "حجز قاعة")}</Button>}
       </div>
     </header>
@@ -131,7 +132,7 @@ export default function HallRentalBookings() {
       : rows.length === 0 ? <p>{label("No matching bookings.", "لا توجد حجوزات مطابقة.")}</p>
       : <div className="overflow-x-auto rounded-lg border bg-white"><table className="w-full text-start text-sm">
         <thead className="border-b bg-zinc-50 text-zinc-600"><tr>
-          {(arabic ? ["اسم المنظّم", "موعد الحجز", "القاعة", "عدد الضيوف", "إجمالي الحجز", "المقبوض", "المتبقي", "الحالة"] : ["Organizer", "Booking date", "Hall", "Guests", "Total", "Received", "Balance", "Status"]).map(title =>
+          {(arabic ? ["اسم المنظّم", "موعد الحجز", "القاعة", "عدد الضيوف", "قيمة الإيجار", "المقبوض", "المتبقي", "الحالة"] : ["Organizer", "Booking date", "Hall", "Guests", "Total", "Received", "Balance", "Status"]).map(title =>
             <th key={title} className="whitespace-nowrap px-3 py-2 text-start font-medium">{title}</th>)}
         </tr></thead>
         <tbody>{rows.slice(0, pageSize).map(row => <tr key={row.name} className="border-b last:border-0">
@@ -196,10 +197,11 @@ function NewHallBooking({ slot, property, canBill, scope, recovery, onInterrupte
     banquet.availability({ property, event_date: day, start_time: from, end_time: to, pax: Number(pax) || 0 })
       .then(result => {
         if (!active) return
-        setAvailability({ key: windowKey, venues: result.venues })
+        const halls = result.venues.filter(hall => !officialHallVenue || hall.name === officialHallVenue)
+        setAvailability({ key: windowKey, venues: halls })
         setVenue(previous => {
-          if (result.venues.some(hall => hall.name === previous)) return previous
-          return result.venues.length === 1 ? result.venues[0].name : ""
+          if (halls.some(hall => hall.name === previous)) return previous
+          return halls.length === 1 ? halls[0].name : ""
         })
       })
       .catch(err => { if (active) setAvailability({ key: windowKey, venues: [], error: serverError(err) }) })
@@ -272,6 +274,7 @@ function NewHallBooking({ slot, property, canBill, scope, recovery, onInterrupte
           : current && !venues.some(h => h.available) && <p role="status" className="text-sm sm:col-span-2">{label("No hall is available for this time.", "لا توجد قاعة متاحة لهذا الموعد.")}</p>}
         {chosen?.available && !chosen.fits && <p role="status" className="text-sm text-amber-800 sm:col-span-2">{label("The guest count exceeds this hall’s capacity.", "عدد الضيوف يتجاوز سعة القاعة.")}</p>}
         <Field label={label("Total hall rental", "إجمالي إيجار القاعة")} hint={total ? undefined : label("Leave blank until a price is agreed. A deposit requires a price.", "اتركه فارغًا حتى الاتفاق على السعر. يلزم تحديد الإيجار لقبض عربون.")}><input className={inputCls} type="number" min="0.01" step="0.01" aria-label={label("Total hall rental", "إجمالي إيجار القاعة")} value={total} onChange={e => setManualTotal(e.target.value)} /></Field>
+        {officialHallVenue && <p className="text-sm text-zinc-600 sm:col-span-2">{label("Save the booking first, then record payment from its details.", "احفظ الحجز أولًا، ثم سجّل السداد من تفاصيل الحجز.")}</p>}
         {canBill && <Field label={label("Deposit received (optional)", "العربون المقبوض (اختياري)")}><input className={inputCls} type="number" min="0" max={total || undefined} step="0.01"
           value={deposit} onChange={e => setDeposit(e.target.value)} /></Field>}
         {takingMoney && <>

@@ -3,7 +3,9 @@ const testHosts = new Set(["sarawatpark-test.nvi.frappe.cloud"])
 const host = typeof window === "undefined" ? "" : window.location.hostname
 const finalRetail = host === "sarawatpark-final.frappe.cloud" &&
   (window as Window & { kamra_sarawat_retail?: boolean }).kamra_sarawat_retail === true
-export const sarawatHallRental = finalRetail
+export const officialHallVenue = host === "sarawatpark-official.nvi.frappe.cloud"
+  ? (window as Window & { kamra_hall_venue?: string }).kamra_hall_venue : undefined
+export const sarawatHallRental = finalRetail || !!officialHallVenue
 
 export const sarawatRetail = testHosts.has(host) ||
   finalRetail ||
@@ -82,7 +84,7 @@ const retailLabels: Record<string, [string, string]> = {
 }
 
 export function retailLabel(source: string, language: string): string | undefined {
-  if (!sarawatRetail) return
+  if (!sarawatRetail && !(officialHallVenue && ["Wedding Hall", "Hall bookings"].includes(source))) return
   const labels = Object.hasOwn(retailLabels, source) ? retailLabels[source] : undefined
   return labels?.[language === "ar" ? 1 : 0]
 }

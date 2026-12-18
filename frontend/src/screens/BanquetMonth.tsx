@@ -23,7 +23,7 @@ import {
   type MonthCell,
 } from "../lib/api"
 import { serverError } from "../lib/resource"
-import { sarawatHallRental } from "../lib/sarawatRetail"
+import { officialHallVenue, sarawatHallRental } from "../lib/sarawatRetail"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Empty, ErrorNote, inr, StatusPill, today } from "./banquet/shared"
@@ -65,7 +65,7 @@ export default function BanquetMonth() {
     setData(null)
     banquet
       .monthAvailability(month)
-      .then(setData)
+      .then(grid => setData(officialHallVenue ? { ...grid, rows: grid.rows.filter(row => row.venue === officialHallVenue) } : grid))
       .catch((e) => setError(serverError(e)))
   }, [month])
   useEffect(load, [load])

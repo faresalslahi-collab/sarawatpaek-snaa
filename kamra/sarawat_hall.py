@@ -13,12 +13,28 @@ from frappe.utils import now_datetime
 from kamra.authz import require_perm
 from kamra.banquet import _record_receipt
 from kamra.kamra.doctype.venue_booking.venue_booking import SESSIONS
-from kamra.sarawat_retail import hall_rental_enabled
+from kamra.sarawat_retail import hall_rental_enabled, OFFICIAL_SITE, official_hall
 
 
 def _require_profile():
 	if not hall_rental_enabled():
 		frappe.throw(_("Hall rental is unavailable for this site."), frappe.PermissionError)
+
+
+def _booking_access(property, venue=None, deposit=0):
+	_require_profile()
+	if frappe.local.site != OFFICIAL_SITE:
+		return
+	from kamra.authz import assert_property_access
+	assert_property_access(property)
+	if "kamra_erpnext_integration" not in frappe.get_installed_apps():
+		frappe.throw(_("Hall rental is unavailable for this site."), frappe.PermissionError)
+	from kamra_erpnext_integration.hall_finance import scope
+	target = frappe._dict(property=property, venue=venue or official_hall(), creation=now_datetime())
+	if not scope(target):
+		frappe.throw(_("Hall rental is unavailable for this site."), frappe.PermissionError)
+	if _money(deposit or 0):
+		frappe.throw(_("Record payments separately from the saved hall booking."))
 
 
 def _money(value):
@@ -181,7 +197,7 @@ def _take_payment(doc, amount, mode, kind, reference):
 @require_perm("Venue Booking", "manage_functions")
 def recover_booking(property: str, request_id: str):
 	"""Recover this operator's committed booking after a lost response."""
-	_require_profile()
+	_booking_access(property)
 	key = _request_key("hall_booking", request_id)
 	# A browser can reload before a previously submitted booking finishes.
 	frappe.db.get_value("Property", property, "name", for_update=True)
@@ -197,7 +213,7 @@ def create_booking(property: str, venue: str, event_date: str, session: str,
                    customer_name: str, request_id: str, agreed_total=None, deposit=0,
                    attendees=None, customer_phone=None, start_time=None, end_time=None,
                    mode=None, reference=None):
-	_require_profile()
+	_booking_access(property, venue, deposit)
 	slot = _slot(event_date, session, start_time, end_time)
 	frappe.db.get_value("Property", property, "name", for_update=True)
 	place = _venue(property, venue)

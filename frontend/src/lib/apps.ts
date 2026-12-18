@@ -250,7 +250,7 @@ export const APPS: AppDef[] = [
   },
   {
     id: "events",
-    name: sarawatRetail ? "Wedding Hall" : "Banquets & Groups",
+    name: sarawatHallRental || sarawatRetail ? "Wedding Hall" : "Banquets & Groups",
     icon: CalendarRange,
     tint: APP_TILE,
     description: sarawatHallRental ? "Hall bookings" : sarawatRetail
