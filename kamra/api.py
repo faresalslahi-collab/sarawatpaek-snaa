@@ -5658,7 +5658,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             over_capacity_guests: int = 0,
             over_capacity_charge: float = 0,
             pets: int = 0,
-            levy_exempt: int = 0, reception_discount_amount=None):
+            levy_exempt: int = 0, reception_discount_amount=None, transfer_provider: str | None = None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -5686,6 +5686,16 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	assert_property_access(property)
 
 	amount = float(payment_amount or 0)
+	from kamra.sarawat_finance_scope import OFFICIAL, independent_finance
+	official = frappe.local.site == OFFICIAL and independent_finance(property)
+	named = official and payment_mode == "Bank Transfer" and amount > 0
+	if transfer_provider and not named:
+		frappe.throw(_("Invalid transfer provider for this payment."))
+	if named:
+		from kamra_erpnext_integration.live_room_transfer import enabled_providers, request_walk_in
+		if (not cint(defer_check_in) or company or not payment_reference
+			or transfer_provider not in enabled_providers(property)):
+			frappe.throw("اختر جهة تحويل مفعّلة وأدخل رقم العملية لحجز فردي قبل تسجيل الوصول.")
 	if amount < 0:
 		frappe.throw(_("Payment amount cannot be negative."))
 	modes = payment_modes(pack_for(property))
@@ -5736,6 +5746,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	folio_filter = {"reservation": reservation, "folio_type": "Guest"}
 
 	if booked.get("idempotent_replay"):
+		if named:
+			frappe.throw("سبق حفظ الحجز. راجع طلبات الحوالات قبل أي محاولة أخرى.")
 		# a double-tap on the button: report what the first tap did
 		return {
 			"reservation": reservation, "room": booked["room"],
@@ -5761,7 +5773,12 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 
 	if cint(defer_check_in):
 		folio = None
-		if amount:
+		review = None
+		if named:
+			review = request_walk_in(reservation, transfer_provider, payment_reference, amount)
+			if review.get("reused") or review.get("status") != "Pending":
+				frappe.throw("رقم العملية مستخدم مسبقًا.")
+		elif amount:
 			folio = record_advance(reservation, amount, mode=payment_mode,
 			                       reference=payment_reference, pin=pin)["folio"]
 		return {
@@ -5769,9 +5786,10 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 			"room_number": frappe.db.get_value("Room", room, "room_number"),
 			"folio": folio or frappe.db.get_value("Folio", folio_filter),
 			"checked_in": 0,
+			**({"transfer_review": review["name"]} if review else {}),
 			**({"majlis_slot": booked["majlis_slot"]} if booked.get("majlis_slot") else {}),
 			"amount_after_tax": booked.get("amount_after_tax"),
-			"paid": amount,
+			"paid": 0 if review else amount,
 			**({"credit_warning": booked["credit_warning"]}
 			   if booked.get("credit_warning") else {}),
 		}
@@ -8281,7 +8299,13 @@ def booking_options(property: str):
 	from kamra.pricing import offered_extras
 	from kamra.sarawat_majlis_close import booking_slots
 	slots = booking_slots(property, [r.name for r in rooms])
+	from kamra.sarawat_finance_scope import OFFICIAL, independent_finance
+	transfer_options = {}
+	if frappe.local.site == OFFICIAL and independent_finance(property):
+		from kamra_erpnext_integration.live_room_transfer import enabled_providers
+		transfer_options["walk_in_providers"] = enabled_providers(property)
 	return {
+		**transfer_options,
 		**({"majlis_booking_slots": slots} if slots else {}),
 		"room_types": rooms,
 		"receptionist_discount_policy": policy_options(property, rooms),

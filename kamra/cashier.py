@@ -1054,6 +1054,12 @@ def shift_report(property: str, business_date: str | None = None,
 	)
 	for s in sessions:
 		s["cashier_id"] = frappe.db.get_value("Cashier", s.cashier, "cashier_id")
+	from kamra.sarawat_finance_scope import OFFICIAL, independent_finance
+	if sessions and frappe.local.site == OFFICIAL and independent_finance(property):
+		from kamra_erpnext_integration.live_room_transfer import shift_receipts
+		totals = shift_receipts(property, date, to)
+		for session in sessions:
+			session["room_transfers"] = totals.get(session.name, {})
 	journal = frappe.db.sql(
 		"""
 		SELECT ct.kind, ct.mode, COUNT(*) AS txns,

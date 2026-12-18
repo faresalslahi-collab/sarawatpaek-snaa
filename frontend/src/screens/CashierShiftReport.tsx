@@ -11,6 +11,7 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 type SessionRow = Record<string, unknown> & {
+  room_transfers?: Record<string, number>
   name: string
   cashier_id?: string
   user?: string
@@ -236,6 +237,21 @@ export default function CashierShiftReport() {
         </div>
       ) : null}
 
+      {report?.sessions.some(s => s.room_transfers) && <section dir="rtl">
+        <h2 className="mb-2 text-sm font-semibold">حوالات الغرف المرحّلة حسب الوردية</h2>
+        <p className="mb-2 text-xs text-zinc-500">تفصيل للتحويلات البنكية في اليومية. لا يُضاف إلى الإجمالي أو النقد المطلوب تسليمه.</p>
+        <div className="overflow-x-auto rounded-xl border bg-white">
+          <table className="w-full text-right text-sm">
+            <thead><tr>{["الوردية","المحصّل","جيب","الكريمي","ون كاش"].map(h =>
+              <th key={h} className="p-3">{h}</th>)}</tr></thead>
+            <tbody>{report.sessions.map(s => <tr key={s.name} className="border-t">
+              <td className="p-3">{s.name}</td><td className="p-3">{s.cashier_id || s.user}</td>
+              {["JIB","KURAIMI","ONE_CASH"].map(code =>
+                <td className="p-3 tabular-nums" key={code}>{inr(s.room_transfers?.[code])}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </section>}
       <div>
         <h2 className="mb-2 text-sm font-semibold text-zinc-700">
           {t("Journal by kind / mode")}

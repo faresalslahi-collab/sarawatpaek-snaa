@@ -93,6 +93,7 @@ interface FreeRoom {
 }
 
 interface WalkInResult {
+  transfer_review?: string
   reservation: string
   room: string
   room_number: string
@@ -340,6 +341,7 @@ export function BookingDialog(props: {
     pay_mode: "Cash",
     pay_amount: "",
     pay_reference: "",
+    provider: "",
     pay_network: "",
     pay_last4: "",
   })
@@ -883,7 +885,7 @@ export function BookingDialog(props: {
   )
 
   async function submitWalkIn() {
-    if (!options || hasInvalidDiscount) return
+    if (!options || hasInvalidDiscount || invalidTransfer) return
     setBusy(true)
     setError(null)
     try {
@@ -915,6 +917,7 @@ export function BookingDialog(props: {
         payment_mode: amount > 0 ? walk.pay_mode : undefined,
         payment_amount: amount,
         payment_reference: walk.pay_reference.trim() || undefined,
+        transfer_provider: reviewTransfer ? walk.provider : undefined,
         ...(amount > 0 && isCard(walk.pay_mode) && walk.pay_network ? { payment_card_network: walk.pay_network, ...(walk.pay_last4 ? { payment_card_last4: walk.pay_last4 } : {}) } : {}),
         idempotency_key: walkInKey,
         ...slotArgs,
@@ -1003,6 +1006,11 @@ export function BookingDialog(props: {
   }, [walkIn, amountTouched, grandTotal])
 
   const payAmount = Number(walk.pay_amount) || 0
+  const providers = options?.walk_in_providers
+  const bank = providers !== undefined && walk.pay_mode === "Bank Transfer"
+  const reviewTransfer = bank && payAmount > 0
+  const invalidTransfer = reviewTransfer && (!providers?.includes(walk.provider)
+    || !/^[A-Za-z0-9][A-Za-z0-9._/-]{3,95}$/.test(walk.pay_reference.trim()))
   // taking the walk-in's money needs the operator's till open
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
   const tillClosed = walkIn && payAmount > 0 && !!till && !till.open
@@ -1020,7 +1028,7 @@ export function BookingDialog(props: {
     badSlot ||
     !walk.room ||
     extraNeedsReason || // as on a new booking
-    payAmount < 0 ||
+    payAmount < 0 || invalidTransfer ||
     (payAmount > 0 && !!cardProblem(walk.pay_mode, walk.pay_network, walk.pay_last4)) ||
     (!!walk.id_number.trim() && !walk.id_type)
 
@@ -1131,7 +1139,9 @@ export function BookingDialog(props: {
                 <p className="mt-1 text-sm">
                   {done.ref}
                   {" · "}
-                  {(done.walkIn.paid ?? 0) > 0
+                  {done.walkIn.transfer_review
+                    ? `طلب الحوالة ${done.walkIn.transfer_review} قيد المراجعة. أكمل تسجيل الوصول ثم سجّل الدفعة من حساب النزيل مرة واحدة بعد الاعتماد.`
+                    : (done.walkIn.paid ?? 0) > 0
                     ? t("{amt} of {total} collected", {
                         amt: `${cur()}${inr(done.walkIn.paid ?? 0)}`,
                         total: `${cur()}${inr(done.walkIn.amount_after_tax ?? 0)}`,
@@ -1930,7 +1940,7 @@ export function BookingDialog(props: {
                           type="button"
                           role="radio"
                           aria-checked={walk.pay_mode === m}
-                          onClick={() => setW("pay_mode", m)}
+                          onClick={() => setWalk(w => w.pay_mode === m ? w : { ...w, pay_mode: m, provider: "", pay_reference: "" })}
                           className={
                             "rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors " +
                             (walk.pay_mode === m
@@ -1947,7 +1957,17 @@ export function BookingDialog(props: {
                         onChange={(patch) => setWalk((w) => ({ ...w, ...(patch.network !== undefined ? { pay_network: patch.network } : {}), ...(patch.last4 !== undefined ? { pay_last4: patch.last4 } : {}) }))} />
                     )}
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <Field label={t("Amount collected")}>
+                      {bank && <Field label="جهة التحويل">
+                        <select className={inputCls} value={walk.provider} aria-label="جهة التحويل"
+                          onChange={e => setWalk({ ...walk, provider: e.target.value, pay_reference: "" })}>
+                          <option value="">اختر جهة التحويل</option>
+                          {[["JIB","جيب"],["KURAIMI","الكريمي"],["ONE_CASH","ون كاش"]].map(([code,label]) =>
+                            <option key={code} value={code} disabled={!providers.includes(code)}>
+                              {label}{providers.includes(code) ? "" : " — غير مفعّل"}
+                            </option>)}
+                        </select>
+                      </Field>}
+                      <Field label={bank ? "مبلغ الحوالة" : t("Amount collected")}>
                         <input
                           type="number"
                           min={0}
@@ -1961,7 +1981,8 @@ export function BookingDialog(props: {
                           }}
                         />
                         <p className="mt-1.5 text-xs text-zinc-400">
-                          {payAmount <= 0
+                          {reviewTransfer ? "تُرسل للمراجعة ولا تُحتسب كقبض حتى الترحيل."
+                            : payAmount <= 0
                             ? t("Nothing collected now - the full amount stays on the bill.")
                             : payAmount < grandTotal
                               ? t("{amt} left on the bill.", {
@@ -1971,12 +1992,13 @@ export function BookingDialog(props: {
                         </p>
                       </Field>
                       {walk.pay_mode !== "Cash" && (
-                        <Field label={t("Reference")}>
+                        <Field label={bank ? "رقم العملية" : t("Reference")}>
                           <input
+                            required={reviewTransfer}
                             className={inputCls}
                             value={walk.pay_reference}
                             onChange={(e) => setW("pay_reference", e.target.value)}
-                            placeholder={t("Card slip / transfer ref (optional)")}
+                            placeholder={bank ? "رقم العملية كما في الإشعار" : t("Card slip / transfer ref (optional)")}
                           />
                         </Field>
                       )}
@@ -2784,7 +2806,8 @@ export function BookingDialog(props: {
                       {busy
                         ? t("Saving…")
                         : payAmount > 0
-                          ? t("Collect {amt} and continue to check-in", {
+                          ? reviewTransfer ? "إرسال الحوالة للمراجعة ومتابعة تسجيل الوصول"
+                          : t("Collect {amt} and continue to check-in", {
                               amt: `${cur()}${inr(payAmount)}`,
                             })
                           : t("Continue to check-in")}
