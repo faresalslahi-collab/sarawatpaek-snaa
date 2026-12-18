@@ -72,10 +72,31 @@ import Economics from "./banquet/Economics"
 import MenuComposer from "./banquet/MenuComposer"
 import { t as translate, tn, useUILanguage } from "../lib/i18n"
 
+// On the new Sarawat sites, the server is authoritative for the exact hall,
+// property and start date. Do not enable simplified collection on another venue.
+const scopedHallSite = () => typeof window !== "undefined" &&
+  ["sarawatpark-test.nvi.frappe.cloud", "sarawatpark-official.nvi.frappe.cloud"].includes(window.location.hostname)
+
 export default function BanquetFunction() {
   const { name = "" } = useParams()
   if (sarawatHallRental) return <HallRentalDetail key={name} name={name} />
+  if (scopedHallSite()) return <ScopedHallFunction key={name} name={name} />
   return <FullBanquetFunction />
+}
+
+function ScopedHallFunction({ name }: { name: string }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    let current = true
+    call<HallReview>(hallReviewMethod + "state", { function: name })
+      .then(result => { if (current) setEnabled(result.enabled === true) })
+      .catch(e => { if (current) setError(serverError(e)) })
+    return () => { current = false }
+  }, [name])
+  if (error) return <ErrorNote error={error} />
+  if (enabled === null) return <Empty>{translate("Loading…")}</Empty>
+  return enabled ? <HallRentalDetail key={name} name={name} /> : <FullBanquetFunction />
 }
 
 function FullBanquetFunction() {
@@ -293,7 +314,7 @@ function HallRentalDetail({ name }: { name: string }) {
   const firstPrice = unpriced && !fn.posted_to_folio && !fn.receipts.length && !fn.advance_received
   const money = (value: number) => hallMoney(value, arabic)
   const canBill = allowed("Venue Booking", "bill_functions")
-  const collectable = canBill && !fn.posted_to_folio && fn.balance_due > 0
+  const collectable = canBill && (!scopedHallSite() || review?.can_collect === true) && !fn.posted_to_folio && fn.balance_due > 0
     && (fn.status === "Confirmed" || fn.status === "Completed")
   const canManage = allowed("Venue Booking", "manage_functions")
   const canConfirm = canManage && (fn.status === "Enquiry" || fn.status === "Tentative")
