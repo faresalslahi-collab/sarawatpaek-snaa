@@ -29,6 +29,7 @@ import {
 
 import {
   banquet,
+  call,
   type BanquetCatalogue,
   type FunctionItem,
   type FunctionSheet,
@@ -259,12 +260,19 @@ const hallMoney = (amount: number, arabic: boolean) =>
 
 type HallPayment = { amount: string; mode: string; reference: string; requestId: string }
 
+type HallReviewRow = { name: string; collector: string; reference: string; amount: number; status: "Pending" | "Approved" | "Rejected"; posted: boolean; own: boolean; hall_business_date: string }
+type HallReview = { enabled: boolean; can_collect?: boolean; can_review?: boolean; business_date?: string; rows: HallReviewRow[] }
+const hallReviewMethod = "kamra_erpnext_integration.hall_review."
+
 function HallRentalDetail({ name }: { name: string }) {
   const arabic = useUILanguage() === "ar"
   const label = (en: string, ar: string) => arabic ? ar : en
   const { allowed, user } = useAuth()
   const [fn, setFn] = useState<FunctionSheet | null>(null)
   const [draft, setDraft] = useState<HallPayment | null>(null)
+  const [review, setReview] = useState<HallReview | null>(null)
+  const [reviewError, setReviewError] = useState("")
+  const [reviewReason, setReviewReason] = useState<Record<string, string>>({})
   const [receipt, setReceipt] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -273,7 +281,11 @@ function HallRentalDetail({ name }: { name: string }) {
   const inFlight = useRef(false)
   const pendingKey = JSON.stringify(["kamra-hall-payment", user, name])
   const load = useCallback(async () => setFn(await banquet.sheet(name)), [name])
-  useEffect(() => { load().catch(e => setError(serverError(e))) }, [load])
+  const loadReview = useCallback(async () => {
+    try { setReview(await call<HallReview>(hallReviewMethod + "state", { function: name })); setReviewError("") }
+    catch (e) { setReview(null); setReviewError(serverError(e)) }
+  }, [name])
+  useEffect(() => { load().catch(e => setError(serverError(e))); void loadReview() }, [load, loadReview])
 
   if (!fn) return error ? <ErrorNote error={error} /> : <Empty>{translate("Loading…")}</Empty>
 
@@ -308,17 +320,38 @@ function HallRentalDetail({ name }: { name: string }) {
     const attempt = { amount, mode: draft.mode, reference: draft.reference.trim(), request_id: draft.requestId }
     try {
       try { sessionStorage.setItem(pendingKey, JSON.stringify(draft)) } catch { /* The in-memory ID still covers a retry. */ }
-      const saved = await banquet.recordHallPayment(name, attempt)
-      setFn(current => current && ({ ...current, advance_received: saved.received, balance_due: saved.balance_due }))
+      if (review?.enabled && draft.mode === "JIB") {
+        await call(hallReviewMethod + "submit", { function: name, amount, reference: attempt.reference })
+      } else {
+        const saved = await banquet.recordHallPayment(name, attempt)
+        setFn(current => current && ({ ...current, advance_received: saved.received, balance_due: saved.balance_due }))
+      }
       try { sessionStorage.removeItem(pendingKey) } catch { /* Storage is optional. */ }
       setDraft(null)
     } catch (e) {
       setDialogError(serverError(e))
     } finally {
-      try { await load(); setError("") } catch (e) { setError(serverError(e)) }
+      try { await load(); await loadReview(); setError("") } catch (e) { setError(serverError(e)) }
       inFlight.current = false
       setBusy(false)
     }
+  }
+
+  async function reviewAction(row: HallReviewRow, decision: "Approved" | "Rejected" | "Collect") {
+    if (inFlight.current || row.posted) return
+    inFlight.current = true
+    setBusy(true)
+    setReviewError("")
+    try {
+      if (decision === "Collect") {
+        await banquet.recordHallPayment(name, { amount: row.amount, mode: "Bank Transfer", reference: row.reference, request_id: crypto.randomUUID() })
+        await load()
+      } else {
+        await call(hallReviewMethod + "decide", { function: name, review_id: row.name, decision, reason: reviewReason[row.name]?.trim() })
+      }
+      await loadReview()
+    } catch (e) { setReviewError(serverError(e)) }
+    finally { inFlight.current = false; setBusy(false) }
   }
 
   async function confirm() {
@@ -402,7 +435,7 @@ function HallRentalDetail({ name }: { name: string }) {
                 <td className="whitespace-nowrap px-2 py-2"><bdi>{r.receipt_date}</bdi></td>
                 <td className="px-2 py-2">{translate(r.kind)}
                   <bdi className="block break-all text-xs text-zinc-500">{r.name}</bdi></td>
-                <td className="px-2 py-2">{translate(r.mode)}</td>
+                <td className="px-2 py-2">{review?.rows.some(row => row.posted && row.reference === r.reference) ? label("JIB", "جيب") : translate(r.mode)}</td>
                 <td className="px-2 py-2"><bdi>{r.reference || "—"}</bdi></td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums"><bdi>{money(r.kind === "Refund" ? -r.amount : r.amount)}</bdi></td>
                 {canBill && <td className="px-2 py-2"><Button variant="outline" onClick={() => setReceipt(r.name)}>
@@ -411,8 +444,34 @@ function HallRentalDetail({ name }: { name: string }) {
             </table></div>}
         </CardContent>
       </Card>
+      {reviewError && <ErrorNote error={reviewError} />}
+      {review?.enabled && (review.can_collect || review.can_review) && <Card>
+        <CardHeader>
+          <CardTitle>{label("JIB transfer review", "مراجعة حوالات جيب")}</CardTitle>
+          <Button variant="outline" disabled={busy} onClick={() => { void loadReview() }}>{label("Refresh", "تحديث")}</Button>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {!review.rows.length && <Empty>{label("No transfer requests.", "لا توجد طلبات حوالات.")}</Empty>}
+          {review.rows.map(row => <div key={row.name} className="space-y-2 rounded-lg border p-3 text-sm">
+            <div className="flex flex-wrap gap-3">
+              <bdi>{row.reference}</bdi><strong>{money(row.amount)}</strong>
+              <span>{row.posted ? label("Collected", "تم التحصيل") : row.status === "Pending" ? label("Pending approval", "بانتظار الاعتماد") : row.status === "Approved" ? label("Approved", "معتمدة") : label("Rejected", "مرفوضة")}</span>
+              <bdi>{row.collector}</bdi>
+            </div>
+            {!row.posted && row.status === "Pending" && review.can_review && !row.own &&
+              <div className="flex flex-wrap items-center gap-2">
+                <input className={inputCls} placeholder={label("Verification reason", "سبب المطابقة أو الرفض")}
+                  maxLength={500} value={reviewReason[row.name] || ""} onChange={e => setReviewReason({ ...reviewReason, [row.name]: e.target.value })} />
+                <Button disabled={busy || !reviewReason[row.name]?.trim()} onClick={() => reviewAction(row, "Approved")}>{label("Approve", "اعتماد الحوالة")}</Button>
+                <Button variant="outline" disabled={busy || !reviewReason[row.name]?.trim()} onClick={() => reviewAction(row, "Rejected")}>{label("Reject", "رفض الحوالة")}</Button>
+              </div>}
+            {!row.posted && row.status === "Approved" && review.can_collect && row.own && row.hall_business_date === review.business_date && collectable &&
+              <Button disabled={busy || row.amount > fn.balance_due} onClick={() => reviewAction(row, "Collect")}>{label("Collect approved transfer", "تحصيل الحوالة المعتمدة")}</Button>}
+          </div>)}
+        </CardContent>
+      </Card>}
       {draft && <Sheet title={label("Record payment", "تسجيل دفعة")} onClose={() => { if (!busy) setDraft(null) }}
-        footer={<Button disabled={busy || !amountValid || !collectable} onClick={savePayment}>{label("Save receipt", "حفظ سند القبض")}</Button>}>
+        footer={<Button disabled={busy || !amountValid || !collectable || (draft.mode === "JIB" && !draft.reference.trim())} onClick={savePayment}>{draft.mode === "JIB" ? label("Submit for review", "إرسال للاعتماد") : label("Save receipt", "حفظ سند القبض")}</Button>}>
         <div className="space-y-4">
           <ErrorNote error={dialogError} />
           <p className="text-sm">{label("Balance due", "المتبقي")} <strong>{money(fn.balance_due)}</strong></p>
@@ -425,10 +484,10 @@ function HallRentalDetail({ name }: { name: string }) {
           <Field label={label("Payment method", "طريقة الدفع")}>
             <select className={inputCls} value={draft.mode} disabled={busy}
               onChange={e => setDraft({ ...draft, mode: e.target.value, requestId: crypto.randomUUID() })}>
-              {payModes().map(mode => <option key={mode} value={mode}>{translate(mode)}</option>)}
+              {(review?.enabled ? ["Cash", "JIB"] : payModes()).map(mode => <option key={mode} value={mode}>{mode === "JIB" ? label("JIB", "جيب") : translate(mode)}</option>)}
             </select>
           </Field>
-          <Field label={label("Reference (optional)", "المرجع (اختياري)")}>
+          <Field label={draft.mode === "JIB" ? label("JIB transfer reference", "مرجع حوالة جيب (إلزامي)") : label("Reference (optional)", "المرجع (اختياري)")}>
             <input className={inputCls} value={draft.reference} disabled={busy}
               onChange={e => setDraft({ ...draft, reference: e.target.value, requestId: crypto.randomUUID() })} />
           </Field>
