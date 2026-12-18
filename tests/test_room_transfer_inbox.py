@@ -97,3 +97,38 @@ class TransferInbox(unittest.TestCase):
             cache.delete_value.assert_called_once_with("preview")
         self.assertEqual(self.db.mock_calls, [])
         self.post.assert_not_called()
+
+    def test_pair_preview_ack_requires_recipient(self):
+        store = {}
+        self.app.frappe.cache = NS(get_value=store.get, delete_value=lambda k: store.pop(k, None),
+            set_value=lambda k, v, **opts: store.update({k: v}))
+        actor = "owner"
+        self.app._access = lambda prop: (actor, "co", "reviewer" if actor == "owner" else "collector")
+        self.app._preview_key = lambda who, mode: "self" if who == "owner" else None
+        self.app._recipient = lambda who: who == "desk"
+        self.app._eligible = lambda: False
+        run = lambda action, token="": self.app.pair_preview("hotel", action, token)
+        with self.assertRaises(ValueError):
+            run("start")
+        self.app._eligible = lambda: True
+        run("start")
+        token = store[self.app._PAIR]["token"]
+        self.assertIsNone(self.app._pair_state("desk", "collector"))
+        run("approve", token)
+        self.assertFalse(self.app._pair_state("owner", "reviewer")["shown"])
+        actor = "other"
+        self.assertIsNone(self.app._pair_state(actor, "collector"))
+        with self.assertRaises(PermissionError):
+            run("shown", token)
+        actor = "desk"
+        self.assertEqual(self.app._pair_state(actor, "collector")["stage"], "approved")
+        for action, value in [("shown", "wrong"), ("end", token), ("approve", token)]:
+            with self.assertRaises(PermissionError):
+                run(action, value)
+        run("shown", token)
+        actor = "owner"
+        self.assertTrue(self.app._pair_state(actor, "reviewer")["shown"])
+        run("end", token)
+        self.assertEqual(store, {})
+        self.assertEqual(self.db.mock_calls, [])
+        self.post.assert_not_called()

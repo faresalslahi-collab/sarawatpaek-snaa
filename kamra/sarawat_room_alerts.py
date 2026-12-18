@@ -26,6 +26,67 @@ def _preview_key(actor, mode):
     return None
 
 
+# Temporary rehearsal for the designated reviewer and a single named desk account.
+_PAIR = "kamra:jib-pair:v1"
+_RECIPIENT = "24c033bf99462dca41b49a7b00707dfbf79ccb7ebc993e34f301800bfc4f5702"
+
+
+def _recipient(actor):
+    return isinstance(actor, str) and hashlib.sha256(actor.encode()).hexdigest() == _RECIPIENT
+
+
+def _eligible():
+    from kamra.authz import restricted_properties
+    from kamra_erpnext_integration.live_room_transfer import KEY, _reviewer
+    names = frappe.get_all("User", filters={"enabled": 1, "user_type": "System User"}, pluck="name")
+    user = next((name for name in names if _recipient(name)), None)
+    if (not user or user == frappe.conf.get("kamra_native_pos_posting_user")
+            or "Front Desk" not in frappe.get_roles(user)
+            or _reviewer(user, frappe.conf.get(KEY))):
+        return False
+    allowed = restricted_properties(user)
+    return allowed is None or PROPERTY in allowed
+
+
+def _pair_state(actor, mode):
+    owner = _preview_key(actor, mode)
+    if not owner and not (mode == "collector" and _recipient(actor)):
+        return None
+    state = frappe.cache.get_value(_PAIR)
+    if owner and state:
+        return {**state, "shown": bool(frappe.cache.get_value(_PAIR + ":" + state["token"]))}
+    if state and state["stage"] == "approved":
+        return state
+    return None
+
+
+@frappe.whitelist(methods=["POST"])
+def pair_preview(property: str, action: str, token: str = ""):
+    """Only cache test messages. Render acknowledgements come from the recipient session."""
+    actor, _, mode = _access(property)
+    current = _pair_state(actor, mode)
+    if not _preview_key(actor, mode):
+        if action == "shown" and current and current["token"] == token:
+            frappe.cache.set_value(_PAIR + ":" + token, 1, expires_in_sec=1800)
+            return {"ok": True}
+        frappe.throw("غير مصرح بهذا الاختبار.", frappe.PermissionError)
+    if action == "start" and not current:
+        if not _eligible():
+            frappe.throw("الحساب المحدد غير مؤهل لاستقبال إشعار الاختبار في هذا الفندق.")
+        state = {"stage": "pending", "token": secrets.token_hex(16)}
+    elif current and token == current["token"] and action == "end":
+        frappe.cache.delete_value(_PAIR)
+        frappe.cache.delete_value(_PAIR + ":" + token)
+        return {"ok": True}
+    elif (current and token == current["token"] and current["stage"] == "pending"
+          and action == "approve" and _eligible()):
+        state = {"stage": "approved", "token": token}
+    else:
+        frappe.throw("تحقق من حالة الاختبار وصلاحية حساب الاستقبال.")
+    frappe.cache.set_value(_PAIR, state, expires_in_sec=1800)
+    return {"ok": True}
+
+
 @frappe.whitelist(methods=["POST"])
 def jib_preview(property: str, action: str, token: str = ""):
     """Ephemeral notification only. No transfer, guest, financial amount or approval record."""
@@ -79,6 +140,7 @@ def inbox(property: str):
     key = _preview_key(actor, mode)
     if key:
         result["preview"] = frappe.cache.get_value(key) or {"stage": "idle", "token": ""}
+    result["pair"] = _pair_state(actor, mode)
     return result
 
 

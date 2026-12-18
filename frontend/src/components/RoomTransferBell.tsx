@@ -14,7 +14,7 @@ type Row = {
   amount: number; currency: string
 }
 type Preview = { stage: "idle" | "pending" | "approved"; token: string }
-type Inbox = { preview?: Preview; mode: "reviewer" | "collector" | "none"; rows: Row[] }
+type Inbox = { pair?: (Preview & { shown?: boolean }) | null; preview?: Preview; mode: "reviewer" | "collector" | "none"; rows: Row[] }
 const endpoint = "kamra.sarawat_room_alerts."
 const actionable = (data: Inbox) => data.rows.filter(r =>
   r.status === (data.mode === "reviewer" ? "Pending" : "Approved"))
@@ -86,6 +86,57 @@ export default function RoomTransferBell({ property }: { property: string }) {
     return () => clearTimeout(timer)
   }, [notice])
 
+  const [pairBusy, setPairBusy] = useState(false)
+  const [pairToast, setPairToast] = useState("")
+  const pair = data.pair
+  const receiving = data.mode === "collector" && pair?.stage === "approved"
+  const card = useRef<HTMLDivElement>(null)
+  const ack = useRef("")
+  useEffect(() => {
+    if (!pair) { setPairToast(""); return }
+    if (pair.stage === "pending" || receiving) {
+      setPairToast(receiving ? "اختبار جيب · وصل اعتماد المراجع إلى حسابك" : "اختبار جيب مع أيمن · بانتظار مراجعتك")
+      playAlert("general")
+    } else setPairToast("")
+  }, [pair?.stage, pair?.token, receiving])
+
+  useEffect(() => {
+    if (!receiving || !pair || stale || !card.current || ack.current === pair.token) return
+    const node = card.current
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(e => e.isIntersecting && e.intersectionRatio >= 0.95) || document.hidden || !node.querySelector("button:disabled")) return
+      observer.disconnect()
+      void call(endpoint + "pair_preview", { property, action: "shown", token: pair.token })
+        .then(() => { ack.current = pair.token }).catch(() => { /* retry after polling */ })
+    }, { threshold: 0.95 })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [receiving, pair, pairToast, open, stale, property])
+
+  async function pairAction(action: "start" | "approve" | "end") {
+    if (pairBusy || stale || !data.preview || data.mode !== "reviewer") return
+    setPairBusy(true)
+    setError("")
+    try {
+      await call(endpoint + "pair_preview", { property, action, token: pair?.token ?? "" })
+      if (action === "start") setOpen(false)
+      setPairToast("")
+    } catch (e) {
+      setError(serverError(e))
+    } finally {
+      await refresh()
+      setPairBusy(false)
+    }
+  }
+
+  const employeeCard = receiving && <div ref={card} role="status"
+    className="space-y-2 rounded-xl border border-amber-400 bg-amber-50 p-4 text-amber-950 shadow-md">
+    <strong>اختبار جيب · وصل اعتماد المراجع إلى حسابك</strong>
+    <p>تجربة فقط، لا تستلم أي مبلغ. لا يوجد قيد مالي.</p>
+    <button type="button" disabled className="rounded-lg bg-zinc-200 px-3 py-2 text-zinc-600">تسجيل السداد المعتمد</button>
+    {!open && <button className="mx-2 underline" onClick={() => setPairToast("")}>إخفاء</button>}
+  </div>
+
   async function rehearse(action: "start" | "approve" | "end") {
     if (previewBusy || stale || !data.preview || data.mode !== "reviewer") return
     setPreviewBusy(true)
@@ -130,7 +181,7 @@ export default function RoomTransferBell({ property }: { property: string }) {
   if (data.mode === "none" && !stale) return null
   const count = actionable(data).length
   const reviewer = data.mode === "reviewer"
-  const show = () => { setPreviewNotice(""); setOpen(true); setNotice(""); void refresh() }
+  const show = () => { setPairToast(""); setPreviewNotice(""); setOpen(true); setNotice(""); void refresh() }
   const close = () => { if (!busy) { setConfirm(""); setOpen(false) } }
   const primary = "rounded-lg bg-emerald-800 px-4 py-2 text-white disabled:bg-zinc-200 disabled:text-zinc-600"
   return <>
@@ -140,6 +191,10 @@ export default function RoomTransferBell({ property }: { property: string }) {
       {(stale || count > 0) && <span className="absolute -top-1 end-0 rounded-full bg-red-700 px-1 text-xs text-white">{stale ? "!" : count}</span>}
     </button>
     {createPortal(<div dir="rtl">
+      {!open && pairToast && <div className="fixed bottom-4 start-4 z-40 max-w-xs text-sm">
+        {receiving ? employeeCard : reviewer && pair?.stage === "pending" &&
+          <button role="status" className="rounded-xl bg-amber-100 p-4 text-amber-950 shadow-lg" onClick={show}>{pairToast}</button>}
+      </div>}
       {previewNotice && !open && <button role="status" onClick={show}
         className="fixed bottom-16 end-4 z-40 max-w-xs rounded-xl bg-amber-100 p-4 text-amber-950 shadow-lg">{previewNotice}</button>}
       {notice && !open && <button role="status" onClick={show}
@@ -157,7 +212,21 @@ export default function RoomTransferBell({ property }: { property: string }) {
           {reviewer && <a className="mb-3 block text-emerald-800 underline" target="_blank" rel="noopener noreferrer"
             href="/desk/kamra-erpnext-integration/sarawat-room-transfer">فتح المراجعة المالية للاعتماد أو الرفض</a>}
           {!stale && !data.rows.length && <p>لا توجد حوالات لعرضها حاليًا.</p>}
-          {reviewer && data.preview && <aside className="my-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
+          {employeeCard}
+          {reviewer && data.preview && <aside className="my-3 space-y-2 rounded-xl border border-sky-300 bg-sky-50 p-3 text-sky-950">
+            {!pair ? <button className="underline" disabled={pairBusy || stale || data.preview.stage !== "idle"}
+              onClick={() => void pairAction("start")}>اختبار إشعارات جيب مع أيمن</button> :
+              <>
+                <strong>اختبار جيب مع أيمن · بلا تحصيل أو قيد · ٣٠ دقيقة</strong>
+                {pair.stage === "pending" ?
+                  <button disabled={pairBusy || stale} className="block rounded-lg border px-3 py-2"
+                    onClick={() => void pairAction("approve")}>محاكاة الاعتماد وإشعار أيمن فقط</button> :
+                  <p role="status">{pair.shown ? "أكد متصفح أيمن عرض التنبيه وزر السداد المعطّل" :
+                    "بانتظار تأكيد عرض التنبيه والزر في متصفح أيمن"}</p>}
+                <button disabled={pairBusy || stale} className="underline" onClick={() => void pairAction("end")}>إنهاء اختبار أيمن</button>
+              </>}
+          </aside>}
+          {reviewer && data.preview && (!pair || data.preview.stage !== "idle") && <aside className="my-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
             {data.preview.stage === "idle" ?
               <button className="underline" disabled={previewBusy || stale} onClick={() => void rehearse("start")}>اختبار إشعارات جيب لحسابي فقط</button> :
               <>
