@@ -309,35 +309,47 @@ def wallet_breakdown(property, start, end, rooms):
 	venue = official_hall()
 	if not venue or property != frappe.conf.get("kamra_finance_property"):
 		return result
+	# Bind each receipt to its immutable posting key. Free-form remarks are
+	# not an accounting identifier and can change independently of a receipt.
+	from kamra_erpnext_integration.hall_finance import key
+	company = frappe.conf.get("kamra_finance_company")
 	rows = frappe.db.sql("""
-		SELECT ct.session, r.reference_key, r.provider, ct.amount
+		SELECT ct.name AS txn, ct.session, ct.amount, r.reference_key,
+		       r.provider AS wallet_code, br.name AS receipt, br.parent AS event_id,
+		       p.source_key AS posting_key
 		FROM `tabCashier Transaction` ct
-		JOIN `tabKamra Transfer Review` r
-		  ON r.property = ct.property AND r.reference = ct.reference
-		 AND r.amount = ct.amount AND r.collector = ct.posted_by
-		 AND r.hall_business_date = ct.business_date AND r.provider IN ('JIB', 'KURAIMI', 'ONE_CASH')
-		 AND r.status = 'Approved' AND r.reviewer <> r.collector AND r.currency = 'YER'
-		JOIN `tabVenue Booking` b ON b.name = r.source_event
+		JOIN `tabBanquet Receipt` br ON br.reference = ct.reference
+		 AND br.parenttype = 'Venue Booking' AND br.parentfield = 'receipts'
+		 AND br.amount = ct.amount AND br.mode = ct.mode AND br.received_by = ct.posted_by
+		JOIN `tabVenue Booking` b ON b.name = br.parent
 		 AND b.property = ct.property AND b.venue = %(venue)s
+		JOIN `tabKamra Transfer Review` r
+		  ON r.property = ct.property AND r.source_event = br.parent
+		 AND r.reference = ct.reference AND r.amount = ct.amount AND r.collector = ct.posted_by
+		 AND r.status = 'Approved' AND r.reviewer <> r.collector AND r.currency = 'YER'
 		JOIN `tabKamra Posting Record` p ON p.transfer_key = r.reference_key
 		 AND p.company = %(company)s AND p.source_property = ct.property
-		 AND p.status = 'Posted' AND p.review_reason = ct.notes AND p.posting_date = ct.business_date
+		 AND p.status = 'Posted' AND p.posting_date = ct.business_date
 		JOIN `tabJournal Entry` j ON j.name = p.journal_entry AND j.docstatus = 1 AND j.company = p.company
 		WHERE ct.property = %(property)s AND ct.business_date BETWEEN %(start)s AND %(end)s
 		  AND ct.kind = 'Payment' AND ct.mode = 'Bank Transfer' AND ct.amount > 0
-		  AND COALESCE(ct.folio, '') = '' AND r.reference_key <> ''
-		  AND LOCATE(CONCAT('Hall receipt: ', b.name, ' / '), ct.notes) = 1
-	""", dict(property=property, start=start, end=end, venue=venue,
-	          company=frappe.conf.get("kamra_finance_company")), as_dict=True)
+		  AND COALESCE(ct.folio, '') = '' AND COALESCE(ct.pos_order, '') = ''
+		  AND ct.notes = CONCAT('Hall receipt: ', br.parent, ' / ', br.name)
+	""", dict(property=property, start=start, end=end, venue=venue, company=company), as_dict=True)
 	seen = {}
 	for row in rows:
+		code = str(row.wallet_code or "").strip().upper()
+		if (not row.reference_key or code not in ("JIB", "KURAIMI", "ONE_CASH")
+			or row.posting_key != key(company, property, row.event_id, "receipt:" + row.receipt)):
+			frappe.throw(_("Hall transfer requires reconciliation."))
+		identity = (row.txn, row.session, code, row.amount)
 		if row.reference_key in seen:
-			if seen[row.reference_key] != (row.session, row.amount):
+			if seen[row.reference_key] != identity:
 				frappe.throw(_("Conflicting hall transfers require reconciliation."))
 			continue
-		seen[row.reference_key] = (row.session, row.amount)
+		seen[row.reference_key] = identity
 		values = result.setdefault(row.session, {})
-		values[row.provider] = _cents(values.get(row.provider)) + _cents(row.amount)
+		values[code] = float(_cents(values.get(code)) + _cents(row.amount))
 	return result
 
 

@@ -25,7 +25,7 @@ class PaidRental(TestCase):
         f = Obj(db=self.db, local=Obj(site="official"), session=Obj(user="reviewer"), throw=deny,
                 conf={"kamra_finance_property":"hotel","kamra_finance_company":"company"})
         self.close = Mock(return_value=dict(status="Completed",grand_total=100000,balance_due=0))
-        self.finance = Obj(scope=lambda d: True, _original=Mock(),
+        self.finance = Obj(key=lambda co,p,e,a:a, scope=lambda d: True, _original=Mock(),
                            _marker=lambda *a: Obj(sales_invoice="SI") if self.close.called else None)
         modules = patch.dict(sys.modules, {
             "kamra.sarawat_retail": Obj(official_hall=lambda:"venue"),
@@ -43,13 +43,19 @@ class PaidRental(TestCase):
         self.settle = ns["close_paid_rental"]
 
     def test_detail_without_double_count(self):
-        row = Obj(session="s", reference_key="x", provider="JIB", amount=50000)
-        self.db.sql.return_value = [row, row, Obj(session="s", reference_key="y", provider="KURAIMI", amount=50000),
-                                    Obj(session="s", reference_key="z", provider="ONE_CASH", amount=1000)]
+        def receipt(k, code, amount):
+            return Obj(txn=k, session="s", reference_key=k, wallet_code=code, amount=amount,
+                       event_id="event", receipt=k, posting_key="receipt:"+k)
+        row = receipt("x","JIB",50000)
+        self.db.sql.return_value = [row, row, receipt("y","KURAIMI",50000), receipt("z","ONE_CASH",1000)]
         rooms = {"s":{"JIB":1000,"ONE_CASH":500}}
         self.assertEqual(self.report("hotel",1,2,rooms)["s"], {"JIB":51000,"ONE_CASH":1500,"KURAIMI":50000})
         self.assertEqual(rooms["s"]["JIB"],1000)
         self.assertEqual(self.report("other",1,2,rooms),rooms)
+
+        row.posting_key = "another"
+        with self.assertRaises(ValueError):
+            self.report("hotel",1,2,rooms)
 
     def test_paid_once(self):
         self.assertEqual(self.settle("event",100000), {"invoice":"SI"})
