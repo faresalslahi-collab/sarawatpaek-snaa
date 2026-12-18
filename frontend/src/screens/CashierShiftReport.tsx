@@ -11,6 +11,7 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 type SessionRow = Record<string, unknown> & {
+  wallet_transfers?: Record<string, number>
   room_transfers?: Record<string, number>
   name: string
   cashier_id?: string
@@ -238,7 +239,7 @@ export default function CashierShiftReport() {
       ) : null}
 
       {report?.sessions.some(s => s.room_transfers) && <section dir="rtl">
-        <h2 className="mb-2 text-sm font-semibold">حوالات الغرف المرحّلة حسب الوردية</h2>
+        <h2 className="mb-2 text-sm font-semibold">حوالات الغرف والقاعة المرحّلة حسب الوردية</h2>
         <p className="mb-2 text-xs text-zinc-500">تفصيل للتحويلات البنكية في اليومية. لا يُضاف إلى الإجمالي أو النقد المطلوب تسليمه.</p>
         <div className="overflow-x-auto rounded-xl border bg-white">
           <table className="w-full text-right text-sm">
@@ -247,7 +248,7 @@ export default function CashierShiftReport() {
             <tbody>{report.sessions.map(s => <tr key={s.name} className="border-t">
               <td className="p-3">{s.name}</td><td className="p-3">{s.cashier_id || s.user}</td>
               {["JIB","KURAIMI","ONE_CASH"].map(code =>
-                <td className="p-3 tabular-nums" key={code}>{inr(s.room_transfers?.[code])}</td>)}
+                <td className="p-3 tabular-nums" key={code}>{inr((s.wallet_transfers ?? s.room_transfers)?.[code])}</td>)}
             </tr>)}</tbody>
           </table>
         </div>

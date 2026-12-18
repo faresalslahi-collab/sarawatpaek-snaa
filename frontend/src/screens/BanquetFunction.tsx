@@ -41,7 +41,7 @@ import {
 } from "../lib/api"
 import { listResource, serverError, type Row } from "../lib/resource"
 import { useAuth } from "../lib/auth"
-import { sarawatHallRental } from "../lib/sarawatRetail"
+import { officialHallVenue, sarawatHallRental } from "../lib/sarawatRetail"
 import HallBookingEdit from "./banquet/HallBookingEdit"
 import "./banquet/hallRentalPrint.css"
 import { Button } from "../components/ui/button"
@@ -300,6 +300,8 @@ function HallRentalDetail({ name }: { name: string }) {
   const [error, setError] = useState("")
   const [dialogError, setDialogError] = useState("")
   const inFlight = useRef(false)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const [invoice, setInvoice] = useState("")
   const pendingKey = JSON.stringify(["kamra-hall-payment", user, name])
   const load = useCallback(async () => setFn(await banquet.sheet(name)), [name])
   const loadReview = useCallback(async () => {
@@ -384,6 +386,24 @@ function HallRentalDetail({ name }: { name: string }) {
     finally { inFlight.current = false; setBusy(false) }
   }
 
+  const canClose = officialHallVenue && review?.can_review && canBill && fn.status === "Confirmed"
+    && !fn.closed_out_on && !fn.posted_to_folio && !fn.deposit_held && fn.grand_total > 0
+    && fn.balance_due === 0 && fn.advance_received === fn.grand_total
+    && (fn.end_date || fn.event_date) < (review.business_date || "")
+  async function closePaidRental() {
+    if (!canClose || !fn || inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setError("")
+    try {
+      const result = await call<{ invoice: string }>("kamra.sarawat_hall.close_paid_rental", {
+        function: name, expected_total: fn.grand_total,
+      })
+      setInvoice(result.invoice)
+      await load()
+    } catch (e) { setError(serverError(e)) }
+    finally { setConfirmClose(false); setBusy(false); inFlight.current = false }
+  }
   const times = [fn.start_time, fn.end_time].map(hallClock).filter(Boolean).join(" – ")
   const dates = [fn.event_date, fn.end_date !== fn.event_date && fn.end_date].filter(Boolean).join(" – ")
   const hallName = fn.venue_detail?.venue_name || fn.venue
@@ -414,6 +434,17 @@ function HallRentalDetail({ name }: { name: string }) {
           {canConfirm && <Button disabled={busy} onClick={confirm}>{label("Confirm booking", "تأكيد الحجز")}</Button>}
         </div>
       </header>
+      {invoice && <p role="status">{label("Settled invoice", "تمت تسوية الفاتورة")} <bdi>{invoice}</bdi></p>}
+      {canClose && !invoice && <div className="space-y-2 print:hidden">
+        {!confirmClose ? <Button variant="outline" disabled={busy} onClick={() => setConfirmClose(true)}>
+          {label("Close paid rental", "إقفال المناسبة المسددة")}</Button> :
+          <div className="space-y-3 rounded-lg border p-4">
+            <p>{label("Confirm the event ended. Issue the rental invoice and apply existing receipts without collecting again.",
+              "تأكد من انتهاء المناسبة. سيصدر النظام فاتورة الإيجار ويسوّيها بالسندات السابقة دون تحصيل جديد.")} <bdi>{money(fn.grand_total)}</bdi></p>
+            <Button disabled={busy} onClick={closePaidRental}>{label("Close and settle", "إقفال وتسوية")}</Button>
+            <Button disabled={busy} variant="outline" onClick={() => setConfirmClose(false)}>{label("Cancel", "إلغاء")}</Button>
+          </div>}
+      </div>}
       {error && <div className="space-y-2 print:hidden"><ErrorNote error={error} />
         <Button variant="outline" disabled={busy} onClick={() => load().then(() => setError("")).catch(e => setError(serverError(e)))}>
           {label("Refresh booking", "تحديث الحجز")}</Button></div>}

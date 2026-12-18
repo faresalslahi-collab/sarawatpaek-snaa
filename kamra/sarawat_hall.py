@@ -300,3 +300,78 @@ def update_booking(function: str, customer_name=None, customer_phone=None, atten
 	doc.save(ignore_permissions=True)
 	_check_total(doc, total)
 	return _result(doc)
+
+
+def wallet_breakdown(property, start, end, rooms):
+	"""Detail only. A posted transfer key contributes once, even across joins."""
+	from kamra.sarawat_retail import official_hall
+	result = {name: dict(values) for name, values in rooms.items()}
+	venue = official_hall()
+	if not venue or property != frappe.conf.get("kamra_finance_property"):
+		return result
+	rows = frappe.db.sql("""
+		SELECT ct.session, r.reference_key, ct.amount
+		FROM `tabCashier Transaction` ct
+		JOIN `tabKamra Transfer Review` r
+		  ON r.property = ct.property AND r.reference = ct.reference
+		 AND r.amount = ct.amount AND r.collector = ct.posted_by
+		 AND r.hall_business_date = ct.business_date AND r.provider = 'JIB'
+		 AND r.status = 'Approved' AND r.reviewer <> r.collector AND r.currency = 'YER'
+		JOIN `tabVenue Booking` b ON b.name = r.source_event
+		 AND b.property = ct.property AND b.venue = %(venue)s
+		JOIN `tabKamra Posting Record` p ON p.transfer_key = r.reference_key
+		 AND p.company = %(company)s AND p.source_property = ct.property
+		 AND p.status = 'Posted' AND p.review_reason = ct.notes AND p.posting_date = ct.business_date
+		JOIN `tabJournal Entry` j ON j.name = p.journal_entry AND j.docstatus = 1 AND j.company = p.company
+		WHERE ct.property = %(property)s AND ct.business_date BETWEEN %(start)s AND %(end)s
+		  AND ct.kind = 'Payment' AND ct.mode = 'Bank Transfer' AND ct.amount > 0
+		  AND COALESCE(ct.folio, '') = '' AND r.reference_key <> ''
+		  AND LOCATE(CONCAT('Hall receipt: ', b.name, ' / '), ct.notes) = 1
+	""", dict(property=property, start=start, end=end, venue=venue,
+	          company=frappe.conf.get("kamra_finance_company")), as_dict=True)
+	seen = {}
+	for row in rows:
+		if row.reference_key in seen:
+			if seen[row.reference_key] != (row.session, row.amount):
+				frappe.throw(_("Conflicting hall transfers require reconciliation."))
+			continue
+		seen[row.reference_key] = (row.session, row.amount)
+		values = result.setdefault(row.session, {})
+		values["JIB"] = _cents(values.get("JIB")) + _cents(row.amount)
+	return result
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Venue Booking", "bill_functions")
+def close_paid_rental(function: str, expected_total):
+	"""Only settle a completed service against previously posted receipts."""
+	if frappe.local.site != OFFICIAL_SITE or not official_hall():
+		frappe.throw(_("Hall rental unavailable."), frappe.PermissionError)
+	doc = _locked_booking(function)
+	from kamra.banquet import close_out
+	from kamra.business_date import get_business_date
+	from kamra_erpnext_integration.hall_finance import scope, _marker, _original
+	from kamra_erpnext_integration.hall_review import _reviewer
+	from frappe.utils import getdate
+	cfg = scope(doc)
+	if not cfg or not _reviewer(frappe.session.user, cfg):
+		frappe.throw(_("Finance review required."), frappe.PermissionError)
+	total = _money(expected_total)
+	if (doc.status != "Confirmed" or doc.closed_out_on or doc.folio or doc.posted_to_folio
+			or getdate(doc.end_date or doc.event_date) >= getdate(get_business_date(doc.property))
+			or total <= 0 or _cents(doc.grand_total) != total or _cents(doc.balance_due)
+			or _cents(doc.deposit_held) or _cents(doc.advance_received) != total
+			or not doc.receipts or sum(_cents(r.amount) for r in doc.receipts) != total
+			or _marker(cfg, doc, "invoice")):
+		frappe.throw(_("Refresh and verify the completed rental and its payments."))
+	for row in doc.receipts:
+		_original(cfg, doc, row)
+	result = close_out(function=function, refund_deposit=0)
+	invoice = _marker(cfg, doc, "invoice")
+	if (not invoice or not invoice.sales_invoice or result.get("status") != "Completed"
+			or _cents(result["grand_total"]) != total or _cents(result["balance_due"])
+			or not frappe.db.exists("Sales Invoice", {"name": invoice.sales_invoice,
+				"docstatus": 1, "outstanding_amount": 0, "grand_total": total})
+			or not all(_marker(cfg, doc, "apply:" + row.name) for row in doc.receipts)):
+		frappe.throw(_("Hall invoice settlement could not be verified."))
+	return {"invoice": invoice.sales_invoice}
