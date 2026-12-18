@@ -1,3 +1,4 @@
+import { officialSite, walletCodes, walletNames, isWallet } from "../lib/officialWallets"
 import ReceptionDiscount from "./ReceptionDiscount"
 import { receptionDiscount } from "../lib/receptionDiscount"
 import { RateOptions } from "./RateOptions"
@@ -350,7 +351,7 @@ export function BookingDialog(props: {
   useEffect(() => {
     setWalk((w) => ({
       ...w,
-      pay_mode: loc.payment_modes.includes(w.pay_mode)
+      pay_mode: (officialSite && w.provider) || loc.payment_modes.includes(w.pay_mode)
         ? w.pay_mode
         : (loc.payment_modes[0] ?? "Cash"),
       nationality: w.nationality || loc.default_nationality,
@@ -1007,6 +1008,8 @@ export function BookingDialog(props: {
 
   const payAmount = Number(walk.pay_amount) || 0
   const providers = options?.walk_in_providers
+  const directWallets = officialSite && providers !== undefined
+  const selectedMode = directWallets && walk.provider ? walk.provider : walk.pay_mode
   const bank = providers !== undefined && walk.pay_mode === "Bank Transfer"
   const reviewTransfer = bank && payAmount > 0
   const invalidTransfer = reviewTransfer && (!providers?.includes(walk.provider)
@@ -1934,21 +1937,23 @@ export function BookingDialog(props: {
                       aria-label={t("Payment mode")}
                       className="flex flex-wrap gap-2"
                     >
-                      {loc.payment_modes.map((m) => (
+                      {(directWallets ? ["Cash", ...walletCodes] : loc.payment_modes).map((m) => (
                         <button
                           key={m}
                           type="button"
                           role="radio"
-                          aria-checked={walk.pay_mode === m}
-                          onClick={() => setWalk(w => w.pay_mode === m ? w : { ...w, pay_mode: m, provider: "", pay_reference: "" })}
+                          aria-checked={selectedMode === m}
+                          disabled={isWallet(m) && !providers?.includes(m)}
+                          onClick={() => setWalk(w => selectedMode === m ? w : { ...w, pay_mode: isWallet(m) ? "Bank Transfer" : m,
+                            provider: isWallet(m) ? m : "", pay_reference: "" })}
                           className={
                             "rounded-lg border px-3.5 py-2 text-sm font-medium transition-colors " +
-                            (walk.pay_mode === m
+                            (selectedMode === m
                               ? "border-brand-600 bg-brand-50 text-brand-800"
                               : "border-zinc-200 text-zinc-600 hover:border-zinc-300")
                           }
                         >
-                          {t(m)}
+                          {isWallet(m) ? walletNames[m] + (providers?.includes(m) ? "" : " (غير مفعّل)") : t(m)}
                         </button>
                       ))}
                     </div>
@@ -1957,16 +1962,6 @@ export function BookingDialog(props: {
                         onChange={(patch) => setWalk((w) => ({ ...w, ...(patch.network !== undefined ? { pay_network: patch.network } : {}), ...(patch.last4 !== undefined ? { pay_last4: patch.last4 } : {}) }))} />
                     )}
                     <div className="grid gap-3 sm:grid-cols-2">
-                      {bank && <Field label="جهة التحويل">
-                        <select className={inputCls} value={walk.provider} aria-label="جهة التحويل"
-                          onChange={e => setWalk({ ...walk, provider: e.target.value, pay_reference: "" })}>
-                          <option value="">اختر جهة التحويل</option>
-                          {[["JIB","جيب"],["KURAIMI","الكريمي"],["ONE_CASH","ون كاش"]].map(([code,label]) =>
-                            <option key={code} value={code} disabled={!providers.includes(code)}>
-                              {label}{providers.includes(code) ? "" : " — غير مفعّل"}
-                            </option>)}
-                        </select>
-                      </Field>}
                       <Field label={bank ? "مبلغ الحوالة" : t("Amount collected")}>
                         <input
                           type="number"

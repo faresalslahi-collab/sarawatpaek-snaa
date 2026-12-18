@@ -1,3 +1,4 @@
+import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
@@ -427,7 +428,7 @@ export default function CashierTill() {
             {[
               [t("Float"), session?.opening_float],
               [t("Cash in"), session?.system_cash ?? session?.totals?.cash],
-              [t("Card"), session?.system_card ?? session?.totals?.card],
+              ...(!officialSite || session?.system_card || session?.totals?.card ? [[t("Card"), session?.system_card ?? session?.totals?.card]] : []),
               ...(instant ? [[t(instant), session?.system_upi ?? session?.totals?.upi]] : []),
               ...(Number(session?.totals?.foreign_cash)
                 ? [[t("Foreign cash"), session?.totals?.foreign_cash]]

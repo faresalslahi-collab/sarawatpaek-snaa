@@ -310,12 +310,12 @@ def wallet_breakdown(property, start, end, rooms):
 	if not venue or property != frappe.conf.get("kamra_finance_property"):
 		return result
 	rows = frappe.db.sql("""
-		SELECT ct.session, r.reference_key, ct.amount
+		SELECT ct.session, r.reference_key, r.provider, ct.amount
 		FROM `tabCashier Transaction` ct
 		JOIN `tabKamra Transfer Review` r
 		  ON r.property = ct.property AND r.reference = ct.reference
 		 AND r.amount = ct.amount AND r.collector = ct.posted_by
-		 AND r.hall_business_date = ct.business_date AND r.provider = 'JIB'
+		 AND r.hall_business_date = ct.business_date AND r.provider IN ('JIB', 'KURAIMI', 'ONE_CASH')
 		 AND r.status = 'Approved' AND r.reviewer <> r.collector AND r.currency = 'YER'
 		JOIN `tabVenue Booking` b ON b.name = r.source_event
 		 AND b.property = ct.property AND b.venue = %(venue)s
@@ -337,7 +337,7 @@ def wallet_breakdown(property, start, end, rooms):
 			continue
 		seen[row.reference_key] = (row.session, row.amount)
 		values = result.setdefault(row.session, {})
-		values["JIB"] = _cents(values.get("JIB")) + _cents(row.amount)
+		values[row.provider] = _cents(values.get(row.provider)) + _cents(row.amount)
 	return result
 
 

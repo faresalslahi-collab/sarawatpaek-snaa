@@ -1,3 +1,4 @@
+import { officialSite } from "../lib/officialWallets"
 import { useEffect, useMemo, useState } from "react"
 import { call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
@@ -56,7 +57,7 @@ type Result = {
 }
 
 // plus the country's instant modes (a wallet / instant transfer)
-const modes = () => ["Bank Transfer", "Cheque", "Card", ...locale().instant_payment_modes, "Cash", "Other"]
+const modes = () => ["Bank Transfer", "Cheque", ...(officialSite ? [] : ["Card"]), ...locale().instant_payment_modes, "Cash", "Other"]
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 

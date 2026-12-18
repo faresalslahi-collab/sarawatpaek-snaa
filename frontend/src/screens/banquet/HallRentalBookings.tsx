@@ -1,8 +1,9 @@
+import { walletCodes, walletNames } from "../../lib/officialWallets"
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom"
 import { Button } from "../../components/ui/button"
 import { Sheet } from "../../components/ui/sheet"
-import { banquet, getCurrentProperty, isNetworkError, type AvailabilityVenue, type FunctionStatus } from "../../lib/api"
+import { call, banquet, getCurrentProperty, isNetworkError, type AvailabilityVenue, type FunctionStatus } from "../../lib/api"
 import { officialHallVenue } from "../../lib/sarawatRetail"
 import { useAuth } from "../../lib/auth"
 import { useUILanguage } from "../../lib/i18n"
@@ -152,16 +153,27 @@ export default function HallRentalBookings() {
       <Button variant="outline" disabled={rows.length <= pageSize} onClick={() => setOffset(offset + pageSize)}>{label("Next", "التالي")}</Button>
     </nav>}
     {canCreate && (open || slot) && <NewHallBooking key={params.toString()} slot={slot} property={property} canBill={canBill} scope={scope} recovery={recovery} onInterrupted={setPending}
-      onClose={close} onCreated={name => navigate(`/banquet/${encodeURIComponent(name)}`, { replace: !!slot })} />}
+      onClose={close} onCreated={(name, hallPayment) => navigate(`/banquet/${encodeURIComponent(name)}`, { replace: !!slot, state: { hallPayment } })} />}
   </section>
 }
 
 function NewHallBooking({ slot, property, canBill, scope, recovery, onInterrupted, onClose, onCreated }: {
   scope: string; recovery: ReactNode; onInterrupted: (request: PendingBooking) => void
-  slot: Slot | null; property: string; canBill: boolean; onClose: () => void; onCreated: (name: string) => void
+  slot: Slot | null; property: string; canBill: boolean; onClose: () => void; onCreated: (name: string, hallPayment?: string) => void
 }) {
   const arabic = useUILanguage() === "ar"
   const label = (en: string, ar: string) => arabic ? ar : en
+  const { allowed } = useAuth()
+  const showModes = !!officialHallVenue && allowed("Venue Booking", "bill_functions")
+  const [providers, setProviders] = useState<string[]>([])
+  const [afterSave, setAfterSave] = useState("")
+  useEffect(() => {
+    if (!showModes) return
+    let current = true
+    call<string[]>("kamra_erpnext_integration.hall_review.payment_options", { property })
+      .then(list => { if (current) setProviders(list) }).catch(() => { if (current) setProviders([]) })
+    return () => { current = false }
+  }, [property, showModes])
   const [customer, setCustomer] = useState("")
   const [phone, setPhone] = useState("")
   const [day, setDay] = useState(slot?.date || todayAtHotel())
@@ -237,7 +249,7 @@ function NewHallBooking({ slot, property, canBill, scope, recovery, onInterrupte
       } catch { /* keep the in-memory key */ }
       const saved = await banquet.createHallBooking({ ...payload, request_id: lastRequest.current.id })
       clearPending(scope, lastRequest.current, true)
-      onCreated(saved.function)
+      onCreated(saved.function, total ? afterSave : "")
     } catch (err) {
       const status = (err as { status?: number })?.status
       if (lastRequest.current.id && (isNetworkError(err) || !status || status >= 500)) {
@@ -274,7 +286,19 @@ function NewHallBooking({ slot, property, canBill, scope, recovery, onInterrupte
           : current && !venues.some(h => h.available) && <p role="status" className="text-sm sm:col-span-2">{label("No hall is available for this time.", "لا توجد قاعة متاحة لهذا الموعد.")}</p>}
         {chosen?.available && !chosen.fits && <p role="status" className="text-sm text-amber-800 sm:col-span-2">{label("The guest count exceeds this hall’s capacity.", "عدد الضيوف يتجاوز سعة القاعة.")}</p>}
         <Field label={label("Total hall rental", "إجمالي إيجار القاعة")} hint={total ? undefined : label("Leave blank until a price is agreed. A deposit requires a price.", "اتركه فارغًا حتى الاتفاق على السعر. يلزم تحديد الإيجار لقبض عربون.")}><input className={inputCls} type="number" min="0.01" step="0.01" aria-label={label("Total hall rental", "إجمالي إيجار القاعة")} value={total} onChange={e => setManualTotal(e.target.value)} /></Field>
-        {officialHallVenue && <p className="text-sm text-zinc-600 sm:col-span-2">{label("Save the booking first, then record payment from its details.", "احفظ الحجز أولًا، ثم سجّل السداد من تفاصيل الحجز.")}</p>}
+        {showModes && <fieldset className="space-y-2 sm:col-span-2">
+          <legend className="text-sm font-medium">طريقة السداد بعد الحفظ</legend>
+          <div className="flex flex-wrap gap-2">
+            {["", "Cash", ...walletCodes].map(code => {
+              const disabled = !!code && (!Number(total) || (code !== "Cash" && !providers.includes(code)))
+              return <Button key={code} type="button" disabled={disabled} aria-pressed={afterSave === code}
+                variant={afterSave === code ? "primary" : "outline"} onClick={() => setAfterSave(code)}>
+                {code === "" ? "لاحقًا" : code === "Cash" ? "نقدًا" : walletNames[code]}
+              </Button>
+            })}
+          </div>
+          <p className="text-xs text-zinc-600">حفظ الحجز لا يسجّل قبضًا. عند اختيار طريقة سداد تفتح الدفعة بعد الحفظ، وتحتاج الحوالة إلى اعتماد.</p>
+        </fieldset>}
         {canBill && <Field label={label("Deposit received (optional)", "العربون المقبوض (اختياري)")}><input className={inputCls} type="number" min="0" max={total || undefined} step="0.01"
           value={deposit} onChange={e => setDeposit(e.target.value)} /></Field>}
         {takingMoney && <>

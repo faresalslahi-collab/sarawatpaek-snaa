@@ -1,3 +1,4 @@
+import { receptionModes } from "./officialWallets"
 /*  Currency and tax vocabulary, from the property's localization pack. Loaded
     once per session; neutral defaults (no symbol, plain "Tax") until it resolves.
     The last resolved locale is kept in localStorage so screens render with
@@ -78,7 +79,7 @@ const listeners = new Set<() => void>()
 
 try {
   const saved = JSON.parse(localStorage.getItem("kamra_locale") || "")
-  if (saved && saved.currency) cache = { ...cache, ...saved }
+  if (saved && saved.currency) cache = { ...cache, ...saved, payment_modes: receptionModes(saved.payment_modes ?? []) }
 } catch {
   /* first run - neutral defaults until the pack resolves */
 }
@@ -97,7 +98,7 @@ export function loadLocale(): Promise<Locale> {
     property: getCurrentProperty(),
   })
     .then((l) => {
-      cache = { ...cache, ...l }
+      cache = { ...cache, ...l, payment_modes: receptionModes(l.payment_modes ?? []) }
       remember()
       return cache
     })

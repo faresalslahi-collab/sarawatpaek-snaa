@@ -1,3 +1,4 @@
+import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { call, getCurrentProperty } from "../lib/api"
@@ -101,6 +102,7 @@ export default function CashierShiftReport() {
     setParams(next)
   }
 
+  const showCard = !officialSite || report?.sessions.some(s => Number(s.system_card) !== 0 && !!s.system_card)
   const totals = sessionDetail?.totals
 
   return (
@@ -151,7 +153,7 @@ export default function CashierShiftReport() {
               <th className="w-[28%] px-3 py-2">{t("Cashier")}</th>
               <th className="w-[12%] px-3 py-2">{t("Status")}</th>
               <th className="px-3 py-2">{t("Cash")}</th>
-              <th className="px-3 py-2">{t("Card")}</th>
+              {showCard && <th className="px-3 py-2">{t("Card")}</th>}
               {instant ? <th className="px-3 py-2">{t(instant)}</th> : null}
               <th className="px-3 py-2">{t("Variance")}</th>
             </tr>
@@ -177,7 +179,7 @@ export default function CashierShiftReport() {
                     </Badge>
                   </td>
                   <td className="px-3 py-2.5 tabular-nums">{inr(s.system_cash)}</td>
-                  <td className="px-3 py-2.5 tabular-nums">{inr(s.system_card)}</td>
+                  {showCard && <td className="px-3 py-2.5 tabular-nums">{inr(s.system_card)}</td>}
                   {instant ? <td className="px-3 py-2.5 tabular-nums">{inr(s.system_upi)}</td> : null}
                   <td className="px-3 py-2.5 tabular-nums">{inr(s.variance)}</td>
                 </tr>
@@ -185,7 +187,7 @@ export default function CashierShiftReport() {
             })}
             {!report?.sessions?.length ? (
               <tr>
-                <td colSpan={instant ? 6 : 5} className="px-3 py-10 text-center text-zinc-400">
+                <td colSpan={4 + Number(!!instant) + Number(!!showCard)} className="px-3 py-10 text-center text-zinc-400">
                   {t("No sessions on this date. Open a till on My Till to start a shift.")}
                 </td>
               </tr>
@@ -212,7 +214,7 @@ export default function CashierShiftReport() {
               [
                 [t("Float"), totals.opening_float],
                 [t("Cash"), totals.cash],
-                [t("Card"), totals.card],
+                ...(showCard || totals.card ? [[t("Card"), totals.card]] : []),
                 ...(instant ? [[t(instant), totals.upi]] : []),
                 [t("Paid outs"), totals.paid_outs],
                 [t("Drops"), totals.drops],

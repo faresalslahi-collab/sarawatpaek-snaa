@@ -1,3 +1,4 @@
+import { receptionModes } from "../lib/officialWallets"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -347,7 +348,7 @@ export default function CheckOutDialog(props: {
       const c = await call<CheckoutContext>("kamra.api.checkout_context", {
         reservation: props.reservation,
       })
-      setCtx(c)
+      setCtx({ ...c, payment_modes: receptionModes(c.payment_modes) })
       setLoadError(null)
       if (c.reservation.status !== "Checked In") setCheckedOut(true)
       return c

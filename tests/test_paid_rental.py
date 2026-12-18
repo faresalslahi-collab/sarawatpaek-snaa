@@ -43,10 +43,11 @@ class PaidRental(TestCase):
         self.settle = ns["close_paid_rental"]
 
     def test_detail_without_double_count(self):
-        row = Obj(session="s", reference_key="x", amount=50000)
-        self.db.sql.return_value = [row, row]
+        row = Obj(session="s", reference_key="x", provider="JIB", amount=50000)
+        self.db.sql.return_value = [row, row, Obj(session="s", reference_key="y", provider="KURAIMI", amount=50000),
+                                    Obj(session="s", reference_key="z", provider="ONE_CASH", amount=1000)]
         rooms = {"s":{"JIB":1000,"ONE_CASH":500}}
-        self.assertEqual(self.report("hotel",1,2,rooms)["s"], {"JIB":51000,"ONE_CASH":500})
+        self.assertEqual(self.report("hotel",1,2,rooms)["s"], {"JIB":51000,"ONE_CASH":1500,"KURAIMI":50000})
         self.assertEqual(rooms["s"]["JIB"],1000)
         self.assertEqual(self.report("other",1,2,rooms),rooms)
 

@@ -1,3 +1,4 @@
+import { walletNames, walletCodes, isWallet } from "../lib/officialWallets"
 /*  One function, end to end.
 
     The sheet a banquet manager lives in: who and when, what they're
@@ -9,7 +10,7 @@
     podium - but it drops off the quote and out of the tax. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
 import {
   ArrowLeft,
   BadgeIndianRupee,
@@ -281,8 +282,8 @@ const hallMoney = (amount: number, arabic: boolean) =>
 
 type HallPayment = { amount: string; mode: string; reference: string; requestId: string }
 
-type HallReviewRow = { name: string; collector: string; reference: string; amount: number; status: "Pending" | "Approved" | "Rejected"; posted: boolean; own: boolean; hall_business_date: string }
-type HallReview = { enabled: boolean; can_collect?: boolean; can_review?: boolean; business_date?: string; rows: HallReviewRow[] }
+type HallReviewRow = { provider: string; name: string; collector: string; reference: string; amount: number; status: "Pending" | "Approved" | "Rejected"; posted: boolean; own: boolean; hall_business_date: string }
+type HallReview = { providers?: string[]; enabled: boolean; can_collect?: boolean; can_review?: boolean; business_date?: string; rows: HallReviewRow[] }
 const hallReviewMethod = "kamra_erpnext_integration.hall_review."
 
 function HallRentalDetail({ name }: { name: string }) {
@@ -302,6 +303,9 @@ function HallRentalDetail({ name }: { name: string }) {
   const inFlight = useRef(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [invoice, setInvoice] = useState("")
+  const route = useLocation()
+  const navigate = useNavigate()
+  const chosenMode = route.state?.hallPayment
   const pendingKey = JSON.stringify(["kamra-hall-payment", user, name])
   const load = useCallback(async () => setFn(await banquet.sheet(name)), [name])
   const loadReview = useCallback(async () => {
@@ -310,6 +314,13 @@ function HallRentalDetail({ name }: { name: string }) {
   }, [name])
   useEffect(() => { load().catch(e => setError(serverError(e))); void loadReview() }, [load, loadReview])
 
+  useEffect(() => {
+    if (!chosenMode || !officialHallVenue || !fn || !review?.can_collect || !allowed("Venue Booking", "bill_functions")) return
+    navigate(route.pathname, { replace: true, state: null })
+    if (fn.status !== "Confirmed" || fn.balance_due <= 0 || fn.posted_to_folio) return
+    if (chosenMode !== "Cash" && !review.providers?.includes(chosenMode)) return
+    setDraft({ amount: String(fn.balance_due), mode: chosenMode, reference: "", requestId: crypto.randomUUID() })
+  }, [chosenMode, fn, review, route.pathname, navigate, allowed])
   if (!fn) return error ? <ErrorNote error={error} /> : <Empty>{translate("Loading…")}</Empty>
 
   const unpriced = fn.grand_total === 0 && !fn.items.length && !fn.venue_rental
@@ -325,6 +336,13 @@ function HallRentalDetail({ name }: { name: string }) {
   const amountValid = Number.isFinite(amount) && amount > 0 && amount <= fn.balance_due
     && /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(draft?.amount || "")
 
+  const receiptMode = (mode: string, reference?: string | null) => {
+    const code = mode === "Bank Transfer" && review?.rows.find(row => row.posted && row.reference === reference)?.provider
+    return code && walletNames[code] || translate(mode)
+  }
+  const providerOptions = officialHallVenue ? walletCodes : ["JIB"]
+  const unavailable = !!(draft && scopedHallSite() && draft.mode !== "Cash" &&
+    (!isWallet(draft.mode) || !(review?.providers ?? ["JIB"]).includes(draft.mode)))
   function openPayment() {
     setDialogError("")
     let pending: HallPayment | null = null
@@ -336,15 +354,15 @@ function HallRentalDetail({ name }: { name: string }) {
   }
 
   async function savePayment() {
-    if (!draft || !amountValid || !collectable || inFlight.current) return
+    if (!draft || unavailable || !amountValid || !collectable || inFlight.current) return
     inFlight.current = true
     setBusy(true)
     setDialogError("")
     const attempt = { amount, mode: draft.mode, reference: draft.reference.trim(), request_id: draft.requestId }
     try {
       try { sessionStorage.setItem(pendingKey, JSON.stringify(draft)) } catch { /* The in-memory ID still covers a retry. */ }
-      if (review?.enabled && draft.mode === "JIB") {
-        await call(hallReviewMethod + "submit", { function: name, amount, reference: attempt.reference })
+      if (review?.enabled && isWallet(draft.mode)) {
+        await call(hallReviewMethod + "submit", { function: name, amount, provider: draft.mode, reference: attempt.reference })
       } else {
         const saved = await banquet.recordHallPayment(name, attempt)
         setFn(current => current && ({ ...current, advance_received: saved.received, balance_due: saved.balance_due }))
@@ -487,7 +505,7 @@ function HallRentalDetail({ name }: { name: string }) {
                 <td className="whitespace-nowrap px-2 py-2"><bdi>{r.receipt_date}</bdi></td>
                 <td className="px-2 py-2">{translate(r.kind)}
                   <bdi className="block break-all text-xs text-zinc-500">{r.name}</bdi></td>
-                <td className="px-2 py-2">{review?.rows.some(row => row.posted && row.reference === r.reference) ? label("JIB", "جيب") : translate(r.mode)}</td>
+                <td className="px-2 py-2">{receiptMode(r.mode, r.reference)}</td>
                 <td className="px-2 py-2"><bdi>{r.reference || "—"}</bdi></td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums"><bdi>{money(r.kind === "Refund" ? -r.amount : r.amount)}</bdi></td>
                 {canBill && <td className="px-2 py-2"><Button variant="outline" onClick={() => setReceipt(r.name)}>
@@ -499,14 +517,14 @@ function HallRentalDetail({ name }: { name: string }) {
       {reviewError && <ErrorNote error={reviewError} />}
       {review?.enabled && (review.can_collect || review.can_review) && <Card>
         <CardHeader>
-          <CardTitle>{label("JIB transfer review", "مراجعة حوالات جيب")}</CardTitle>
+          <CardTitle>{label("Hall transfer review", "مراجعة حوالات القاعة")}</CardTitle>
           <Button variant="outline" disabled={busy} onClick={() => { void loadReview() }}>{label("Refresh", "تحديث")}</Button>
         </CardHeader>
         <CardContent className="space-y-3">
           {!review.rows.length && <Empty>{label("No transfer requests.", "لا توجد طلبات حوالات.")}</Empty>}
           {review.rows.map(row => <div key={row.name} className="space-y-2 rounded-lg border p-3 text-sm">
             <div className="flex flex-wrap gap-3">
-              <bdi>{row.reference}</bdi><strong>{money(row.amount)}</strong>
+              <strong>{walletNames[row.provider] || row.provider}</strong><bdi>{row.reference}</bdi><strong>{money(row.amount)}</strong>
               <span>{row.posted ? label("Collected", "تم التحصيل") : row.status === "Pending" ? label("Pending approval", "بانتظار الاعتماد") : row.status === "Approved" ? label("Approved", "معتمدة") : label("Rejected", "مرفوضة")}</span>
               <bdi>{row.collector}</bdi>
             </div>
@@ -523,7 +541,7 @@ function HallRentalDetail({ name }: { name: string }) {
         </CardContent>
       </Card>}
       {draft && <Sheet title={label("Record payment", "تسجيل دفعة")} onClose={() => { if (!busy) setDraft(null) }}
-        footer={<Button disabled={busy || !amountValid || !collectable || (draft.mode === "JIB" && !draft.reference.trim())} onClick={savePayment}>{draft.mode === "JIB" ? label("Submit for review", "إرسال للاعتماد") : label("Save receipt", "حفظ سند القبض")}</Button>}>
+        footer={<Button disabled={busy || unavailable || !amountValid || !collectable || (isWallet(draft.mode) && !draft.reference.trim())} onClick={savePayment}>{isWallet(draft.mode) ? label("Submit for review", "إرسال للاعتماد") : label("Save receipt", "حفظ سند القبض")}</Button>}>
         <div className="space-y-4">
           <ErrorNote error={dialogError} />
           <p className="text-sm">{label("Balance due", "المتبقي")} <strong>{money(fn.balance_due)}</strong></p>
@@ -534,12 +552,24 @@ function HallRentalDetail({ name }: { name: string }) {
           {draft.amount && !amountValid && <p role="alert" className="text-sm text-rose-700">
             {label("Enter a positive amount within the remaining balance.", "أدخل مبلغًا موجبًا لا يتجاوز المتبقي.")}</p>}
           <Field label={label("Payment method", "طريقة الدفع")}>
-            <select className={inputCls} value={draft.mode} disabled={busy}
-              onChange={e => setDraft({ ...draft, mode: e.target.value, requestId: crypto.randomUUID() })}>
-              {(review?.enabled ? ["Cash", "JIB"] : payModes()).map(mode => <option key={mode} value={mode}>{mode === "JIB" ? label("JIB", "جيب") : translate(mode)}</option>)}
-            </select>
+            {officialHallVenue ? <div role="radiogroup" aria-label="طريقة الدفع" className="flex flex-wrap gap-2">
+              {["Cash", ...walletCodes].map(mode => {
+                const disabled = isWallet(mode) && !review?.providers?.includes(mode)
+                return <Button key={mode} type="button" role="radio" aria-checked={draft.mode === mode}
+                  variant={draft.mode === mode ? "primary" : "outline"} disabled={busy || disabled}
+                  onClick={() => { if (draft.mode !== mode) setDraft({ ...draft, mode, reference: "", requestId: crypto.randomUUID() }) }}>
+                  {walletNames[mode] || translate(mode)}{disabled ? " (غير مفعّل)" : ""}
+                </Button>
+              })}
+            </div> : <select className={inputCls} value={draft.mode} disabled={busy}
+              onChange={e => setDraft({ ...draft, mode: e.target.value, reference: "", requestId: crypto.randomUUID() })}>
+              {(scopedHallSite() ? ["Cash", ...providerOptions] : payModes()).map(mode => {
+                const disabled = isWallet(mode) && !(review?.providers ?? ["JIB"]).includes(mode)
+                return <option key={mode} disabled={disabled} value={mode}>{walletNames[mode] || translate(mode)}{disabled ? " (غير مفعّل)" : ""}</option>
+              })}
+            </select>}
           </Field>
-          <Field label={draft.mode === "JIB" ? label("JIB transfer reference", "مرجع حوالة جيب (إلزامي)") : label("Reference (optional)", "المرجع (اختياري)")}>
+          <Field label={isWallet(draft.mode) ? "رقم عملية " + walletNames[draft.mode] + " (إلزامي)" : label("Reference (optional)", "المرجع (اختياري)")}>
             <input className={inputCls} value={draft.reference} disabled={busy}
               onChange={e => setDraft({ ...draft, reference: e.target.value, requestId: crypto.randomUUID() })} />
           </Field>
@@ -549,7 +579,7 @@ function HallRentalDetail({ name }: { name: string }) {
         setEditing(false)
         try { await load(); setError("") } catch (e) { setError(serverError(e)) }
       }} />}
-      {receipt && <ReceiptPrint fn={name} receipt={receipt} onClose={() => setReceipt(null)} hallRental />}
+      {receipt && <ReceiptPrint fn={name} receipt={receipt} onClose={() => setReceipt(null)} hallRental paymentLabel={receiptMode} />}
     </main>
   )
 }
@@ -2872,11 +2902,13 @@ function ReceiptPrint({
   receipt,
   onClose,
   hallRental = false,
+  paymentLabel,
 }: {
   fn: string
   receipt: string
   onClose: () => void
   hallRental?: boolean
+  paymentLabel?: (mode: string, reference?: string | null) => string
 }) {
   const arabic = useUILanguage() === "ar"
   const money = hallRental ? (value: number) => hallMoney(value, arabic) : inr
@@ -2953,7 +2985,7 @@ function ReceiptPrint({
             <div className="flex items-baseline justify-between">
               <div>
                 <p className="text-xs uppercase tracking-wider text-zinc-400">
-                  {translate(doc.receipt.kind)} · {translate(doc.receipt.mode)}
+                  {translate(doc.receipt.kind)} · {paymentLabel?.(doc.receipt.mode, doc.receipt.reference) ?? translate(doc.receipt.mode)}
                 </p>
                 {doc.receipt.reference && (
                   <p className="text-xs text-zinc-500">
