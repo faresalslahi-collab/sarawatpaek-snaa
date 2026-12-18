@@ -1,5 +1,6 @@
 """Official front desk inbox. Approval and posting stay in their original services."""
 import hashlib
+import secrets
 
 import frappe
 
@@ -15,6 +16,37 @@ def _access(property):
     if prop != property:
         frappe.throw("الفندق غير مطابق.", frappe.PermissionError)
     return actor, cfg["company"], mode
+
+
+def _preview_key(actor, mode):
+    # Only the designated reviewer can rehearse both views on their own account.
+    digest = hashlib.sha256(actor.encode()).hexdigest()
+    if mode == "reviewer" and digest == "34028b70af184c5a799b77f33680c768e8e30f15e02de12a54192211c1f94c45":
+        return "kamra:jib-alert-preview:" + digest
+    return None
+
+
+@frappe.whitelist(methods=["POST"])
+def jib_preview(property: str, action: str, token: str = ""):
+    """Ephemeral notification only. No transfer, guest, financial amount or approval record."""
+    actor, _, mode = _access(property)
+    key = _preview_key(actor, mode)
+    if not key:
+        frappe.throw("الاختبار غير متاح لهذا الحساب.", frappe.PermissionError)
+    current = frappe.cache.get_value(key)
+    if action == "start" and not current:
+        state = {"token": secrets.token_hex(12), "stage": "pending"}
+    elif current and token == current["token"]:
+        if action == "end":
+            frappe.cache.delete_value(key)
+            return {"ok": True}
+        if action != "approve" or current["stage"] != "pending":
+            frappe.throw("حالة الاختبار غير صالحة.")
+        state = {"token": token, "stage": "approved"}
+    else:
+        frappe.throw("تغيرت حالة الاختبار. حدّث القائمة.")
+    frappe.cache.set_value(key, state, expires_in_sec=600)
+    return {"ok": True}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -43,7 +75,11 @@ def inbox(property: str):
     """, dict(property=property, actor=actor, company=company, mode=mode), as_dict=True)
     active = [r for r in rows if r.status in ("Pending", "Approved")]
     history = [r for r in rows if r.status not in ("Pending", "Approved")]
-    return {"mode": mode, "rows": active + history[:30]}
+    result = {"mode": mode, "rows": active + history[:30]}
+    key = _preview_key(actor, mode)
+    if key:
+        result["preview"] = frappe.cache.get_value(key) or {"stage": "idle", "token": ""}
+    return result
 
 
 def _posted(key, prop, company, lock=False):

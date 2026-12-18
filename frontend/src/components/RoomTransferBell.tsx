@@ -13,7 +13,8 @@ type Row = {
   source_folio: string | null; source_reservation: string; reference: string
   amount: number; currency: string
 }
-type Inbox = { mode: "reviewer" | "collector" | "none"; rows: Row[] }
+type Preview = { stage: "idle" | "pending" | "approved"; token: string }
+type Inbox = { preview?: Preview; mode: "reviewer" | "collector" | "none"; rows: Row[] }
 const endpoint = "kamra.sarawat_room_alerts."
 const actionable = (data: Inbox) => data.rows.filter(r =>
   r.status === (data.mode === "reviewer" ? "Pending" : "Approved"))
@@ -27,6 +28,9 @@ export default function RoomTransferBell({ property }: { property: string }) {
   const [error, setError] = useState("")
   const [stale, setStale] = useState(false)
   const { ensureUnlocked } = useCashierAuth()
+  const seenPreview = useRef("")
+  const [previewNotice, setPreviewNotice] = useState("")
+  const [previewBusy, setPreviewBusy] = useState(false)
   const prior = useRef(new Set<string>())
   const posted = useRef(new Set<string>())
   const version = useRef(0)
@@ -41,6 +45,15 @@ export default function RoomTransferBell({ property }: { property: string }) {
       for (const r of result.rows) {
         if (posted.current.has(r.name)) r.status = "Posted"
         if (r.status === "Posted") posted.current.add(r.name)
+      }
+      const test = result.preview
+      const event = test && test.stage !== "idle" ? test.token + test.stage : ""
+      if (event !== seenPreview.current) {
+        seenPreview.current = event
+        setPreviewNotice(!event ? "" : test?.stage === "pending"
+          ? "اختبار جيب · حوالة تجريبية بانتظار مراجعتك"
+          : "اختبار جيب · تم اعتماد الحوالة التجريبية للموظف")
+        if (event) playAlert("general")
       }
       const pending = actionable(result)
       if (pending.some(r => !prior.current.has(r.name))) {
@@ -73,6 +86,22 @@ export default function RoomTransferBell({ property }: { property: string }) {
     return () => clearTimeout(timer)
   }, [notice])
 
+  async function rehearse(action: "start" | "approve" | "end") {
+    if (previewBusy || stale || !data.preview || data.mode !== "reviewer") return
+    setPreviewBusy(true)
+    setError("")
+    try {
+      await call(endpoint + "jib_preview", { property, action, token: data.preview.token })
+      setPreviewNotice("")
+      if (action !== "end") setOpen(false)
+    } catch (e) {
+      setError(serverError(e))
+    } finally {
+      await refresh()
+      setPreviewBusy(false)
+    }
+  }
+
   async function settle(row: Row) {
     if (submitting.current || stale || confirm !== row.name || row.status !== "Approved"
         || posted.current.has(row.name) || data.mode !== "collector") return
@@ -101,7 +130,7 @@ export default function RoomTransferBell({ property }: { property: string }) {
   if (data.mode === "none" && !stale) return null
   const count = actionable(data).length
   const reviewer = data.mode === "reviewer"
-  const show = () => { setOpen(true); setNotice(""); void refresh() }
+  const show = () => { setPreviewNotice(""); setOpen(true); setNotice(""); void refresh() }
   const close = () => { if (!busy) { setConfirm(""); setOpen(false) } }
   const primary = "rounded-lg bg-emerald-800 px-4 py-2 text-white disabled:bg-zinc-200 disabled:text-zinc-600"
   return <>
@@ -111,6 +140,8 @@ export default function RoomTransferBell({ property }: { property: string }) {
       {(stale || count > 0) && <span className="absolute -top-1 end-0 rounded-full bg-red-700 px-1 text-xs text-white">{stale ? "!" : count}</span>}
     </button>
     {createPortal(<div dir="rtl">
+      {previewNotice && !open && <button role="status" onClick={show}
+        className="fixed bottom-16 end-4 z-40 max-w-xs rounded-xl bg-amber-100 p-4 text-amber-950 shadow-lg">{previewNotice}</button>}
       {notice && !open && <button role="status" onClick={show}
         className="fixed top-16 end-4 z-40 max-w-xs rounded-xl bg-emerald-900 p-4 text-white shadow-lg">{notice}</button>}
       {open && <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/30 px-3 pt-14" onClick={close}>
@@ -126,6 +157,22 @@ export default function RoomTransferBell({ property }: { property: string }) {
           {reviewer && <a className="mb-3 block text-emerald-800 underline" target="_blank" rel="noopener noreferrer"
             href="/desk/kamra-erpnext-integration/sarawat-room-transfer">فتح المراجعة المالية للاعتماد أو الرفض</a>}
           {!stale && !data.rows.length && <p>لا توجد حوالات لعرضها حاليًا.</p>}
+          {reviewer && data.preview && <aside className="my-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
+            {data.preview.stage === "idle" ?
+              <button className="underline" disabled={previewBusy || stale} onClick={() => void rehearse("start")}>اختبار إشعارات جيب لحسابي فقط</button> :
+              <>
+                <strong>جيب · اختبار معزول بلا تحصيل أو قيد محاسبي</strong>
+                <p>ينتهي تلقائيًا بعد ١٠ دقائق من آخر خطوة.</p>
+                {data.preview.stage === "pending" ?
+                  <button className="rounded-lg border px-3 py-2" disabled={previewBusy || stale}
+                    onClick={() => void rehearse("approve")}>محاكاة الاعتماد وإشعار الموظف</button> :
+                  <div className="space-y-2">
+                    <p>عرض الموظف التجريبي · معتمدة · السداد معطّل</p>
+                    <button type="button" className={primary} disabled>تسجيل السداد المعتمد</button>
+                  </div>}
+                <button disabled={previewBusy || stale} className="mx-2 underline" onClick={() => void rehearse("end")}>إنهاء الاختبار</button>
+              </>}
+          </aside>}
           {data.rows.map(r => <article key={r.name} className="space-y-2 border-t py-4 break-words">
             <div className="flex flex-wrap justify-between gap-2"><strong>{providers[r.provider] || r.provider} · {Number(r.amount).toLocaleString("en-US")} {r.currency}</strong>
               <span>{labels[r.status]}</span></div>

@@ -72,3 +72,28 @@ class TransferInbox(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.app.settle("hotel", "A")
         self.post.assert_not_called()
+
+    def test_preview_is_cache_only_and_scoped(self):
+        self.app.frappe.cache = cache = Mock()
+        with self.assertRaises(PermissionError):
+            self.app.jib_preview("hotel", "start")
+        self.mode = "reviewer"
+        with self.assertRaises(PermissionError):
+            self.app.jib_preview("hotel", "start")
+        with patch.object(self.app, "_preview_key", return_value="preview"):
+            cache.get_value.return_value = None
+            self.app.jib_preview("hotel", "start")
+            first = cache.set_value.call_args.args[1]
+            self.assertEqual(first["stage"], "pending")
+            cache.get_value.return_value = first
+            with self.assertRaises(ValueError):
+                self.app.jib_preview("hotel", "approve", "stale")
+            self.app.jib_preview("hotel", "approve", first["token"])
+            approved = cache.set_value.call_args.args[1]
+            self.assertEqual(approved["stage"], "approved")
+            self.assertEqual(cache.set_value.call_args.kwargs["expires_in_sec"], 600)
+            cache.get_value.return_value = approved
+            self.app.jib_preview("hotel", "end", first["token"])
+            cache.delete_value.assert_called_once_with("preview")
+        self.assertEqual(self.db.mock_calls, [])
+        self.post.assert_not_called()
