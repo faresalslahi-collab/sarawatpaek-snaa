@@ -1,3 +1,4 @@
+import { useWalletCheck } from "../../components/WalletCheck"
 /**
  * Hotel-aware settle overlay: amount-first, large tender buttons, room
  * charge and complimentary close. Opens over the till (POSNext-style pay
@@ -175,6 +176,7 @@ export default function SettleSheet({
       setMixedError(e instanceof Error ? e.message : "تعذر ترحيل الدفعات. حدّث الحالة قبل المتابعة.")
     } finally { setMixedBusy(false) }
   }
+  const checkRef = useWalletCheck(pendingMode === "Bank Transfer", reference, {pos_order: order})
   const bankPicked = pendingMode === "Bank Transfer" && uat
   const cardIssue = pendingMode ? cardProblem(pendingMode, card.network, card.last4) : ""
   const roomNo = room?.split("-").pop() || ""
@@ -296,6 +298,10 @@ export default function SettleSheet({
                   </Button>
                 ))}
               </div>
+              {checkRef.feedback && <div dir="rtl" className="space-y-2">
+                <label>رقم الحوالة<input className={inputCls} autoComplete="off" value={reference} onChange={e => setReference(e.target.value)} /></label>
+                {checkRef.feedback}
+              </div>}
               {pendingMode && isCard(pendingMode) && (
                 <CardNetworkPicker network={card.network} last4={card.last4} onChange={(patch) => setCard((c) => ({ ...c, ...patch }))} />
               )}
@@ -327,7 +333,7 @@ export default function SettleSheet({
               )}
               {pendingMode && (
                 <Button className="h-14 w-full text-base"
-                  disabled={busy || !!mixed?.tenders.length || !!cardIssue || (bankPicked && (reviewBusy || !!reviewError ||
+                  disabled={busy || checkRef.blocked || !!mixed?.tenders.length || !!cardIssue || (bankPicked && (reviewBusy || !!reviewError ||
                     !transfer || (transfer.enabled && !(transfer.owned && transfer.status === "Approved"))))} onClick={() => onSettle(pendingMode, card)}>
                   {t("Confirm {mode} · {amount}", { mode: pendingMode, amount: grandLabel })}
                 </Button>

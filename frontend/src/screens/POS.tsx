@@ -1,3 +1,5 @@
+import { Link as CounterLink } from "react-router-dom"
+import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Plus, Minus, Trash2, Send, UtensilsCrossed, Search,
@@ -1616,6 +1618,11 @@ export default function POS({ activity }: { activity?: string }) {
             : t("No authorised activity till is open")}
         </p>
       )}
+      {officialSite && <nav dir="rtl" className="flex flex-wrap items-center gap-3 text-sm text-emerald-900"><strong>فحص رقم حوالة</strong>
+        <CounterLink className="underline" to="/pos/admission">المجالس العامة</CounterLink>
+        <CounterLink className="underline" to="/pos/shisha">الشيش</CounterLink>
+        <CounterLink className="underline" to="/pos/grocery">البقالة</CounterLink>
+      </nav>}
       {/* header - outlet, order type, New Bill; secondary tools in overflow */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-xl font-bold text-zinc-800">

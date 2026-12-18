@@ -1,3 +1,4 @@
+import { useWalletCheck } from "../components/WalletCheck"
 import { officialSite, walletCodes, walletNames, isWallet } from "../lib/officialWallets"
 import ReceptionDiscount from "./ReceptionDiscount"
 import { receptionDiscount } from "../lib/receptionDiscount"
@@ -1012,7 +1013,8 @@ export function BookingDialog(props: {
   const selectedMode = directWallets && walk.provider ? walk.provider : walk.pay_mode
   const bank = providers !== undefined && walk.pay_mode === "Bank Transfer"
   const reviewTransfer = bank && payAmount > 0
-  const invalidTransfer = reviewTransfer && (!providers?.includes(walk.provider)
+  const checkRef = useWalletCheck(walkIn && bank, walk.pay_reference)
+  const invalidTransfer = reviewTransfer && (checkRef.blocked || !providers?.includes(walk.provider)
     || !/^[A-Za-z0-9][A-Za-z0-9._/-]{3,95}$/.test(walk.pay_reference.trim()))
   // taking the walk-in's money needs the operator's till open
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
@@ -1995,6 +1997,7 @@ export function BookingDialog(props: {
                             onChange={(e) => setW("pay_reference", e.target.value)}
                             placeholder={bank ? "رقم العملية كما في الإشعار" : t("Card slip / transfer ref (optional)")}
                           />
+                          {checkRef.feedback}
                         </Field>
                       )}
                     </div>

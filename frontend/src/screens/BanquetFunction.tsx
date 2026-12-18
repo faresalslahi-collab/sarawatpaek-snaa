@@ -1,3 +1,4 @@
+import { useWalletCheck, ApprovedWallet } from "../components/WalletCheck"
 import { walletNames, walletCodes, isWallet } from "../lib/officialWallets"
 /*  One function, end to end.
 
@@ -292,6 +293,7 @@ function HallRentalDetail({ name }: { name: string }) {
   const { allowed, user } = useAuth()
   const [fn, setFn] = useState<FunctionSheet | null>(null)
   const [draft, setDraft] = useState<HallPayment | null>(null)
+  const checkRef = useWalletCheck(!!draft && isWallet(draft.mode), draft?.reference ?? "")
   const [review, setReview] = useState<HallReview | null>(null)
   const [reviewError, setReviewError] = useState("")
   const [reviewReason, setReviewReason] = useState<Record<string, string>>({})
@@ -354,7 +356,7 @@ function HallRentalDetail({ name }: { name: string }) {
   }
 
   async function savePayment() {
-    if (!draft || unavailable || !amountValid || !collectable || inFlight.current) return
+    if (!draft || checkRef.blocked || unavailable || !amountValid || !collectable || inFlight.current) return
     inFlight.current = true
     setBusy(true)
     setDialogError("")
@@ -536,12 +538,12 @@ function HallRentalDetail({ name }: { name: string }) {
                 <Button variant="outline" disabled={busy || !reviewReason[row.name]?.trim()} onClick={() => reviewAction(row, "Rejected")}>{label("Reject", "رفض الحوالة")}</Button>
               </div>}
             {!row.posted && row.status === "Approved" && review.can_collect && row.own && row.hall_business_date === review.business_date && collectable &&
-              <Button disabled={busy || row.amount > fn.balance_due} onClick={() => reviewAction(row, "Collect")}>{label("Collect approved transfer", "تحصيل الحوالة المعتمدة")}</Button>}
+              <ApprovedWallet id={row.name} reference={row.reference}>{blocked => <Button disabled={blocked || busy || row.amount > fn.balance_due} onClick={() => reviewAction(row, "Collect")}>{label("Collect approved transfer", "تحصيل الحوالة المعتمدة")}</Button>}</ApprovedWallet>}
           </div>)}
         </CardContent>
       </Card>}
       {draft && <Sheet title={label("Record payment", "تسجيل دفعة")} onClose={() => { if (!busy) setDraft(null) }}
-        footer={<Button disabled={busy || unavailable || !amountValid || !collectable || (isWallet(draft.mode) && !draft.reference.trim())} onClick={savePayment}>{isWallet(draft.mode) ? label("Submit for review", "إرسال للاعتماد") : label("Save receipt", "حفظ سند القبض")}</Button>}>
+        footer={<Button disabled={busy || checkRef.blocked || unavailable || !amountValid || !collectable || (isWallet(draft.mode) && !draft.reference.trim())} onClick={savePayment}>{isWallet(draft.mode) ? label("Submit for review", "إرسال للاعتماد") : label("Save receipt", "حفظ سند القبض")}</Button>}>
         <div className="space-y-4">
           <ErrorNote error={dialogError} />
           <p className="text-sm">{label("Balance due", "المتبقي")} <strong>{money(fn.balance_due)}</strong></p>
@@ -572,6 +574,7 @@ function HallRentalDetail({ name }: { name: string }) {
           <Field label={isWallet(draft.mode) ? "رقم عملية " + walletNames[draft.mode] + " (إلزامي)" : label("Reference (optional)", "المرجع (اختياري)")}>
             <input className={inputCls} value={draft.reference} disabled={busy}
               onChange={e => setDraft({ ...draft, reference: e.target.value, requestId: crypto.randomUUID() })} />
+            {checkRef.feedback}
           </Field>
         </div>
       </Sheet>}

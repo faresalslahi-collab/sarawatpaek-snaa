@@ -1,3 +1,4 @@
+import { ReferenceLookup } from "../../components/WalletCheck"
 import { walletCodes, walletNames } from "../../lib/officialWallets"
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom"
@@ -124,6 +125,10 @@ export default function HallRentalBookings() {
         {canCreate && <Button disabled={!!pending} onClick={() => setOpen(true)}>{label("Book a hall", "حجز قاعة")}</Button>}
       </div>
     </header>
+    {officialHallVenue && allowed("Venue Booking", "bill_functions") && <details dir="rtl">
+      <summary className="cursor-pointer text-sm font-semibold text-emerald-900">فحص رقم حوالة القاعة</summary>
+      <ReferenceLookup title="القاعة" />
+    </details>}
     {!open && !slot && recovery}
     <input type="search" aria-label={label("Search bookings", "البحث في الحجوزات")} placeholder={label("Organizer, phone, booking number or hall", "الاسم أو الهاتف أو رقم الحجز أو القاعة")}
       className={inputCls + " max-w-md"} value={query} onChange={e => { setQuery(e.target.value); setOffset(0) }} />

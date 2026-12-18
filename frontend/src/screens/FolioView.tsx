@@ -1,3 +1,4 @@
+import { useWalletCheck } from "../components/WalletCheck"
 import { Fragment, useCallback, useEffect, useState } from "react"
 import { ArrowLeft, ArrowRightLeft, Download, Printer, Trash2, X } from "lucide-react"
 import { invoiceFileName, printAs } from "../lib/invoiceFile"
@@ -316,6 +317,7 @@ export default function FolioView() {
     currency: "",
   })
   // one key per Record press; reused on retry (#550)
+  const checkRef = useWalletCheck(!!payment.provider && payment.mode === "Bank Transfer", payment.reference, {folio: data?.folio.name, provider: payment.provider})
   const [paymentKey, setPaymentKey] = useState(newIdempotencyKey)
   // foreign currencies the hotel set a rate for TODAY (the only rate the
   // server converts a payment at); "" = the hotel's own currency
@@ -1993,6 +1995,7 @@ export default function FolioView() {
                   setPayment({ ...payment, reference: e.target.value })
                 }
               />
+              {checkRef.feedback}
               {fxRate && Number(payment.amount) > 0 && (
                 <span className="text-xs text-zinc-500">
                   {t("About {cur}{amount} at {rate}", {
@@ -2001,7 +2004,7 @@ export default function FolioView() {
                 </span>
               )}
               <Button
-                disabled={busy || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
+                disabled={busy || checkRef.blocked || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
                   || (data.independent_finance && (payment.mode !== "Cash" && !payment.provider || !!payment.provider && (!data.independent_transfer_providers?.includes(payment.provider) || !payment.reference.trim())))}
                 onClick={() =>
                   act(async () => {

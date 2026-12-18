@@ -1,3 +1,4 @@
+import { ApprovedWallet } from "../components/WalletCheck"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { BellRing, X } from "lucide-react"
@@ -249,14 +250,14 @@ export default function RoomTransferBell({ property }: { property: string }) {
             <p>الحجز <bdi>{r.source_reservation}</bdi> · حساب النزيل <bdi>{r.source_folio || "—"}</bdi></p>
             {reviewer && <p>الموظف <bdi>{r.collector}</bdi></p>}
             {!reviewer && r.status === "Posted" && <button disabled className={primary}>تم تسجيل السداد وترحيله</button>}
-            {!reviewer && r.status === "Approved" && (confirm === r.name ?
+            {!reviewer && r.status === "Approved" && <ApprovedWallet id={r.name} reference={r.reference}>{blocked => confirm === r.name ?
               <div className="space-y-2">
                 <p>تأكيد تسجيل الحوالة أعلاه على حساب النزيل؟ لا تستلم المبلغ مرة أخرى.</p>
-                <button disabled={busy || stale} className={primary} onClick={() => void settle(r)}>{busy ? "جارٍ التحقق…" : "تأكيد الترحيل"}</button>
+                <button disabled={blocked || busy || stale} className={primary} onClick={() => void settle(r)}>{busy ? "جارٍ التحقق…" : "تأكيد الترحيل"}</button>
                 <button disabled={busy} className="mx-4" onClick={() => setConfirm("")}>إلغاء</button>
               </div> :
-              <button className={primary} disabled={busy || stale || !r.source_folio}
-                onClick={() => { setError(""); setConfirm(r.name) }}>تسجيل السداد المعتمد</button>)}
+              <button className={primary} disabled={blocked || busy || stale || !r.source_folio}
+                onClick={() => { setError(""); setConfirm(r.name) }}>تسجيل السداد المعتمد</button>}</ApprovedWallet>}
           </article>)}
         </section>
       </div>}

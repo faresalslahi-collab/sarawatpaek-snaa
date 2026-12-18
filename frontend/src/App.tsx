@@ -1,3 +1,4 @@
+import { OutletLookup } from "./components/WalletCheck"
 import { lazy, Suspense, useEffect } from "react"
 import {
   Link,
@@ -403,6 +404,11 @@ export default function App() {
           <Route path="crs" element={<CRS />} />
           <Route path="all-properties" element={<AllProperties />} />
           <Route path="pos" element={<SalesCounterRoute />} />
+          {window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" && <>
+            <Route path="pos/admission" element={<OutletLookup title="المجالس العامة والتذاكر" />} />
+            <Route path="pos/shisha" element={<OutletLookup title="الشيش" />} />
+            <Route path="pos/grocery" element={<OutletLookup title="البقالة" />} />
+          </>}
           {sarawatRetail && <Route path="pos/:activity" element={<SalesCounterRoute />} />}
           <Route path="pos-dashboard" element={sarawatRetail ? <Navigate to="/pos" replace /> : <PosDashboard />} />
           <Route path="kitchen" element={sarawatRetail ? <Navigate to="/pos" replace /> : <Kitchen />} />
