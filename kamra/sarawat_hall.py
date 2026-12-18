@@ -72,12 +72,30 @@ def _slot(event_date, session, start_time, end_time):
 
 
 def _locked_booking(function):
-	_require_profile()
+	# The legacy retail profile is deliberately unchanged. The UAT and clean
+	# official sites use the integration's strict, opt-in booking scope instead.
+	# Never authorize generic banquet records or fall back to the old profile.
+	scoped_site = getattr(frappe.local, "site", None) in (
+		"sarawatpark-test.nvi.frappe.cloud", "sarawatpark-official.nvi.frappe.cloud",
+	)
+	if not scoped_site:
+		_require_profile()
 	property = frappe.db.get_value("Venue Booking", function, "property")
 	if not property:
 		frappe.throw(_("Booking not found."), frappe.DoesNotExistError)
+	if scoped_site:
+		from kamra.authz import assert_property_access
+		assert_property_access(property)
 	frappe.db.get_value("Property", property, "name", for_update=True)
-	return frappe.get_doc("Venue Booking", function, for_update=True)
+	doc = frappe.get_doc("Venue Booking", function, for_update=True)
+	if scoped_site:
+		doc.check_permission("read")
+		if "kamra_erpnext_integration" not in frappe.get_installed_apps():
+			frappe.throw(_("Hall rental is unavailable for this site."), frappe.PermissionError)
+		from kamra_erpnext_integration.hall_finance import scope
+		if not scope(doc):
+			frappe.throw(_("Hall rental is unavailable for this site."), frappe.PermissionError)
+	return doc
 
 
 def _request_key(action, request_id):
