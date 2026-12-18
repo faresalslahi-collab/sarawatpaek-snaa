@@ -52,6 +52,7 @@ import { useKiosk } from "./lib/kiosk"
 import { getSiteInfo, versionLabel } from "./lib/siteInfo"
 import AlertSettings from "./components/AlertSettings"
 import NotificationHost from "./components/NotificationHost"
+import RoomTransferBell from "./components/RoomTransferBell"
 import NotificationBell from "./components/NotificationBell"
 import AdminCashierPinDialog from "./components/AdminCashierPinDialog"
 import { useCashierAuth } from "./lib/cashierAuth"
@@ -792,6 +793,9 @@ export default function AppShell() {
             </button>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            {user && window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" &&
+              property === "فندق ومنتجع السروات بارك" && roles.some(r => ["Finance", "Hotel Admin", "Front Desk"].includes(r)) &&
+              <RoomTransferBell key={user + property} property={property} />}
             <NotificationBell property={property} />
             <LanguageToggle />
             {user ? <AccountMenu user={user} onSignOut={signOut} /> : null}

@@ -375,6 +375,10 @@ export default function FolioView() {
 
   useEffect(load, [load])
   useEffect(() => {
+    window.addEventListener("kamra:transfer-posted", load)
+    return () => window.removeEventListener("kamra:transfer-posted", load)
+  }, [load])
+  useEffect(() => {
     call<{ name: string; description: string }[]>("kamra.ledger.list_reason_codes", { category: "Adjust" })
       .then(setAdjustCodes).catch(() => {})
   }, [])

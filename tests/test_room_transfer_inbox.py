@@ -1,0 +1,74 @@
+"""Isolated contract tests, no bench or financial writes."""
+import importlib.util
+from pathlib import Path
+import sys
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import Mock, patch
+
+
+class TransferInbox(unittest.TestCase):
+    def setUp(self):
+        def throw(message, exc=ValueError):
+            raise exc(message)
+
+        decorate = lambda *a, **kw: lambda fn: fn
+        self.db = Mock()
+        self.post = Mock()
+        spec = importlib.util.spec_from_file_location("alerts",
+            Path(__file__).parents[1] / "kamra/sarawat_room_alerts.py")
+        self.app = importlib.util.module_from_spec(spec)
+        modules = patch.dict(sys.modules, {
+            "frappe": NS(local=NS(site="official"), db=self.db, whitelist=decorate,
+                         throw=throw, PermissionError=PermissionError),
+            "kamra.authz": NS(require_perm=decorate),
+            "kamra.sarawat_finance_scope": NS(OFFICIAL="official", PROPERTY="hotel"),
+            "kamra.api": NS(add_folio_payment=self.post),
+            "kamra_erpnext_integration.live_room_transfer": NS(_access=lambda:
+                ("desk", "hotel", {"company": "co"}, self.mode)),
+        })
+        modules.start()
+        self.addCleanup(modules.stop)
+        spec.loader.exec_module(self.app)
+        self.mode = "collector"
+        self.row = NS(reviewer="finance", source_folio="F", source_reservation="R",
+                      provider="JIB", amount=50, reference="REF1", reference_key="unique")
+        self.record = NS(status="Posted", payment_entry="PE", source_property="hotel", company="co")
+
+    def test_approved_then_replay(self):
+        self.db.get_value.side_effect = [self.row, None, self.record, self.row, self.record]
+        self.assertEqual(self.app.settle("hotel", "A")["status"], "Posted")
+        self.assertTrue(self.app.settle("hotel", "A")["replay"])
+        self.post.assert_called_once()
+        args = self.post.call_args.kwargs
+        self.assertEqual((args["transfer_provider"], args["reference"], args["amount"],
+                          args["folio"]), ("JIB", "REF1", 50, "F"))
+        self.assertTrue(args["idempotency_key"])
+        filters = self.db.get_value.call_args_list[0].args[1]
+        self.assertEqual(filters, dict(name="A", property="hotel", collector="desk",
+                                       room_payment_kind="Payment", status="Approved"))
+
+    def test_no_confirmation_without_proof(self):
+        self.db.get_value.side_effect = [self.row, None, None]
+        with self.assertRaises(ValueError):
+            self.app.settle("hotel", "A")
+
+    def test_blocked_record(self):
+        self.record.payment_entry = ""
+        self.db.get_value.side_effect = [self.row, self.record]
+        with self.assertRaises(ValueError):
+            self.app.settle("hotel", "A")
+        self.post.assert_not_called()
+
+    def test_access(self):
+        self.assertEqual(self.app.inbox("other")["rows"], [])
+        self.mode = "reviewer"
+        with self.assertRaises(PermissionError):
+            self.app.settle("hotel", "A")
+        self.mode = "collector"
+        self.row.reviewer = "desk"
+        self.db.get_value.side_effect = [None, self.row]
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                self.app.settle("hotel", "A")
+        self.post.assert_not_called()

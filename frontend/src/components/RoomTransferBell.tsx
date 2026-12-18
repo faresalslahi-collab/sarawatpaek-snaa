@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { BellRing, X } from "lucide-react"
+import { call } from "../lib/api"
+import { useCashierAuth } from "../lib/cashierAuth"
+import { serverError } from "../lib/resource"
+import { playAlert } from "../lib/sound"
+
+const labels = { Pending: "بانتظار المراجعة", Approved: "معتمدة", Posted: "تم الترحيل", Rejected: "مرفوضة", Blocked: "تحتاج مراجعة مالية" }
+const providers: Record<string, string> = { JIB: "جيب", KURAIMI: "الكريمي", ONE_CASH: "ون كاش" }
+type Row = {
+  name: string; status: keyof typeof labels; collector: string; provider: string
+  source_folio: string | null; source_reservation: string; reference: string
+  amount: number; currency: string
+}
+type Inbox = { mode: "reviewer" | "collector" | "none"; rows: Row[] }
+const endpoint = "kamra.sarawat_room_alerts."
+const actionable = (data: Inbox) => data.rows.filter(r =>
+  r.status === (data.mode === "reviewer" ? "Pending" : "Approved"))
+
+export default function RoomTransferBell({ property }: { property: string }) {
+  const [data, setData] = useState<Inbox>({ mode: "none", rows: [] })
+  const [open, setOpen] = useState(false)
+  const [confirm, setConfirm] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState("")
+  const [error, setError] = useState("")
+  const [stale, setStale] = useState(false)
+  const { ensureUnlocked } = useCashierAuth()
+  const prior = useRef(new Set<string>())
+  const posted = useRef(new Set<string>())
+  const version = useRef(0)
+  const submitting = useRef(false)
+
+  const refresh = useCallback(async () => {
+    if (document.hidden || submitting.current) return
+    const id = ++version.current
+    try {
+      const result = await call<Inbox>(endpoint + "inbox", { property })
+      if (id !== version.current) return
+      for (const r of result.rows) {
+        if (posted.current.has(r.name)) r.status = "Posted"
+        if (r.status === "Posted") posted.current.add(r.name)
+      }
+      const pending = actionable(result)
+      if (pending.some(r => !prior.current.has(r.name))) {
+        setNotice(result.mode === "reviewer" ? "حوالات جديدة بانتظار مراجعتك" : "تم اعتماد حوالة لك. افتح الحوالات لتسجيل السداد.")
+        playAlert("general")
+      }
+      if (!pending.length) setNotice("")
+      prior.current = new Set(pending.map(r => r.name))
+      setData(result)
+      setStale(false)
+    } catch {
+      if (id === version.current) setStale(true)
+    }
+  }, [property])
+
+  useEffect(() => {
+    void refresh()
+    const timer = window.setInterval(refresh, 20000)
+    window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", refresh)
+    return () => {
+      version.current++
+      clearInterval(timer)
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", refresh)
+    }
+  }, [refresh])
+  useEffect(() => {
+    const timer = window.setTimeout(() => setNotice(""), 10000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  async function settle(row: Row) {
+    if (submitting.current || stale || confirm !== row.name || row.status !== "Approved"
+        || posted.current.has(row.name) || data.mode !== "collector") return
+    submitting.current = true
+    version.current++
+    setBusy(true)
+    setError("")
+    try {
+      await ensureUnlocked()
+      const res = await call<{status: string}>(endpoint + "settle", {property, review_name: row.name})
+      if (res.status !== "Posted") throw new Error("تعذر تأكيد الترحيل")
+      posted.current.add(row.name)
+      setData(d => ({ ...d, rows: d.rows.map(r => r.name === row.name ? {...r, status: "Posted"} : r) }))
+      window.dispatchEvent(new Event("kamra:transfer-posted"))
+    } catch (e) {
+      setStale(true)
+      setError("تحقق من حالة الحوالة قبل أي محاولة أخرى. " + serverError(e))
+    } finally {
+      setConfirm("")
+      submitting.current = false
+      setBusy(false)
+      void refresh()
+    }
+  }
+
+  if (data.mode === "none" && !stale) return null
+  const count = actionable(data).length
+  const reviewer = data.mode === "reviewer"
+  const show = () => { setOpen(true); setNotice(""); void refresh() }
+  const close = () => { if (!busy) { setConfirm(""); setOpen(false) } }
+  const primary = "rounded-lg bg-emerald-800 px-4 py-2 text-white disabled:bg-zinc-200 disabled:text-zinc-600"
+  return <>
+    <button className="relative grid size-9 place-items-center rounded-lg hover:bg-zinc-100"
+      onClick={show} title="حوالات الاستقبال" aria-label={"حوالات الاستقبال " + count}>
+      <BellRing className="size-5 text-emerald-800" />
+      {(stale || count > 0) && <span className="absolute -top-1 end-0 rounded-full bg-red-700 px-1 text-xs text-white">{stale ? "!" : count}</span>}
+    </button>
+    {createPortal(<div dir="rtl">
+      {notice && !open && <button role="status" onClick={show}
+        className="fixed top-16 end-4 z-40 max-w-xs rounded-xl bg-emerald-900 p-4 text-white shadow-lg">{notice}</button>}
+      {open && <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/30 px-3 pt-14" onClick={close}>
+        <section role="dialog" aria-label="حوالات الاستقبال" onClick={e => e.stopPropagation()}
+          className="max-h-[85dvh] w-full max-w-lg overflow-auto rounded-xl bg-white p-4 text-sm text-zinc-900 shadow-xl">
+          <div className="mb-3 flex items-center gap-3">
+            <strong className="grow">{reviewer ? "حوالات بانتظار مراجعتك" : "حوالات الاستقبال"}</strong>
+            <button disabled={busy} onClick={() => void refresh()}>تحديث</button>
+            <button aria-label="إغلاق" disabled={busy} onClick={close}><X className="size-5" /></button>
+          </div>
+          {stale && <p role="alert">تعذر تحديث الحوالات. تحقق من الاتصال واضغط تحديث.</p>}
+          {error && <p role="alert" className="text-red-800">{error}</p>}
+          {reviewer && <a className="mb-3 block text-emerald-800 underline" target="_blank" rel="noopener noreferrer"
+            href="/desk/kamra-erpnext-integration/sarawat-room-transfer">فتح المراجعة المالية للاعتماد أو الرفض</a>}
+          {!stale && !data.rows.length && <p>لا توجد حوالات لعرضها حاليًا.</p>}
+          {data.rows.map(r => <article key={r.name} className="space-y-2 border-t py-4 break-words">
+            <div className="flex flex-wrap justify-between gap-2"><strong>{providers[r.provider] || r.provider} · {Number(r.amount).toLocaleString("en-US")} {r.currency}</strong>
+              <span>{labels[r.status]}</span></div>
+            <p>رقم العملية <bdi>{r.reference}</bdi></p>
+            <p>الحجز <bdi>{r.source_reservation}</bdi> · حساب النزيل <bdi>{r.source_folio || "—"}</bdi></p>
+            {reviewer && <p>الموظف <bdi>{r.collector}</bdi></p>}
+            {!reviewer && r.status === "Posted" && <button disabled className={primary}>تم تسجيل السداد وترحيله</button>}
+            {!reviewer && r.status === "Approved" && (confirm === r.name ?
+              <div className="space-y-2">
+                <p>تأكيد تسجيل الحوالة أعلاه على حساب النزيل؟ لا تستلم المبلغ مرة أخرى.</p>
+                <button disabled={busy || stale} className={primary} onClick={() => void settle(r)}>{busy ? "جارٍ التحقق…" : "تأكيد الترحيل"}</button>
+                <button disabled={busy} className="mx-4" onClick={() => setConfirm("")}>إلغاء</button>
+              </div> :
+              <button className={primary} disabled={busy || stale || !r.source_folio}
+                onClick={() => { setError(""); setConfirm(r.name) }}>تسجيل السداد المعتمد</button>)}
+          </article>)}
+        </section>
+      </div>}
+    </div>, document.body)}
+  </>
+}
