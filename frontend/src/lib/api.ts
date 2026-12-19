@@ -476,6 +476,7 @@ export interface CalendarData {
 export type MajlisBookingSlot = { from: string; to: string }
 
 export interface BookingOptions {
+  walk_in_business_date?: string
   walk_in_providers?: string[]
   majlis_booking_slots?: Record<string, MajlisBookingSlot>
   receptionist_discount_policy?: ReceptionDiscountPolicy | null

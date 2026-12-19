@@ -7,6 +7,7 @@ surface serves the React console today and the MCP layer next.
 import json
 import math
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 import frappe
 from frappe import _
@@ -5642,6 +5643,20 @@ def check_in(reservation: str, room: str | None = None,
 	return out
 
 
+# Only the server-selected walk-in day may cross the calendar midnight
+# boundary. A caller-supplied source on create_booking is not sufficient.
+_walk_in_scope = ContextVar("kamra_walk_in_scope", default=None)
+
+
+def _ready_today(property, arrival):
+	if getdate(arrival) <= getdate(nowdate()):
+		return True
+	from kamra.sarawat_finance_scope import OFFICIAL, independent_finance
+	from kamra.business_date import get_business_date
+	return (frappe.local.site == OFFICIAL and independent_finance(property)
+	        and getdate(arrival) == getdate(get_business_date(property)))
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Reservation", "handle_stays")
 def walk_in(property: str, room_type: str, room: str, check_out_date: str,
@@ -5670,7 +5685,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             over_capacity_guests: int = 0,
             over_capacity_charge: float = 0,
             pets: int = 0,
-            levy_exempt: int = 0, reception_discount_amount=None, transfer_provider: str | None = None):
+            levy_exempt: int = 0, reception_discount_amount=None, transfer_provider: str | None = None,
+            expected_business_date: str | None = None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -5683,9 +5699,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	It is the same writers chained (create_booking → check_in →
 	add_folio_payment), inside one request, so it is all-or-nothing: a
 	refused PIN or a room that just sold rolls the booking back too.
-	Arrival is always today (calendar, like every new booking - a lagging
-	night audit must not turn walk-ins away); a future stay is a normal
-	booking, not a walk-in.
+	Official Sarawat walk-ins arrive on the open business day. Other
+	properties continue to use the current calendar date.
 
 	An OTA guest who books and arrives the same day is a walk-in booked
 	via that site: booked_via / ota_ref / ota_total / ota_commission_pct
@@ -5716,6 +5731,12 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	validate_id_type(property, id_type)
 
 	check_in_date = nowdate()
+	if official:
+		# Re-read under lock so a rollover cannot change the day mid-request.
+		check_in_date = str(frappe.db.get_value(
+			"Property", property, "business_date", for_update=True) or check_in_date)
+		if (expected_business_date or nowdate()) != check_in_date:
+			frappe.throw("تغير يوم العمل. أعد فتح الحجز المباشر وراجع التواريخ قبل المتابعة.")
 	# a same-day check-out is a day-use walk-in (hourly), never the past
 	if str(check_out_date) < check_in_date:
 		frappe.throw(_("Check-out must be today (day use) or later ({0}).")
@@ -5735,25 +5756,29 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		require_cashier_pin(property, pin)
 		require_open_session(property)
 
-	booked = create_booking(
-		property=property, room_type=room_type,
-		check_in_date=check_in_date, check_out_date=check_out_date,
-		guest_name=guest_name, phone=phone, guest=guest,
-		adults=adults, children=children, meal_plan=meal_plan,
-		rate_plan=rate_plan,
-		voucher_code=voucher_code, company=company,
-		booking_type="Corporate" if company else "Individual",
-		source="Walk-in", room=room, assign_room=0,
-		idempotency_key=idempotency_key,
-		check_in_time=check_in_time, check_out_time=check_out_time,
-		blacklist_override_reason=blacklist_override_reason,
-		credit_override_reason=credit_override_reason,
-		booked_via=booked_via, ota_ref=ota_ref, ota_total=ota_total,
-		ota_commission_pct=ota_commission_pct, night_prices=night_prices,
-		over_capacity_reason=over_capacity_reason,
-		over_capacity_guests=over_capacity_guests,
-		over_capacity_charge=over_capacity_charge, pets=pets,
-		levy_exempt=levy_exempt, reception_discount_amount=reception_discount_amount)
+	token = _walk_in_scope.set((property, check_in_date, room) if official else None)
+	try:
+		booked = create_booking(
+			property=property, room_type=room_type,
+			check_in_date=check_in_date, check_out_date=check_out_date,
+			guest_name=guest_name, phone=phone, guest=guest,
+			adults=adults, children=children, meal_plan=meal_plan,
+			rate_plan=rate_plan,
+			voucher_code=voucher_code, company=company,
+			booking_type="Corporate" if company else "Individual",
+			source="Walk-in", room=room, assign_room=0,
+			idempotency_key=idempotency_key,
+			check_in_time=check_in_time, check_out_time=check_out_time,
+			blacklist_override_reason=blacklist_override_reason,
+			credit_override_reason=credit_override_reason,
+			booked_via=booked_via, ota_ref=ota_ref, ota_total=ota_total,
+			ota_commission_pct=ota_commission_pct, night_prices=night_prices,
+			over_capacity_reason=over_capacity_reason,
+			over_capacity_guests=over_capacity_guests,
+			over_capacity_charge=over_capacity_charge, pets=pets,
+			levy_exempt=levy_exempt, reception_discount_amount=reception_discount_amount)
+	finally:
+		_walk_in_scope.reset(token)
 	reservation = booked["reservation"]
 	folio_filter = {"reservation": reservation, "folio_type": "Guest"}
 
@@ -8315,6 +8340,8 @@ def booking_options(property: str):
 	transfer_options = {}
 	if frappe.local.site == OFFICIAL and independent_finance(property):
 		from kamra_erpnext_integration.live_room_transfer import enabled_providers
+		from kamra.business_date import get_business_date
+		transfer_options["walk_in_business_date"] = str(get_business_date(property))
 		transfer_options["walk_in_providers"] = enabled_providers(property)
 	return {
 		**transfer_options,
@@ -9199,6 +9226,8 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 		try:
 			if gate_credit:
 				frappe.db.savepoint("kamra_credit_gate")
+			if _walk_in_scope.get() == (property, str(check_in_date), room):
+				doc.flags.allow_past_check_in = True
 			doc.insert(ignore_permissions=False)
 			if gate_credit:
 				from kamra.credit import enforce_company_credit
@@ -9772,7 +9801,7 @@ def available_rooms(property: str, room_type: str, check_in_date: str,
 	if rooms is None:
 		rooms = _available_rooms_raw(property, room_type, check_in_date,
 		                             check_out_date)
-	if int(ready_now or 0) and getdate(check_in_date) <= getdate(nowdate()):
+	if int(ready_now or 0) and _ready_today(property, check_in_date):
 		occupied = in_house_rooms(property)
 		rooms = [r for r in (rooms or []) if r["name"] not in occupied]
 	hold = _block_hold(property, room_type, check_in_date, check_out_date,

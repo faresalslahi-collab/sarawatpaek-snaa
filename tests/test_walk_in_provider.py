@@ -1,5 +1,6 @@
 """Exercise the walk-in writer without a live booking, till or payment."""
 import ast
+from contextvars import ContextVar
 import sys
 import unittest
 from pathlib import Path
@@ -16,8 +17,9 @@ class WalkInTest(unittest.TestCase):
         self.review = Mock(return_value={"status": "Pending", "name": "X"})
         self.book = Mock(return_value={"reservation": "R"})
         db = Mock()
-        db.get_value.return_value = NS(property="P", room_type="D")
-        env = dict(frappe=NS(db=db, get_doc=Mock(), local=NS(site="official"),
+        db.get_value.side_effect = lambda dt, *a, **kw: (
+            "2026-01-01" if dt == "Property" else NS(property="P", room_type="D"))
+        env = dict(_walk_in_scope=ContextVar("day", default=None), frappe=NS(db=db, get_doc=Mock(), local=NS(site="official"),
                             throw=Mock(side_effect=ValueError)), cint=int, nowdate=lambda: "2026-01-01",
                    create_booking=self.book, record_advance=self.advance, _=str)
         self.enterContext(patch.dict(sys.modules, {

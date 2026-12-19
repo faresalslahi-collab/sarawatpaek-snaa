@@ -165,7 +165,7 @@ export function BookingDialog(props: {
       setError(t("Booked, but the other guests' names were not saved: {v0}", { v0: shortErr(e) }))
     }
   }
-  const [form, setForm] = useState({
+  const [draftForm, setForm] = useState({
     guest_name: props.initial.guest_name ?? "",
     phone: props.initial.phone ?? "",
     room_type: props.initial.room_type ?? "",
@@ -191,6 +191,14 @@ export function BookingDialog(props: {
     booker_relation: "",
     contact_preference: "Booker",
   })
+  const [walkIn, setWalkIn] = useState(!!props.initial.walkIn)
+  // Keep the normal reservation draft intact. Wait for the property's open
+  // day before requesting walk-in inventory or prices on the official site.
+  const businessWalkIn = walkIn && officialSite
+  const form = businessWalkIn
+    ? { ...draftForm, check_in_date: options?.walk_in_business_date ?? "" }
+    : draftForm
+
   const [onBehalf, setOnBehalf] = useState(false)
   // explicit opt-in to promotional WhatsApp; never ticked by default
   const [offers, setOffers] = useState(false)
@@ -308,12 +316,11 @@ export function BookingDialog(props: {
   }, [form.company, creditAmount])
 
   // Walk-in: book + ID + room + payment + check-in on this one screen
-  // (issue #97). Arrival is always today, one room, no waitlist.
+  // (issue #97). One room, no waitlist.
   const navigate = useNavigate()
   // ID documents and ways to pay come from the property's country pack
   const loc = useLocale()
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
-  const [walkIn, setWalkIn] = useState(!!props.initial.walkIn)
   // Overnight stay: the arrival and departure time. They default to the
   // property's standard check-in / check-out time until the desk changes them,
   // and are kept on the reservation as planned times (display only, never price).
@@ -363,9 +370,10 @@ export function BookingDialog(props: {
 
   function toggleWalkIn(on: boolean) {
     setWalkIn(on)
+    setOutDraft(null)
     setError(null)
     if (on) {
-      setForm((f) => ({ ...f, check_in_date: todayLocal() }))
+      if (!officialSite) setForm((f) => ({ ...f, check_in_date: todayLocal() }))
       setMoreRooms([])
       setGroupName("")
       setAddonQty({})
@@ -444,7 +452,7 @@ export function BookingDialog(props: {
 
   // a new booking cannot start in the past - the input's `min` is advisory
   // only (typed and pasted values bypass it), so gate the submit too
-  const pastCheckIn = !!form.check_in_date && form.check_in_date < todayLocal()
+  const pastCheckIn = !businessWalkIn && !!form.check_in_date && form.check_in_date < todayLocal()
 
   // a date typed key by key is empty, or a year like 0002, until the year is
   // complete: leave check-out empty and hold quotes and submit until then
@@ -887,13 +895,14 @@ export function BookingDialog(props: {
   )
 
   async function submitWalkIn() {
-    if (!options || hasInvalidDiscount || invalidTransfer) return
+    if (!options || badDate || hasInvalidDiscount || invalidTransfer) return
     setBusy(true)
     setError(null)
     try {
       const amount = Number(walk.pay_amount) || 0
       if (amount > 0 && pinStatus?.required) await ensureUnlocked()
       const res = await call<WalkInResult>("kamra.api.walk_in", {
+        ...(businessWalkIn ? { expected_business_date: form.check_in_date } : {}),
         property: getCurrentProperty(),
         room_type: form.room_type,
         room: walk.room,
@@ -1623,10 +1632,10 @@ export function BookingDialog(props: {
                     <input
                       type="date"
                       className={inputCls + (walkIn ? " bg-zinc-50 text-zinc-500" : "")}
-                      min={todayLocal()}
+                      min={businessWalkIn ? form.check_in_date : todayLocal()}
                       value={form.check_in_date}
                       readOnly={walkIn}
-                      title={(walkIn ? t("A walk-in arrives today") : undefined)}
+                      title={businessWalkIn ? "تاريخ الوصول يطابق يوم العمل المفتوح" : walkIn ? t("A walk-in arrives today") : undefined}
                       onChange={(e) => {
                         setOutDraft(null)
                         set("check_in_date", e.target.value)
