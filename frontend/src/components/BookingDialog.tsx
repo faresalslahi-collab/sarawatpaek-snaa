@@ -2761,10 +2761,10 @@ export function BookingDialog(props: {
                       )}
                     </div>
 
-                    {options?.property && (
+                    {options?.property && (!businessWalkIn || advanceNow > 0) && (
                       <p className="pt-1 text-xs leading-relaxed text-zinc-500">
-                        {cancelText}
-                        {(options.property.no_show_charge || "None") !== "None" &&
+                        {!businessWalkIn && cancelText}
+                        {!businessWalkIn && (options.property.no_show_charge || "None") !== "None" &&
                           translate(" No-show: {v0} charged.", { v0: String(String(options.property.no_show_charge).toLowerCase()) })}
                         {advanceNow > 0 && advancePercents.size <= 1 &&
                           translate(" Deposit expected now: {v0}{v1} ({v2}%).", { v0: String(cur()), v1: String(inr(advanceNow)), v2: String(advanceRooms[0]?.percent ?? 0) })}
