@@ -808,6 +808,10 @@ def _system_prompt(property: str, settings, lang: str | None = None) -> str:
 
 @frappe.whitelist()
 def assistant_status(property: str):
+	from kamra.sarawat_finance_scope import OFFICIAL
+	if frappe.local.site == OFFICIAL:
+		# The official monitor reports configuration through its own guarded endpoint.
+		return {"enabled": False}
 	from kamra.authz import assert_property_access
 	assert_property_access(property)
 	s = _settings(property)
@@ -919,6 +923,10 @@ def test_connection(property: str, base_url: str | None = None,
 	error text when it fails so Setup is diagnosable."""
 	import time
 
+	from kamra.sarawat_finance_scope import OFFICIAL
+	if frappe.local.site == OFFICIAL:
+		from kamra.sarawat_monitor import _guard
+		_guard(property)
 	s = _settings(property)
 	check_base_url(base_url)
 	saved_base = ((s.base_url if s else None) or "").rstrip("/")

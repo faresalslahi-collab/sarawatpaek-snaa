@@ -9,8 +9,10 @@ def _guard(property):
 	if frappe.local.site != OFFICIAL or property != PROPERTY:
 		frappe.throw("المراقبة غير متاحة لهذا الموقع.", frappe.PermissionError)
 	from kamra_erpnext_integration.live_room_transfer import _access
-	_, prop, _, role = _access()
-	if prop != PROPERTY or role != "reviewer":
+	from kamra.sarawat_room_alerts import is_monitor_owner
+	actor, prop, _, role = _access()
+	if (actor != frappe.session.user or not is_monitor_owner(actor)
+			or prop != PROPERTY or role != "reviewer"):
 		frappe.throw("للمراجع المالي فقط.", frappe.PermissionError)
 
 

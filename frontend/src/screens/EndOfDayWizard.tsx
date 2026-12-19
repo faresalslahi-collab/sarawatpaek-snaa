@@ -17,6 +17,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react"
+import { officialSite } from "../lib/officialWallets"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { call } from "../lib/api"
 import CheckOutDialog from "../components/CheckOutDialog"
@@ -306,7 +307,7 @@ function FixHelp({ check, date }: { check: Check; date: string }) {
           </li>
         ))}
       </ol>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      {!officialSite && <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           className="h-8 px-3 text-xs"
@@ -316,7 +317,7 @@ function FixHelp({ check, date }: { check: Check; date: string }) {
           {t("Ask Kamra Agent to help")}
         </Button>
         <span className="text-xs text-zinc-400">{t("It opens the agent with this check described. You approve what it changes.")}</span>
-      </div>
+      </div>}
       <p className="mt-3 text-xs text-zinc-500">
         <span className="font-medium text-zinc-600">{t("If you override:")}</span> {t(fix.override)}
       </p>

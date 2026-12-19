@@ -77,6 +77,9 @@ def whoami():
 	}
 	if user != "Guest":
 		out["can"] = my_permissions()
+		from kamra.sarawat_room_alerts import is_monitor_owner
+		if is_monitor_owner(user):
+			out["can"]["Sarawat Monitor"] = ["open"]
 		from kamra.sarawat_retail import assigned_erp_counter
 		out["erp_counter"] = assigned_erp_counter(user, out["roles"])
 	return out

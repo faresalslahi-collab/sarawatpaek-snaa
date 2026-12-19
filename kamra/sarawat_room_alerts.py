@@ -18,11 +18,17 @@ def _access(property):
     return actor, cfg["company"], mode
 
 
+def is_monitor_owner(actor):
+    # Pin the existing designated account by its immutable session identifier,
+    # never by display name, browser state, role, or any request parameter.
+    return (frappe.local.site == OFFICIAL and isinstance(actor, str)
+            and hashlib.sha256(actor.encode()).hexdigest() ==
+            "34028b70af184c5a799b77f33680c768e8e30f15e02de12a54192211c1f94c45")
+
+
 def _preview_key(actor, mode):
-    # Only the designated reviewer can rehearse both views on their own account.
-    digest = hashlib.sha256(actor.encode()).hexdigest()
-    if mode == "reviewer" and digest == "34028b70af184c5a799b77f33680c768e8e30f15e02de12a54192211c1f94c45":
-        return "kamra:jib-alert-preview:" + digest
+    if mode == "reviewer" and is_monitor_owner(actor):
+        return "kamra:jib-alert-preview:" + hashlib.sha256(actor.encode()).hexdigest()
     return None
 
 
@@ -113,30 +119,28 @@ def jib_preview(property: str, action: str, token: str = ""):
 @frappe.whitelist(methods=["POST"])
 def inbox(property: str):
     try:
-        actor, company, mode = _access(property)
+        actor, _, mode = _access(property)
     except frappe.PermissionError:
         return {"mode": "none", "rows": []}
-    # Keep every actionable item ahead of the recent history, even on busy days.
+    if mode == "reviewer" and not is_monitor_owner(actor) and "Front Desk" in frappe.get_roles(actor):
+        mode = "collector"
     rows = frappe.db.sql("""
         SELECT r.name, r.source_reservation, r.source_folio, r.provider, r.reference,
                r.amount, r.currency, r.collector,
-               CASE WHEN p.name IS NULL THEN r.status
-                    WHEN p.status='Posted' AND p.payment_entry <> ''
-                         AND p.source_property=r.property AND p.company=%(company)s
-                    THEN 'Posted' ELSE 'Blocked' END AS status
+               r.status
         FROM `tabKamra Transfer Review` r
         LEFT JOIN `tabKamra Posting Record` p ON p.transfer_key=r.reference_key
         WHERE r.property=%(property)s AND r.room_payment_kind='Payment'
           AND r.source_reservation <> ''
           AND ((%(mode)s='reviewer' AND r.collector<>%(actor)s
                 AND r.status='Pending' AND p.name IS NULL)
-               OR (%(mode)s='collector' AND r.collector=%(actor)s))
-        ORDER BY (r.status IN ('Approved','Pending') AND p.name IS NULL) DESC,
-                 r.modified DESC, r.name DESC
-    """, dict(property=property, actor=actor, company=company, mode=mode), as_dict=True)
-    active = [r for r in rows if r.status in ("Pending", "Approved")]
-    history = [r for r in rows if r.status not in ("Pending", "Approved")]
-    result = {"mode": mode, "rows": active + history[:30]}
+               OR (%(mode)s='collector' AND r.collector=%(actor)s
+                   AND r.status='Approved' AND p.name IS NULL))
+        ORDER BY r.modified DESC, r.name DESC
+    """, dict(property=property, actor=actor, mode=mode), as_dict=True)
+    if mode == "collector":
+        rows = [r for r in rows if r.status == "Approved" and r.collector == actor]
+    result = {"mode": mode, "rows": rows}
     key = _preview_key(actor, mode)
     if key:
         result["preview"] = frappe.cache.get_value(key) or {"stage": "idle", "token": ""}

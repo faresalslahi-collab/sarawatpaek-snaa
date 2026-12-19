@@ -56,3 +56,23 @@ class MonitorTests(unittest.TestCase):
 				with self.assertRaises(PermissionError):
 					self.env[name]("hotel", [])
 				self.env["_settings"].assert_not_called()
+
+	def test_owner_required_for_data_and_chat_even_with_reviewer_role(self):
+		session = self.env["frappe"].session = SimpleNamespace(user="owner")
+		access = Mock(return_value=("owner", "hotel", {}, "reviewer"))
+		self.env["_provider"] = Mock()
+		with patch.dict("sys.modules", {
+			"kamra_erpnext_integration.live_room_transfer": SimpleNamespace(_access=access),
+			"kamra.sarawat_room_alerts": SimpleNamespace(is_monitor_owner=lambda actor: actor=="owner")
+		}):
+			self.env["_guard"]("hotel")
+			for actor, role, user in [("AYMEN","collector","AYMEN"), ("desk","reviewer","desk"),
+					("owner","reviewer","AYMEN"), ("owner","collector","owner"),
+					("Administrator","reviewer","Administrator")]:
+				session.user = user
+				access.return_value = actor, "hotel", {}, role
+				with self.assertRaises(PermissionError):
+					self.env["overview"]("hotel")
+				with self.assertRaises(PermissionError):
+					self.env["question"]("hotel", "test")
+			self.env["_provider"].assert_not_called()

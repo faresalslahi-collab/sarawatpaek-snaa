@@ -9,6 +9,7 @@ import {
 } from "react"
 import { useNavigate } from "react-router-dom"
 
+import { officialSite } from "./officialWallets"
 import { isNetworkError, logout, whoami } from "./api"
 import { hasPerm, type Can } from "./can"
 import type { ERPDirectCounter } from "./sarawatRetail"
@@ -92,6 +93,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     refresh()
   }, [refresh])
+
+  // Another tab can change the signed-in account on a shared desk.
+  useEffect(() => {
+    if (!officialSite || status !== "authed") return
+    const sync = () => { if (!document.hidden) void refresh() }
+    document.addEventListener("visibilitychange", sync)
+    return () => document.removeEventListener("visibilitychange", sync)
+  }, [refresh, status])
 
   // A stale/expired session surfaces as a 401/403 on some background call. The
   // api layer emits this event; we re-check and, if the session is really gone,

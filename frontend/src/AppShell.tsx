@@ -52,6 +52,7 @@ import { useKiosk } from "./lib/kiosk"
 import { getSiteInfo, versionLabel } from "./lib/siteInfo"
 import AlertSettings from "./components/AlertSettings"
 import NotificationHost from "./components/NotificationHost"
+import { officialSite } from "./lib/officialWallets"
 import RoomTransferBell from "./components/RoomTransferBell"
 import NotificationBell from "./components/NotificationBell"
 import AdminCashierPinDialog from "./components/AdminCashierPinDialog"
@@ -844,7 +845,7 @@ export default function AppShell() {
         <>
           <CommandPalette />
           <Suspense fallback={null}>
-            <HelpPanel />
+            {!officialSite && <HelpPanel />}
           </Suspense>
         </>
       )}

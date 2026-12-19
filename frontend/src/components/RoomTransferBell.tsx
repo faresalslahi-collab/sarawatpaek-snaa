@@ -43,6 +43,7 @@ export default function RoomTransferBell({ property }: { property: string }) {
     try {
       const result = await call<Inbox>(endpoint + "inbox", { property })
       if (id !== version.current) return
+      if (result.mode === "collector") result.rows = result.rows.filter(r => r.status === "Approved")
       for (const r of result.rows) {
         if (posted.current.has(r.name)) r.status = "Posted"
         if (r.status === "Posted") posted.current.add(r.name)
@@ -66,7 +67,11 @@ export default function RoomTransferBell({ property }: { property: string }) {
       setData(result)
       setStale(false)
     } catch {
-      if (id === version.current) setStale(true)
+      if (id === version.current) {
+        setData({ mode: "none", rows: [] })
+        setNotice("")
+        setStale(true)
+      }
     }
   }, [property])
 

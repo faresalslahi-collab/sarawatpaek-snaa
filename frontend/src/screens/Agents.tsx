@@ -121,6 +121,7 @@ const statusTone: Record<string, "zinc" | "sky" | "amber" | "rose" | "green"> = 
   Expired: "zinc",
 }
 
+import { Navigate } from "react-router-dom"
 import { officialSite } from "../lib/officialWallets"
 import SarawatMonitor from "./SarawatMonitor"
 
@@ -128,6 +129,8 @@ export default function Agents() {
   useUILanguage()
   const property = getCurrentProperty()
   const [panel, setPanel] = useState<"none" | "connect">("none")
+  const { can } = useAuth()
+  if (officialSite && !can?.["Sarawat Monitor"]?.includes("open")) return <Navigate to="/" replace />
   if (officialSite) return <SarawatMonitor key={property} property={property} />
 
   return (

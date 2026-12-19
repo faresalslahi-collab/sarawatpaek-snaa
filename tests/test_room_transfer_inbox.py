@@ -132,3 +132,26 @@ class TransferInbox(unittest.TestCase):
         self.assertEqual(store, {})
         self.assertEqual(self.db.mock_calls, [])
         self.post.assert_not_called()
+
+    def test_collector_approved_only(self):
+        mine = NS(status="Approved", collector="desk")
+        self.db.sql.return_value = [mine, NS(status="Approved", collector="another"),
+            NS(status="Pending", collector="desk"), NS(status="Posted", collector="desk"),
+            NS(status="Rejected", collector="desk")]
+        self.assertEqual(self.app.inbox("hotel")["rows"], [mine])
+        sql, params = self.db.sql.call_args.args
+        self.assertIn("r.collector=%(actor)s", sql)
+        self.assertIn("r.status='Approved' AND p.name IS NULL", sql)
+        self.assertEqual(params["actor"], "desk")
+        self.post.assert_not_called()
+
+    def test_reception_with_extra_roles_does_not_get_global_bell(self):
+        self.mode = "reviewer"
+        self.app.frappe.get_roles = lambda actor: ["Front Desk", "Finance"]
+        self.db.sql.return_value = [NS(status="Pending", collector="other")]
+        result = self.app.inbox("hotel")
+        self.assertEqual((result["mode"], result["rows"]), ("collector", []))
+        self.assertFalse(self.app.is_monitor_owner("AYMEN"))
+        self.assertFalse(self.app.is_monitor_owner("فارس"))
+        self.assertFalse(self.app.is_monitor_owner("Administrator"))
+        self.post.assert_not_called()

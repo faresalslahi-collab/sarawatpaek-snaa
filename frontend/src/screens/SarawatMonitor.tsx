@@ -16,25 +16,38 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const [answer, setAnswer] = useState("")
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
+  const generation = useRef(0)
   const refresh = useCallback(async () => {
     if (lock.current || document.hidden) return
+    const current = generation.current
     lock.current = true
     try {
       const data = await call<Info>("kamra.sarawat_monitor.overview", { property })
+      if (current !== generation.current) return
       setInfo(data)
       setTime(new Date().toLocaleTimeString("ar"))
       setError(false)
     } catch {
+      if (current !== generation.current) return
       setInfo(undefined)
       setAnswer("")
       setError(true)
-    } finally { lock.current = false }
+    } finally { if (current === generation.current) lock.current = false }
   }, [property])
   useEffect(() => {
     void refresh()
     const id = window.setInterval(refresh, 60000)
-    document.addEventListener("visibilitychange", refresh)
-    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", refresh) }
+    const visibility = () => {
+      if (document.hidden) {
+        generation.current++
+        lock.current = false
+        setInfo(undefined)
+        setAnswer("")
+        setMessage("")
+      } else void refresh()
+    }
+    document.addEventListener("visibilitychange", visibility)
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", visibility) }
   }, [refresh])
   const button = "rounded-lg bg-brand-700 px-4 py-2 text-white disabled:opacity-40"
   return <main dir="rtl" className="mx-auto max-w-4xl space-y-5 text-right">
@@ -61,9 +74,13 @@ export default function SarawatMonitor({ property }: { property: string }) {
           <form className="space-y-3" onSubmit={async e => {
             e.preventDefault()
             if (busy || !message.trim()) return
+            const current = generation.current
             setBusy(true); setAnswer("")
-            try { setAnswer(await call<string>("kamra.sarawat_monitor.question", { property, message })) }
-            catch { setAnswer("تعذر الحصول على إجابة. تحقق من صلاحية الدردشة والاتصال بالمزوّد.") }
+            try {
+              const reply = await call<string>("kamra.sarawat_monitor.question", { property, message })
+              if (current === generation.current) setAnswer(reply)
+            }
+            catch { if (current === generation.current) setAnswer("تعذر الحصول على إجابة. تحقق من صلاحية الدردشة والاتصال بالمزوّد.") }
             finally { setBusy(false) }
           }}>
             <p>يُرسل نص السؤال فقط إلى OpenAI وقد تُحتسب تكلفة. تجنب الأسماء والمراجع والمفاتيح. لا تستطيع الدردشة تنفيذ أي عملية.</p>
