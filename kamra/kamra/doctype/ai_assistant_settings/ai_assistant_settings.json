@@ -61,7 +61,8 @@
   {
    "fieldname": "api_key",
    "fieldtype": "Password",
-   "label": "API Key"
+   "label": "API Key",
+   "length": 512
   },
   {
    "fieldname": "sb_prompt",
@@ -90,7 +91,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-08-13 23:20:00.000000",
+ "modified": "2026-12-19 01:57:07.640342",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "AI Assistant Settings",
