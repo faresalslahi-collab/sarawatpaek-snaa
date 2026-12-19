@@ -77,7 +77,7 @@ def _stays(params):
 	""", params, as_dict=True)
 
 
-def _books(params):
+def _books(params, events=None):
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
 	from kamra_erpnext_integration.official_counters import ADMISSION
 	from kamra_erpnext_integration.hall_finance import key
@@ -123,6 +123,8 @@ def _books(params):
 			fields=["name","taxable_amount"]):
 		k = key(COMPANY, PROPERTY, event.name, "invoice")
 		if k in links:
+			if events is not None:
+				events.append(event.name)
 			values["hall"] += _money(event.taxable_amount)
 			sources[k] = ("hall", _money(event.taxable_amount))
 	values["tickets"] = _money(frappe.db.sql("""
@@ -161,6 +163,10 @@ def _books(params):
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def daily(property: str, day: str | None = None):
+	return _report(property, day, True)
+
+
+def _report(property, day, detail):
 	_guard(property)
 	if (frappe.local.site != OFFICIAL or frappe.conf.get("kamra_finance_company") != COMPANY
 			or frappe.db.get_value("Company", COMPANY, "default_currency") != "YER"):
@@ -178,14 +184,17 @@ def daily(property: str, day: str | None = None):
 	from kamra.settings import get_setting
 	from kamra.sarawat_close import holds
 	from kamra.sarawat_monitor import _summary
-	books = _books(params)
+	from kamra.sarawat_activity import activity
+	events = []
+	books = _books(params, events)
 	issues = holds(rows, books, _summary(property)["counts"]) if not day else []
-	return dict(holds=issues, occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
+	return dict(activity=activity(params, books, events) if detail else None,
+		holds=issues, occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
 		books=books, auto=bool(int(get_setting(PROPERTY,"night_audit_auto") or 0)))
 
 
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def alerts(property: str):
-	report = daily(property)
+	report = _report(property, None, False)
 	return {"day": report["day"], "holds": report["holds"]}
