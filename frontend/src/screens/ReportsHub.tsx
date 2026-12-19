@@ -17,8 +17,7 @@ import {
 } from "lucide-react"
 
 import { useAuth } from "../lib/auth"
-import { visibleApps } from "../lib/apps"
-import { hasPerm } from "../lib/can"
+import { itemVisible, visibleApps } from "../lib/apps"
 import type { ShellContext } from "../AppShell"
 import { sarawatHallRental } from "../lib/sarawatRetail"
 import { useT } from "../lib/i18n"
@@ -103,8 +102,7 @@ export default function ReportsHub() {
     ...s,
     items: s.items.filter(
       (r) => (!r.app || apps.has(r.app)) &&
-        (r.perm ? hasPerm(can, roles, r.perm[0], r.perm[1], r.roles)
-          : !r.roles || r.roles.some((x) => roles.includes(x))),
+        itemVisible(r, roles, can),
     ),
   })).filter((s) => s.items.length)
 
