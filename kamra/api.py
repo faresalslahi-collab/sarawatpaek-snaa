@@ -80,6 +80,11 @@ def whoami():
 		from kamra.sarawat_room_alerts import is_monitor_owner
 		if is_monitor_owner(user):
 			out["can"]["Sarawat Monitor"] = ["open"]
+		else:
+			from kamra.sarawat_close import protected
+			if protected():
+				out["can"]["Night Audit Run"] = [p for p in out["can"].get("Night Audit Run", [])
+					if p not in ("run_audit", "recover_date")]
 		from kamra.sarawat_retail import assigned_erp_counter
 		out["erp_counter"] = assigned_erp_counter(user, out["roles"])
 	return out
@@ -4370,18 +4375,22 @@ def _invoice_guest(res) -> dict:
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 @require_perm("Night Audit Run", "run_audit")
 def run_night_audit(property: str, business_date: str | None = None,
-                    acknowledge=None, note: str | None = None):
+                    acknowledge=None, note: str | None = None, approve_day: str | None = None):
 	"""Close the current business date. Refused while a blocking pre-check
 	(kamra.night_audit.night_audit_precheck) has items, unless each is
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
-	# Night audit is a front-desk / night-auditor ritual, not admin-only.
+	from kamra.sarawat_close import authorize
+	authorize(property, business_date, approve_day)
 	from kamra.folio import run_night_audit as _run
 	from kamra.night_audit import record_run
-	return record_run(property, "Manual", lambda: _run(
-		property, business_date, acknowledge=acknowledge, note=note, mode="manual"))
+	try:
+		return record_run(property, "Manual", lambda: _run(
+			property, business_date, acknowledge=acknowledge, note=note, mode="manual"))
+	finally:
+		frappe.flags.pop("sarawat_approval", None)
 
 
 @frappe.whitelist()

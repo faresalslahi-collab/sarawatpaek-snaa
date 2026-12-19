@@ -557,6 +557,10 @@ def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_h
 	doc = frappe.get_doc("Cashier Session", session)
 	if doc.status != "Open":
 		frappe.throw("This session is already closed.")
+	from kamra.sarawat_close import protected
+	if protected() and doc.user != frappe.session.user:
+		from kamra.sarawat_close import owner_only
+		owner_only()
 	if doc.user != frappe.session.user and not (
 			set(frappe.get_roles()) & {"Hotel Admin", "System Manager",
 			                           "Administrator", "Finance",
@@ -585,7 +589,7 @@ def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_h
 	doc.closed_by = frappe.session.user
 	doc.close_notes = (notes or "").strip()[:500] or None
 	tol = float(get_setting(doc.property, "till_variance_tolerance") or 0)
-	if tol > 0 and abs(doc.variance) > tol:
+	if (tol > 0 and abs(doc.variance) > tol) or (protected() and round(doc.variance, 2)):
 		# never block a cash count; flag it for a manager instead
 		doc.variance_status = "Needs Review"
 	doc.save(ignore_permissions=True)
@@ -1055,7 +1059,7 @@ def shift_report(property: str, business_date: str | None = None,
 		fields=["name", "cashier", "user", "status", "opening_float",
 		        "system_cash", "system_card", "system_upi", "system_other",
 		        "paid_outs", "drops", "petty_cash", "expected_cash",
-		        "counted_cash", "variance", "opened_at", "closed_at"],
+		        "counted_cash", "variance", "variance_status", "opened_at", "closed_at"],
 		order_by="opened_at asc",
 	)
 	for s in sessions:
@@ -1388,6 +1392,8 @@ def bank_deposit(cash_office: str, amount: float, notes: str | None = None,
 @require_perm("Cashier Session", "manage_cash_office")
 def approve_variance(session: str, note: str | None = None):
 	"""A manager signs off a till that closed over or short."""
+	from kamra.sarawat_close import owner_only
+	owner_only()
 	doc = frappe.get_doc("Cashier Session", session)
 	from kamra.authz import assert_property_access
 	assert_property_access(doc.property)

@@ -5,7 +5,7 @@ import { call } from "../lib/api"
 const labels = {
   pending: "حوالات بانتظار المراجعة",
   approved: "حوالات معتمدة بلا ترحيل مؤكد",
-  variance: "ورديات مغلقة بفروقات",
+  variance: "فروقات صندوق بانتظار المعالجة",
   tickets: "ورديات بإجمالي تذاكر غير مطابق",
 }
 type Info = { date: string; configured: boolean; counts: Record<keyof typeof labels | "open", number> }

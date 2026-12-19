@@ -1,3 +1,8 @@
+import { officialSite } from "./lib/officialWallets"
+function OwnerAudit({ children }: { children: React.ReactElement }) {
+  const { can } = useAuth()
+  return officialSite && !can?.["Sarawat Monitor"]?.includes("open") ? <Navigate to="/" replace /> : children
+}
 import { CounterSale } from "./components/CounterSale"
 import { lazy, Suspense, useEffect } from "react"
 import {
@@ -308,9 +313,9 @@ export default function App() {
             element={<ConfiguredScreen config="experiencesConfig" />}
           />
           <Route path="billing" element={<Billing />} />
-          <Route path="end-of-day" element={<EndOfDay />} />
-          <Route path="end-of-day/pack/:audit" element={<AuditPack />} />
-          <Route path="end-of-day/:property" element={<EndOfDayWizard />} />
+          <Route path="end-of-day" element={<OwnerAudit><EndOfDay /></OwnerAudit>} />
+          <Route path="end-of-day/pack/:audit" element={<OwnerAudit><AuditPack /></OwnerAudit>} />
+          <Route path="end-of-day/:property" element={<OwnerAudit><EndOfDayWizard /></OwnerAudit>} />
           <Route path="night-audit" element={<Navigate to="/end-of-day" replace />} />
           <Route path="billing/:name" element={<FolioView />} />
           <Route path="cashier" element={<CashierTill />} />

@@ -43,6 +43,8 @@ def ensure_business_date(property: str) -> str:
 
 def advance_business_date(property: str, from_date: str | None = None) -> str:
 	"""Roll the business date forward by one day after a successful night audit."""
+	from kamra.sarawat_close import require_approval
+	require_approval(property, from_date)
 	current = from_date or get_business_date(property)
 	nxt = add_days(current, 1)
 	frappe.db.set_value("Property", property, "business_date", nxt,

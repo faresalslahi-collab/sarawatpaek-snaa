@@ -53,6 +53,7 @@ import { getSiteInfo, versionLabel } from "./lib/siteInfo"
 import AlertSettings from "./components/AlertSettings"
 import NotificationHost from "./components/NotificationHost"
 import { officialSite } from "./lib/officialWallets"
+import OwnerAuditAlert from "./components/OwnerAuditAlert"
 import RoomTransferBell from "./components/RoomTransferBell"
 import NotificationBell from "./components/NotificationBell"
 import AdminCashierPinDialog from "./components/AdminCashierPinDialog"
@@ -797,6 +798,7 @@ export default function AppShell() {
             {user && window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" &&
               property === "فندق ومنتجع السروات بارك" && roles.some(r => ["Finance", "Hotel Admin", "Front Desk"].includes(r)) &&
               <RoomTransferBell key={user + property} property={property} />}
+            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && location.pathname !== "/assistant" && <OwnerAuditAlert key={property} property={property} />}
             <NotificationBell property={property} />
             <LanguageToggle />
             {user ? <AccountMenu user={user} onSignOut={signOut} /> : null}

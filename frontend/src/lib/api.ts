@@ -317,6 +317,7 @@ export async function call<T = unknown>(
     if (store) offline.saveRead(store, cookieUser(), method, params, data.message, Date.now())
     return data.message
   } catch (e) {
+    if (method === "kamra.api.run_night_audit" || method.startsWith("kamra.sarawat_daily.")) throw e
     // an outage (#228): the last copy of a read-only screen, or a safe
     // write kept to send when the server is back. Everything else fails.
     const store = offlineStore()

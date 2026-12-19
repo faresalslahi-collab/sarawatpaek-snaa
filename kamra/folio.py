@@ -2164,6 +2164,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 	  as exceptions.
 
 	Every run saves its audit pack (night_audit.build_pack) on the record."""
+	from kamra.sarawat_close import require_approval
+	require_approval(property, business_date, mode)
 	# In non-request contexts (the 3 AM scheduler, bench console) frappe.local.lang
 	# is unset, which makes Frappe's number/currency formatting raise
 	# UnboundLocalError. Default it so the audit runs everywhere.

@@ -470,11 +470,14 @@ export default function EndOfDayWizard() {
   }
 
   async function runAudit() {
+    if (!state || busy) return
+    const day = state.business_date
+    if (officialSite && window.prompt(`فارس، لتأكيد إقفال يوم ${day} وترحيل رسوم الليلة وفتح اليوم التالي، اكتب التاريخ كما يظهر بعد مراجعة التقرير. للإبقاء على اليوم مفتوحًا اختر إلغاء.`) !== day) return
     setBusy("run")
     setErr(null)
     try {
       await eodProgress(property, { notes })
-      const out = await runNightAudit(property)
+      const out = await runNightAudit(property, officialSite ? day : undefined)
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
         setParams({ audit: out.audit })
@@ -871,7 +874,7 @@ export default function EndOfDayWizard() {
           {!state.ran && (
             <Button disabled={!!busy || !canClose} onClick={runAudit}>
               {busy === "run" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
-              {busy === "run" ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
+              {busy === "run" ? t("Posting…") : officialSite ? "اعتماد وإقفال اليوم" : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom"
 import { useEffect, useState } from "react"
 import { call } from "../lib/api"
 
@@ -6,7 +7,7 @@ const statuses = { equal: "متطابق", review: "يحتاج مراجعة", emp
 type Group = { amount: number; ledger: number | null; delta: number | null; state: keyof typeof statuses; unlinked: number | null }
 type Amounts = { received: number; refund: number; discount: number; allowance: number; due: number; credit: number }
 type Stay = Amounts & { stay: string; unit: string; code: string; nightly: number | null; offered: number | null; rental: number; folios: number; discrepancies: number; occupied: number }
-type Report = { day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
+type Report = { holds: string[]; day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
   books: { groups: Record<keyof typeof departments, Group>; verified: boolean; pending: number; unknown: number; other: number | null } }
 const num = (n: number | null) => n == null ? "—" : Number(n).toLocaleString("en-US", {maximumFractionDigits: 2})
 const grid = "w-full whitespace-nowrap text-right text-sm [&_th]:px-3 [&_th]:py-3 [&_th]:bg-zinc-50 [&_td]:p-3 [&_tr]:border-b"
@@ -30,6 +31,12 @@ export default function SarawatDaily({ property, updated }: {property: string; u
     </header>
     {!data ? failed ? <p role="alert">تعذر تحميل التقرير. لم تُحتسب أي أرقام. <button className="underline" onClick={()=>setDay("")}>العودة لليوم الجاري</button></p> : <p>جارٍ مطابقة الحسابات…</p> : <>
       <p className="text-sm text-zinc-600">{data.day} · ريال يمني · {day ? "يوم مقفل" : "تقرير مبدئي قبل الإقفال"} · للقراءة فقط · واتساب مؤجل</p>
+      {!day && !data.auto && <div className={data.holds.length ? "rounded-lg bg-amber-50 p-3" : "rounded-lg bg-green-50 p-3"}>
+        <strong>الإقفال التلقائي متوقف · الاعتماد من حساب فارس فقط</strong>
+        <div role="alert">{data.holds.length ? "الإقفال معلّق حتى معالجة ما يلي" : "لا توجد فروقات مالية مانعة في التقرير. أكمل قائمة التدقيق قبل الاعتماد."}</div>
+        {data.holds.map(h=><div key={h}>• {h}</div>)}
+        <Link className="underline" to={`/end-of-day/${encodeURIComponent(property)}`}>مراجعة التدقيق الليلي</Link>
+      </div>}
       {data.auto && <p role="alert" className="rounded-lg bg-amber-50 p-3">إعداد التدقيق التلقائي في نظام الفندق مفعّل. لا ينفّذ المدير المالي إقفالًا أو ترحيلًا.</p>}
       <h3 className="font-semibold">الغرف والأجنحة · {data.occupied} وحدات مؤجرة</h3>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">

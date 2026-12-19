@@ -714,6 +714,10 @@ def get_setting(property: str | None, key: str, default=None):
 	"""The value of one registry setting for a property, or its default.
 	Safe to call from anywhere (scheduler, hooks) - never raises on a
 	missing property or row."""
+	if key == "night_audit_auto":
+		from kamra.sarawat_close import protected
+		if protected():
+			return 0
 	_, spec = SETTINGS[key]
 	fallback = _default(property, spec) if default is None else default
 	if not property:
@@ -788,6 +792,8 @@ def _values(property: str, module: Module) -> dict:
 		raw = (prop or {}).get(s.key) if s.store == P else \
 			(turnover or {}).get(s.key) if s.store == "turnover" else kv.get(s.key)
 		out[s.key] = _default(property, s) if raw is None or raw == "" else _coerce(s, raw)
+	if "night_audit_auto" in out:
+		out["night_audit_auto"] = get_setting(property, "night_audit_auto")
 	return out
 
 
@@ -919,6 +925,10 @@ def save_settings(property: str, module: str, changes) -> dict:
 		if not owner or owner[0].id != module:
 			frappe.throw(_("{0} isn't a setting on this page.").format(key))
 		clean[key] = _validate(owner[1], val)
+		if key == "night_audit_auto" and clean[key]:
+			from kamra.sarawat_close import protected
+			if protected():
+				frappe.throw("الإقفال التلقائي معطّل. يلزم اعتماد فارس.")
 	# The name is the property's ID (the doctype is named from this field), so
 	# Frappe puts a plain edit back on every save. Rename it instead, last.
 	new_name = clean.pop("property_name", None)

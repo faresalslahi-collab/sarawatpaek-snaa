@@ -186,7 +186,7 @@ export const eodProgress = (
 export const eodAcknowledge = (property: string, key: string, reason: string) =>
   call("kamra.night_audit.eod_acknowledge", { property, key, reason })
 
-export const runNightAudit = (property: string) =>
+export const runNightAudit = (property: string, day?: string) =>
   call<{
     audit?: string
     already_ran?: boolean
@@ -195,7 +195,7 @@ export const runNightAudit = (property: string) =>
     amount_posted?: number
     no_shows_flagged?: number
     next_business_date?: string
-  }>("kamra.api.run_night_audit", { property })
+  }>("kamra.api.run_night_audit", day ? { property, business_date: day, approve_day: day } : { property })
 
 export const auditHistory = (property: string, limit = 60, from_date?: string, to_date?: string) =>
   call<RunRow[]>("kamra.night_audit.night_audit_history", {

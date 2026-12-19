@@ -1,3 +1,5 @@
+import { officialSite } from "../lib/officialWallets"
+import { useAuth } from "../lib/auth"
 
 import { useCallback, useEffect, useState } from "react"
 import { MoonStar } from "lucide-react"
@@ -42,6 +44,7 @@ type GuestOwing = {
 }
 
 export default function Billing() {
+  const { can } = useAuth()
   const { t, tn } = useT()
   const [folios, setFolios] = useState<Row[]>([])
   const [auditRuns, setAuditRuns] = useState<RunRow[]>([])
@@ -69,12 +72,12 @@ export default function Billing() {
 
   return (
     <div className="space-y-4">
-      <Card>
+      {(!officialSite || can?.["Sarawat Monitor"]?.includes("open")) && <Card>
         <CardHeader>
           <div>
             <CardTitle>{t("Night Audit")}</CardTitle>
             <p className="mt-0.5 text-xs text-zinc-400">
-              {t("Clear what is open, post room and tax, roll the business date and print the audit pack. Runs automatically every night at the time set in Settings.")}
+              {officialSite ? "الإقفال يدوي بموافقة فارس فقط." : t("Clear what is open, post room and tax, roll the business date and print the audit pack. Runs automatically every night at the time set in Settings.")}
             </p>
           </div>
           <Button onClick={() => navigate(`/end-of-day/${encodeURIComponent(getCurrentProperty())}`)}>
@@ -131,7 +134,7 @@ export default function Billing() {
             </ul>
           </CardContent>
         )}
-      </Card>
+      </Card>}
 
       <Card>
         <CardHeader>

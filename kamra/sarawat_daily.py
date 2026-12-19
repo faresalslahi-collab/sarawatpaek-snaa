@@ -176,5 +176,16 @@ def daily(property: str, day: str | None = None):
 	params = dict(prop=PROPERTY,day=getdate(day or current),company=COMPANY,rooms=tuple(sorted(ROOM_CODES)))
 	rows = _stays(params)
 	from kamra.settings import get_setting
-	return dict(occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
-		books=_books(params), auto=bool(int(get_setting(PROPERTY,"night_audit_auto") or 0)))
+	from kamra.sarawat_close import holds
+	from kamra.sarawat_monitor import _summary
+	books = _books(params)
+	issues = holds(rows, books, _summary(property)["counts"]) if not day else []
+	return dict(holds=issues, occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
+		books=books, auto=bool(int(get_setting(PROPERTY,"night_audit_auto") or 0)))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def alerts(property: str):
+	report = daily(property)
+	return {"day": report["day"], "holds": report["holds"]}

@@ -40,6 +40,9 @@ def default_short_code(name: str, exclude: str | None = None) -> str:
 
 class Property(Document):
 	def validate(self):
+		from kamra.sarawat_close import protected
+		if protected() and not self.is_new() and self.has_value_changed("business_date"):
+			frappe.throw("تغيير يوم العمل يتطلب الإقفال من حساب فارس.", frappe.PermissionError)
 		self._validate_short_code()
 		self._validate_booking_language()
 		self._validate_tracking_ids()

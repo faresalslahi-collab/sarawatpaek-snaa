@@ -521,7 +521,7 @@ export const appPerm = (id: string) => `app_${id.replace(/-/g, "_")}`
 
 /** Is this menu item for this user? Its permission, else its role list. */
 export function itemVisible(item: AppNavItem, roles: string[], can: Can = null): boolean {
-  if (officialSite && (item.to === "/assistant" || item.to === "/agents"))
+  if (officialSite && (item.to === "/end-of-day" || item.to === "/night-audit" || item.to === "/assistant" || item.to === "/agents"))
     return can?.["Sarawat Monitor"]?.includes("open") === true
   if (item.perm) return hasPerm(can, roles, item.perm[0], item.perm[1], item.roles)
   return !item.roles || item.roles.some((r) => roles.includes(r))

@@ -19,7 +19,7 @@ def _guard(property):
 def _counts(sessions, reviews):
 	return {
 		"open": sum(s["status"] == "Open" for s in sessions),
-		"variance": sum(s["status"] == "Closed" and bool(s.get("variance")) for s in sessions),
+		"variance": sum(s["status"] == "Closed" and round(s.get("variance") or 0, 2) != 0 and s.get("variance_status") != "Approved" for s in sessions),
 		"tickets": sum(s.get("ticket_sales", {}).get("matched") is False for s in sessions),
 		"pending": sum(count for status, count in reviews if status == "Pending"),
 		"approved": sum(count for status, count in reviews if status == "Approved"),
@@ -30,6 +30,10 @@ def _counts(sessions, reviews):
 @require_perm("Cashier Session", "view_tills")
 def overview(property: str):
 	_guard(property)
+	return {"configured": _configured(property), **_summary(property)}
+
+
+def _summary(property):
 	from kamra.cashier import shift_report
 	report = shift_report(property)
 	reviews = frappe.db.sql("""
@@ -39,7 +43,7 @@ def overview(property: str):
 			WHERE p.transfer_key = r.reference_key AND p.status = 'Posted')
 		GROUP BY r.status
 	""", (property,))
-	return {"configured": _configured(property), "date": report["business_date"], "counts": _counts(report["sessions"], reviews)}
+	return {"date": report["business_date"], "counts": _counts(report["sessions"], reviews)}
 
 
 def _provider(property):

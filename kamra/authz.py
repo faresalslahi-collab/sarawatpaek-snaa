@@ -563,6 +563,9 @@ def require_perm(doctype: str, ptype: str, scope: dict | None = None):
 	def deco(fn):
 		@wraps(fn)
 		def guarded(*args, **kwargs):
+			if doctype == "Night Audit Run" and ptype in ("run_audit", "recover_date"):
+				from kamra.sarawat_close import owner_only
+				owner_only()
 			if not frappe.has_permission(doctype, ptype,
 			                             ignore_share_permissions=True):
 				# every role that holds it; IT always may, so it isn't listed
