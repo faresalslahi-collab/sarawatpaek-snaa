@@ -1,3 +1,4 @@
+import OwnerTransferAlerts from "../components/OwnerTransferAlerts"
 import OwnerShiftInbox from "../components/OwnerShiftInbox"
 import SarawatDaily from "./SarawatDaily"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -70,6 +71,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </div>
         <p className="mt-3 text-sm">راجع حالة الترحيل قبل أي إجراء. لا تعِد التحصيل بناءً على التنبيه.</p>
       </section>
+      <OwnerTransferAlerts key={property} property={property} />
       <OwnerShiftInbox property={property} />
       <SarawatDaily property={property} updated={time} />
       <section className="space-y-3 rounded-xl border bg-white p-5">

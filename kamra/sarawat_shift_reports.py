@@ -23,7 +23,7 @@ def _match(tx, post, account, verified):
 	if not verified or not account:
 		return "تعذّرت المطابقة"
 	if not post:
-		return "لم يثبت الترحيل"
+		return "تعذر ربط السند تلقائيًا · راجع دفتر الأستاذ ولا تكرر القبض"
 	if len(post) != 1:
 		return "تعددت القيود أو الحسابات"
 	p = post[0]
@@ -41,11 +41,13 @@ def _ledger(tx, params, accounts):
 	keys = []
 	if tx.folio:
 		keys.append(source_key(COMPANY, PROPERTY, "folio-receipt:" + tx.name))
+		# Held payments are keyed by a child payment ID, not a cashier
+		# transaction ID. Recover candidates from this folio only. Do not
+		# depend on nullable cash references or select by amount alone.
 		held = frappe.db.sql("""
 			SELECT name FROM `tabFolio Payment`
-			WHERE parenttype='Folio' AND parent=%s AND posting_date=%s AND mode=%s AND amount=%s
-			AND COALESCE(reference,'')=COALESCE(%s,'') AND payment_kind IN ('Advance','Security Deposit')
-		""", (tx.folio, tx.business_date, tx.mode, tx.amount, tx.reference))
+			WHERE parenttype='Folio' AND parent=%s AND payment_kind IN ('Advance','Security Deposit')
+		""", (tx.folio,))
 		keys.extend(source_key(COMPANY, PROPERTY, "held-receipt:" + r[0]) for r in held)
 	elif tx.pos_order:
 		keys.append(source_key(COMPANY, PROPERTY, tx.pos_order))
@@ -54,11 +56,16 @@ def _ledger(tx, params, accounts):
 	if not keys or not accounts:
 		return []
 	data = dict(params, keys=tuple(keys), mapped=tuple(accounts),
-		reasons=("Held receipt: " + tx.name, "Folio receipt: " + tx.name), folio=int(bool(tx.folio)))
+		held_reason="Held receipt: " + tx.name, journal_note="Kamra held funds: " + tx.name,
+		folio_reason="Folio receipt: " + tx.name, folio=int(bool(tx.folio)))
 	result = []
 	for kind, field, table in (("Journal Entry","journal_entry","Journal Entry"),
 	                           ("Payment Entry","payment_entry","Payment Entry")):
 		ref_field = "cheque_no" if kind == "Journal Entry" else "reference_no"
+		# Never match equal cash amounts across unrelated stays. Require
+		# both the original source key and the exact transaction marker.
+		origin = ("(p.review_reason=%(held_reason)s OR v.user_remark=%(journal_note)s)"
+			if kind == "Journal Entry" else "p.review_reason=%(folio_reason)s")
 		result.extend(frappe.db.sql(f"""
 			SELECT p.name, p.transfer_key, p.posting_date AS record_date, p.{field} AS voucher,
 			       g.posting_date AS posted, g.account, COUNT(*) AS lines_count, SUM(g.debit) AS amount,
@@ -69,7 +76,7 @@ def _ledger(tx, params, accounts):
 			    AND g.company=p.company AND g.is_cancelled=0 AND g.debit>0
 			JOIN `tabAccount` a ON a.name=g.account AND a.company=g.company AND a.root_type='Asset'
 			WHERE p.source_property=%(prop)s AND p.company=%(company)s AND p.status='Posted'
-			    AND p.source_key IN %(keys)s AND (%(folio)s=0 OR p.review_reason IN %(reasons)s)
+			    AND p.source_key IN %(keys)s AND (%(folio)s=0 OR {origin})
 			    AND (a.account_type IN ('Cash','Bank') OR g.account IN %(mapped)s)
 			GROUP BY p.name,p.transfer_key,p.posting_date,p.{field},g.posting_date,g.account
 		""", dict(data, kind=kind, bank=int(tx.mode=="Bank Transfer"), ref=tx.reference), as_dict=True))
@@ -92,14 +99,16 @@ def _detail(s, verified):
 	""", params, as_dict=True)
 	refs = tuple({t.reference for t in txns if t.mode=="Bank Transfer" and t.reference}) or ("",)
 	reviews = frappe.db.sql("""
-		SELECT r.provider,r.reference,r.reference_key,r.amount,r.status,r.reviewer,r.source_folio,
+		SELECT r.collector,r.provider,r.reference,r.reference_key,r.amount,r.status,r.reviewer,r.source_folio,
 		  r.source_reservation,r.source_event,r.source_order,r.currency,
 		  (SELECT COUNT(*) FROM `tabKamra Posting Record` p WHERE p.transfer_key=r.reference_key
 		    AND p.company=%(company)s AND p.source_property=r.property AND p.status='Posted') AS posted,
 		  (SELECT COUNT(*) FROM `tabCashier Transaction` c WHERE c.property=r.property
 		    AND c.reference=r.reference AND c.mode='Bank Transfer' AND c.kind='Payment') AS uses_count
-		FROM `tabKamra Transfer Review` r WHERE r.property=%(prop)s AND r.collector=%(actor)s
-		  AND (r.creation BETWEEN %(start)s AND %(end)s OR r.reference IN %(refs)s)
+		FROM `tabKamra Transfer Review` r WHERE r.property=%(prop)s
+		  AND ((r.collector=%(actor)s AND r.creation BETWEEN %(start)s AND %(end)s)
+		      OR (r.reference<>'' AND r.reference IN %(refs)s AND
+		          (r.collector=%(actor)s OR (r.reviewer=%(actor)s AND r.room_payment_kind='Payment'))))
 		ORDER BY r.creation
 	""", dict(params, refs=refs), as_dict=True)
 	stays = frappe.db.sql("""
@@ -129,7 +138,7 @@ def _detail(s, verified):
 		post = _ledger(t,params,accounts) if verified else []
 		if t.mode == "Bank Transfer":
 			found = [r for r in reviews if r.reference==t.reference and r.amount==t.amount
-				and r.status=="Approved" and r.reviewer and r.reviewer!=s.user and r.currency=="YER"
+				and r.status=="Approved" and r.reviewer and r.reviewer!=getattr(r,"collector",s.user) and r.currency=="YER"
 				and ((t.folio and (r.source_folio==t.folio or (not r.source_folio and r.source_reservation==t.reservation)))
 					or (t.pos_order and r.source_order==t.pos_order) or (t.event_id and r.source_event==t.event_id))]
 			if len(found)==1 and found[0].provider in MODES[1:4]:
@@ -179,3 +188,24 @@ def inbox(property: str, session: str | None = None):
 		frappe.throw("الوردية غير متاحة",frappe.PermissionError)
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
 	return _detail(s,company_is_verified_property(COMPANY,PROPERTY))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def transfer_alerts(property: str):
+	_guard(property)
+	if frappe.conf.get("kamra_finance_company") != COMPANY:
+		frappe.throw("تعذر التحقق من الشركة", frappe.PermissionError)
+	from kamra.sarawat_shift_guard import outstanding
+	rows = outstanding(COMPANY)
+	for row in rows:
+		actor = row.pop("collector")
+		row["eligible"] = int(bool(frappe.db.sql("""
+			SELECT r.name FROM `tabKamra Transfer Review` r
+			JOIN `tabCashier Session` s ON s.property=r.property AND s.user=r.collector
+			  AND r.creation BETWEEN s.opened_at AND s.closed_at
+			WHERE r.name=%s AND r.room_payment_kind='Payment' AND r.reviewer=%s
+			  AND s.status='Closed' AND COALESCE(s.outlet,'')='' LIMIT 1
+		""", (row["review"],frappe.session.user))))
+		row["cashier"] = frappe.db.get_value("User", actor, "full_name") if actor else None
+	return rows

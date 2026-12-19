@@ -2060,10 +2060,12 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		from kamra_erpnext_integration.uat_transfer_review import room_review_enabled
 		if live_provider:
 			reference = reference.strip().upper()
+			from kamra.sarawat_prior_shift import _collector
 			provider = frappe.db.get_value("Kamra Transfer Review", {
 				"source_folio": doc.name, "source_reservation": doc.reservation,
 				"room_payment_kind": "Payment", "property": doc.property, "reference": reference,
-				"status": "Approved", "collector": frappe.session.user,
+				"status": "Approved", "collector": _collector(
+					frappe.session.user, doc.property, doc.name, reference, amount),
 			}, "provider")
 		elif room_review_enabled(doc.property):
 			provider = frappe.db.get_value("Kamra Transfer Review", {

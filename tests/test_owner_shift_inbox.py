@@ -80,3 +80,66 @@ class Inbox(unittest.TestCase):
         self.txns.append(N(**{**vars(self.tx),"name":"T2"}))
         result=self.mod._detail(self.shift,True)
         self.assertTrue(all(r["state"]!="مطابق" for r in result["receipts"]))
+
+    def test_held_query_disambiguates_equal_amounts(self):
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE 'tabFolio Payment'(name,parenttype,parent,payment_kind);
+            INSERT INTO 'tabFolio Payment' VALUES ('p1','Folio','F','Advance'),('p2','Folio','F','Advance');
+            CREATE TABLE 'tabKamra Posting Record'(name,transfer_key,posting_date,journal_entry,payment_entry,
+               company,source_property,status,source_key,review_reason);
+            CREATE TABLE 'tabJournal Entry'(name,company,docstatus,user_remark,cheque_no);
+            CREATE TABLE 'tabPayment Entry'(name,company,docstatus,reference_no);
+            CREATE TABLE 'tabGL Entry'(voucher_type,voucher_no,company,is_cancelled,debit,posting_date,account);
+            CREATE TABLE 'tabAccount'(name,company,root_type,account_type);
+            INSERT INTO 'tabAccount' VALUES ('cash','company','Asset','Cash');
+        """)
+        for i, marker in ((1,"T"),(2,"other")):
+            db.execute("INSERT INTO `tabKamra Posting Record` VALUES (?,NULL,'day',?,NULL,'company','property','Posted',?,'')",
+                       (i,str(i),"held-receipt:p"+str(i)))
+            db.execute("INSERT INTO `tabJournal Entry` VALUES (?,'company',1,?,NULL)",(str(i),"Kamra held funds: "+marker))
+            db.execute("INSERT INTO `tabGL Entry` VALUES ('Journal Entry',?,'company',0,20,'day','cash')",(str(i),))
+        def read(query, params, as_dict=False):
+            self.assertTrue(query.strip().startswith("SELECT"))
+            if isinstance(params,tuple):
+                return db.execute(query.replace("%s","?"),params).fetchall()
+            params=dict(params)
+            for k,v in list(params.items()):
+                if isinstance(v,tuple):
+                    del params[k]
+                    placeholders=[]
+                    for index,value in enumerate(v):
+                        name=k+str(index)
+                        params[name]=value
+                        placeholders.append(":"+name)
+                    query=query.replace("%("+k+")s","("+",".join(placeholders)+")")
+                else:
+                    query=query.replace("%("+k+")s",":"+k)
+            return [N(**dict(row)) for row in db.execute(query,params)]
+        with patch.dict("sys.modules",{
+            "kamra_erpnext_integration.hall_finance":N(key=None),
+            "kamra_erpnext_integration.pos_posting_review":N(source_key=lambda c,p,k:k),
+        }),patch.object(self.f.db,"sql",read):
+            params=dict(actor="clerk",company="company",prop="property")
+            rows=self.mod._ledger(self.tx,params,{"cash"})
+            self.assertEqual([r.voucher for r in rows],["1"])
+            self.assertEqual(self.mod._match(self.tx,rows,"cash",True),"مطابق")
+            self.tx.name="unrelated"
+            self.assertEqual(self.mod._ledger(self.tx,params,{"cash"}),[])
+
+    def test_alerts_are_owner_only_and_hide_account_ids(self):
+        read = Mock(return_value=[dict(review="id",collector="staff",source="R",suffix="1234")])
+        self.f.session = N(user="owner")
+        self.f.db.sql = Mock(return_value=[("id",)])
+        self.f.db.get_value = Mock(return_value="Cashier")
+        with patch.dict("sys.modules", {"kamra.sarawat_shift_guard": N(outstanding=read)}):
+            self.guard.side_effect = PermissionError
+            with self.assertRaises(PermissionError):
+                self.mod.transfer_alerts("property")
+            read.assert_not_called()
+            self.guard.side_effect = None
+            self.assertEqual(self.mod.transfer_alerts("property"),
+                             [dict(review="id",eligible=1,cashier="Cashier",source="R",suffix="1234")])

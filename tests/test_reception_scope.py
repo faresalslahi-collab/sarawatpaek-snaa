@@ -96,3 +96,16 @@ class Reception(unittest.TestCase):
         self.f.session.user = "A"
         self.f.get_roles = lambda: ["Front Desk"]
         self.assertFalse(self.policy.limited())
+
+    def test_close_checks_unposted_approval_before_counting(self):
+        import sys
+        seen = []
+        def guard(doc):
+            seen.append(doc.user)
+            raise StopBeforeCount()
+        with patch.object(sys.modules["kamra.authz"], "require_cashier_pin", lambda *a: None), \
+             patch.dict("sys.modules", {"kamra.sarawat_shift_guard":NS(guard_close=guard)}):
+            with self.assertRaises(StopBeforeCount):
+                self.api.close_session("SA", counted_cash=0)
+        self.assertEqual(seen, ["A"])
+        self.assertEqual(self.sessions["A"].status, "Open")

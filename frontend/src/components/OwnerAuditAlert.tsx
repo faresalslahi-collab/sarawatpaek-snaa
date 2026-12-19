@@ -1,3 +1,4 @@
+import OwnerTransferAlerts from "./OwnerTransferAlerts"
 import OwnerShiftInbox from "./OwnerShiftInbox"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
@@ -26,7 +27,7 @@ export default function OwnerAuditAlert({property}: {property: string}) {
       document.removeEventListener("visibilitychange", refresh)
     }
   }, [property])
-  return <><OwnerShiftInbox compact property={property} /><Link to="/assistant" role="status" title={issues.join(" · ") || "تقرير المدير المالي"}
+  return <><OwnerTransferAlerts compact property={property} /><OwnerShiftInbox compact property={property} /><Link to="/assistant" role="status" title={issues.join(" · ") || "تقرير المدير المالي"}
     className={issues.length ? "rounded-lg bg-amber-100 px-2 py-1 text-xs text-amber-950" : "text-xs"}>
     {issues.length ? "تنبيهات التدقيق " + issues.length : "تقرير اليوم"}
   </Link></>

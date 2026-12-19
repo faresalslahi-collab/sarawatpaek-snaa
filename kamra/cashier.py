@@ -578,6 +578,8 @@ def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_h
 		frappe.throw("Only the owning cashier (or Finance / the night auditor) can close this till.")
 	from kamra.authz import require_cashier_pin
 	require_cashier_pin(doc.property, pin)
+	from kamra.sarawat_shift_guard import guard_close
+	guard_close(doc)
 	count = cash_count_rows(doc.property, cash_count)
 	if count:
 		total = round(sum(r["amount"] for r in count), 2)
