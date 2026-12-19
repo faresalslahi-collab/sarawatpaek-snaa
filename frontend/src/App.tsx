@@ -1,3 +1,4 @@
+import { limitedDesk, receptionPath } from "./lib/officialWallets"
 import { officialSite } from "./lib/officialWallets"
 function OwnerAudit({ children }: { children: React.ReactElement }) {
   const { can } = useAuth()
@@ -135,7 +136,7 @@ function OpenERPPointOfSale({ url, activity }: { url: string; activity: string }
 /** Gate for the app shell: redirects to /login (remembering where you were)
  *  whenever there's no session, so the URL always matches the auth state. */
 function RequireAuth() {
-  const { status, erpCounter } = useAuth()
+  const { status, erpCounter, roles } = useAuth()
   const location = useLocation()
   if (status === "loading") return <Splash />
   if (status === "anon")
@@ -146,6 +147,7 @@ function RequireAuth() {
         state={{ from: location.pathname + location.search }}
       />
     )
+  if (limitedDesk(roles) && !receptionPath(location.pathname)) return <Navigate to="/" replace />
   if (erpCounter && (location.pathname === "/" || location.pathname === "/pos" || location.pathname.startsWith("/pos/"))) {
     if (location.pathname.startsWith("/pos/") && location.pathname !== "/pos/" + erpCounter) {
       return <p className="p-4" dir="rtl">هذا المنفذ غير مسند إلى حسابك. <Link className="underline" to={"/pos/" + erpCounter}>فتح {counterTitle(erpCounter)}</Link></p>

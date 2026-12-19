@@ -1,4 +1,4 @@
-import { officialSite, receptionOnly } from "../lib/officialWallets"
+import { officialSite, receptionOnly, limitedDesk } from "../lib/officialWallets"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
@@ -77,7 +77,9 @@ type Session = {
 
 export default function CashierTill() {
   const { t } = useT()
-  const { roles } = useAuth()
+  const { roles, isAdministrator } = useAuth()
+  const limited = limitedDesk(roles)
+  const [audit, setAudit] = useState("")
   const shishaShift = isShishaCashier(roles)
   const deskTickets = receptionOnly(roles)
   const { ensureUnlocked, withPin } = useCashierAuth()
@@ -236,7 +238,7 @@ export default function CashierTill() {
   const freeTerminals = terminals.filter((x) => !x.open_session && !x.occupied)
   const namedRequired = Boolean(session?.named_terminal_required)
   const validOpeningTill = !namedRequired || freeTerminals.some((x) => x.name === terminalSel)
-  const canOpenAdditionalTill = namedRequired && !shishaShift && freeTerminals.length > 0
+  const canOpenAdditionalTill = namedRequired && !shishaShift && !limited && freeTerminals.length > 0
   const viewedTill = terminals.find((x) => x.name === session?.cashier_terminal)
   const outletMismatch = namedRequired && openTill && viewedTill
     && (session?.outlet || "") !== (viewedTill.outlet || "")
@@ -245,6 +247,14 @@ export default function CashierTill() {
 
   return (
     <div className="w-full max-w-none space-y-4">
+      {officialSite && isAdministrator && <div dir="rtl" className="rounded border p-3 text-sm">
+        <button type="button" className="underline" onClick={async () => {
+          setAudit("جارٍ الفحص")
+          try { setAudit(await call<string>("kamra.sarawat_reception.preview")) }
+          catch { setAudit("تعذر التحقق") }
+        }}>فحص عزل صناديق الاستقبال للقراءة فقط</button>
+        <p className="whitespace-pre-line">{audit}</p>
+      </div>}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
@@ -281,17 +291,17 @@ export default function CashierTill() {
             {t("Point of Sale")}
           </Link>
         ) : <div className="flex flex-wrap gap-2">
-          <Link
+          {!limited && <Link
             to="/cashier/board"
             className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50"
           >
             {t("All tills")}
-          </Link>
+          </Link>}
           <Link
             to="/cashier/sessions"
             className="rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50"
           >
-            {t("All sessions")}
+            {limited ? "وردياتي" : t("All sessions")}
           </Link>
           <Link
             to="/cashier/shift-report"
@@ -299,20 +309,20 @@ export default function CashierTill() {
           >
             {t("Shift report")}
           </Link>
-          <Link
+          {!limited && <Link
             to="/folio-history"
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50"
           >
             <History className="size-3.5" aria-hidden />
             {t("Folios")}
-          </Link>
-          <Link
+          </Link>}
+          {!limited && <Link
             to="/ledgers"
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50"
           >
             <BookOpen className="size-3.5" aria-hidden />
             {t("Ledgers")}
-          </Link>
+          </Link>}
         </div>}
       </div>
 
@@ -453,8 +463,8 @@ export default function CashierTill() {
             ))}
           </div>
 
-          <div className={shishaShift ? "grid gap-3" : "grid gap-3 lg:grid-cols-3"}>
-            {!shishaShift && <>
+          <div className={shishaShift || limited ? "grid gap-3" : "grid gap-3 lg:grid-cols-3"}>
+            {!shishaShift && !limited && <>
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="flex items-center gap-2 text-sm">

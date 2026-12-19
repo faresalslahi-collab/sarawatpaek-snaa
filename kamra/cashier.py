@@ -15,6 +15,7 @@ from kamra.authz import is_agent_identity, require_perm
 from kamra.business_date import ensure_business_date, get_business_date
 from kamra.business_date import report_range_end as _range_end
 from kamra.settings import get_setting
+from kamra import sarawat_reception as reception
 
 CASH_MODES = ("Cash",)
 CARD_MODES = ("Card",)
@@ -65,7 +66,7 @@ def _open_session_names(property: str, user: str) -> list[str]:
 	covering two stations holds one per terminal."""
 	return frappe.get_all(
 		"Cashier Session",
-		filters={"property": property, "user": user, "status": "Open"},
+		filters={"property": property, "user": user, "status": "Open", **reception.scope(property)},
 		pluck="name", order_by="opened_at desc, creation desc")
 
 
@@ -413,6 +414,9 @@ def _session_view(name: str) -> dict[str, Any]:
 	refresh the same session's totals first (MariaDB snapshot isolation
 	raises 1020 on the second write), nothing of ours was written yet: start
 	a fresh transaction and answer from it without writing."""
+	if reception.limited():
+		reception.require_own(name)
+		return session_as_dict(name, persist=False)
 	try:
 		return session_as_dict(name)
 	except frappe.QueryDeadlockError:
@@ -434,6 +438,11 @@ def open_session(property: str, opening_float: float | None = None,
 
 
 def _open_session(property: str, opening_float, terminal, cashier_terminal):
+	if reception.scope(property):
+		if cashier_terminal and (not named_terminal_required(property) or
+				cashier_terminal not in [r["name"] for r in till_state(property)["opening_terminals"]]):
+			reception.deny()
+		terminal = None
 	require_named_terminal(property, cashier_terminal)
 	ensure_business_date(property)
 	user = frappe.session.user
@@ -554,6 +563,7 @@ def close_session(session: str, counted_cash: float | None = None,
 
 
 def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_handover: bool):
+	reception.require_own(session)
 	doc = frappe.get_doc("Cashier Session", session)
 	if doc.status != "Open":
 		frappe.throw("This session is already closed.")
@@ -868,7 +878,7 @@ def list_sessions(property: str, business_date: str | None = None,
 	expected_cash, counted_cash, variance, variance_status,
 	variance_approved_by, opened_at, closed_at, closed_by. Read
 	session_report for one session's transactions and count."""
-	filters: dict[str, Any] = {"property": property}
+	filters: dict[str, Any] = {"property": property, **reception.scope(property)}
 	if business_date:
 		filters["business_date"] = ("between", [business_date,
 		                                        _range_end(business_date, to_date)])
@@ -921,6 +931,7 @@ def session_report(session: str):
 	- `transactions`: the newest 200, as the till screen shows them
 	- `cashier_id`, and `cashier_user`, `closed_by_user`, `supervisor` as
 	  {user, full_name} or null (supervisor: who approved a variance)"""
+	reception.require_own(session)
 	d = _session_view(session)
 	txns = frappe.get_all(
 		"Cashier Transaction", filters={"session": session},
@@ -1053,9 +1064,10 @@ def shift_report(property: str, business_date: str | None = None,
 	"""Per-cashier totals for a business date, or business_date..to_date."""
 	date = business_date or get_business_date(property)
 	to = _range_end(date, to_date)
+	owner = reception.scope(property)
 	sessions = frappe.get_all(
 		"Cashier Session",
-		filters={"property": property, "business_date": ("between", [date, to])},
+		filters={"property": property, "business_date": ("between", [date, to]), **owner},
 		fields=["name", "cashier", "user", "status", "opening_float",
 		        "system_cash", "system_card", "system_upi", "system_other",
 		        "paid_outs", "drops", "petty_cash", "expected_cash",
@@ -1078,16 +1090,20 @@ def shift_report(property: str, business_date: str | None = None,
 			session["wallet_transfers"] = wallets.get(session.name, {})
 		from kamra.sarawat_ticket_report import attach_ticket_sales
 		attach_ticket_sales(property, date, to, sessions)
+	if owner and not sessions:
+		return {"business_date": date, "to_date": to, "sessions": [], "journal": []}
 	journal = frappe.db.sql(
 		"""
 		SELECT ct.kind, ct.mode, COUNT(*) AS txns,
 		       COALESCE(SUM(ct.amount), 0) AS total
 		FROM `tabCashier Transaction` ct
 		WHERE ct.property = %(property)s AND ct.business_date BETWEEN %(date)s AND %(to)s
+		  AND (%(all_tills)s = 1 OR ct.session IN %(visible)s)
 		GROUP BY ct.kind, ct.mode
 		ORDER BY ct.kind, ct.mode
 		""",
-		{"property": property, "date": date, "to": to}, as_dict=True,
+		{"property": property, "date": date, "to": to, "all_tills": int(not owner),
+		 "visible": tuple(s.name for s in sessions) if owner and sessions else ("",)}, as_dict=True,
 	)
 	return {"business_date": date, "to_date": to, "sessions": sessions,
 	        "journal": journal}
@@ -1113,6 +1129,10 @@ def terminals(property: str, include_disabled: int = 0):
 	"""A property's configured tills. Sessions opened without a terminal are
 	the Default till and are not listed here."""
 	filters: dict[str, Any] = {"property": property}
+	if reception.scope(property):
+		if not named_terminal_required(property):
+			return []
+		return till_state(property)["opening_terminals"]
 	if not int(include_disabled or 0):
 		if named_terminal_required(property):
 			filters = _opening_terminal_filters(property)

@@ -85,7 +85,7 @@ import { hasPerm, type Can } from "./can"
 const EOD_KEYWORDS = ["End of day", "EOD", "Close the day", "Roll the date"]
 
 /** Shared tile treatment for switcher and launcher. One quiet system, not a rainbow. */
-import { officialSite, receptionOnly } from "./officialWallets"
+import { officialSite, receptionOnly, limitedDesk, receptionPath } from "./officialWallets"
 import { sarawatHallRental, sarawatRetail } from "./sarawatRetail"
 
 export const APP_TILE =
@@ -521,6 +521,7 @@ export const appPerm = (id: string) => `app_${id.replace(/-/g, "_")}`
 
 /** Is this menu item for this user? Its permission, else its role list. */
 export function itemVisible(item: AppNavItem, roles: string[], can: Can = null): boolean {
+  if (limitedDesk(roles) && (!item.to || !receptionPath(item.to))) return false
   if (officialSite && (item.to === "/end-of-day" || item.to === "/night-audit" || item.to === "/assistant" || item.to === "/agents"))
     return can?.["Sarawat Monitor"]?.includes("open") === true
   if (item.perm) return hasPerm(can, roles, item.perm[0], item.perm[1], item.roles)

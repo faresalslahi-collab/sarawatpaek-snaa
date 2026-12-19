@@ -78,6 +78,9 @@ def whoami():
 	}
 	if user != "Guest":
 		out["can"] = my_permissions()
+		from kamra.sarawat_reception import limited, filter_can
+		if limited():
+			out["can"] = filter_can(out["can"])
 		from kamra.sarawat_room_alerts import is_monitor_owner
 		if is_monitor_owner(user):
 			out["can"]["Sarawat Monitor"] = ["open"]
