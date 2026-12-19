@@ -34,6 +34,7 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 interface InvoiceData {
+  departureEstimate?: {gross:number|null;paid:number|null;due:number|null;credit:number|null} | null
   booking_discount_only: boolean
   independent_finance?: boolean
   independent_transfer_providers?: string[]
@@ -338,6 +339,7 @@ export default function FolioView() {
   const fxRate = fxRates.find((r) => r.currency === payment.currency)?.buy_rate
   const payModes = fxRate ? PAY_MODES.filter((m) => m === "Cash" || m === "Bank Transfer") : PAY_MODES
   const [refund, setRefund] = useState<{ amount: string; mode: string; reason: string } | null>(null)
+  const [expanded, expand] = useState(false)
   const [showCancel, setShowCancel] = useState(false)
   const [cancelReason, setCancelReason] = useState("")
   const [allowance, setAllowance] = useState({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
@@ -519,13 +521,26 @@ export default function FolioView() {
   const canRecordLinkedCredit = isAdministrator || roles.includes("System Manager")
   // Presentation only: server-side permissions are unchanged. Keep the
   // accounting tools available to users who also hold an elevated role.
+  const simple = !!data.departureEstimate && !expanded
   const compactReceptionFolio = sarawatFolioPresentation && folio.folio_type === "Guest"
     && roles.includes("Front Desk") && !isAdministrator
     && !roles.some((role) => ["Finance", "Hotel Admin", "System Manager", "Administrator", "Revenue Manager"].includes(role))
 
   return (
     <div>
-      {sarawatFolioPresentation && (
+      {data.departureEstimate && <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
+        <h2 className="font-semibold">حساب الإقامة · {stay.room?.split("-").pop()} · {stay.reservation}</h2>
+        <p className="my-2 text-xs">تقدير حتى المغادرة بعد الخصم، يشمل الخدمات ويستثني التأمين. لا يُضاف إلى الفاتورة مرة أخرى.</p>
+        {data.departureEstimate.due==null ? <p>تعذّر حساب المتبقي. راجع تفاصيل الحساب قبل التحصيل.</p> :
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {Object.entries({"الإجمالي المتوقع":data.departureEstimate.gross,"صافي المقبوض":data.departureEstimate.paid,"المتبقي المتوقع":data.departureEstimate.due,"رصيد دائن":data.departureEstimate.credit}).map(([label,value])=>
+              <div className="rounded-lg bg-zinc-50 p-3" key={label}>{label}<strong className="block text-lg">{inr(Number(value))} ريال</strong></div>)}
+          </div>}
+        {folio.charges.length===0 && <p className="mt-2 rounded bg-amber-50 p-2 text-sm">لم يُسجّل رسم الإقامة بعد. الصفر في الرسوم لا يعني أن النزيل دفع.</p>}
+        <p className="my-2 text-sm">الرسوم المسجلة على هذه الفاتورة {inr(folio.grand_total)} ريال · المدفوعات المسجلة {inr(folio.payments_total)} ريال</p>
+        <button type="button" aria-expanded={expanded} className="underline" onClick={()=>expand(!expanded)}>{expanded?"تبسيط العرض":"تفاصيل الفاتورة والحركات والرسوم الإضافية"}</button>
+      </section>}
+      {sarawatFolioPresentation && !simple && (
         <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
           <h2 className="mb-3 text-sm font-semibold">{open ? "ملخص الحساب قبل الإغلاق" : "ملخص الفاتورة الأصلية"}</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -571,11 +586,11 @@ export default function FolioView() {
             </div>
           )}
           <p className="mt-3 text-xs text-zinc-600">
-            {folio.balance > 0 ? "توجد مستحقات على النزيل" : folio.balance < 0 ? "يوجد رصيد لصالح النزيل" : "الرصيد مسدد"}
+            {data.departureEstimate ? "الرصيد المسجل يخص الرسوم المثبتة حتى الآن فقط" : folio.balance > 0 ? "توجد مستحقات على النزيل" : folio.balance < 0 ? "يوجد رصيد لصالح النزيل" : "الرصيد مسدد"}
           </p>
         </section>
       )}
-      <div className="mb-4 flex items-center justify-between print:hidden">
+      <div className={simple?"hidden":"mb-4 flex items-center justify-between print:hidden"}>
         <Link
           to="/billing"
           className="inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"
@@ -952,7 +967,7 @@ export default function FolioView() {
       })()}
 
       {/* printable document */}
-      <Card className="print:border-0 print:shadow-none">
+      <Card className={(simple?"hidden print:block ":"")+"print:border-0 print:shadow-none"}>
         <CardContent className="py-6">
           <div className="mb-4 flex items-center justify-center gap-3">
             <span
@@ -1648,7 +1663,7 @@ export default function FolioView() {
 
       {open && (
         <div className="mt-4 grid gap-4 md:grid-cols-2 print:hidden">
-          <Card>
+          <Card className={simple?"hidden":""}>
             <CardHeader>
               <CardTitle>{t("Post a charge")}</CardTitle>
             </CardHeader>
@@ -1922,7 +1937,7 @@ export default function FolioView() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className={simple?"md:col-span-2":""}>
             <CardHeader>
               <CardTitle>{t("Record a payment")}</CardTitle>
             </CardHeader>

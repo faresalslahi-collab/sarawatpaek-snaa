@@ -439,6 +439,8 @@ class Reservation(Document):
 		self.follow_new_dates()  # see whole_price_change
 		self.apply_pricing()
 		self.stamp_room_assignment()
+		from kamra.sarawat_departures import validate_change
+		validate_change(self, self.get_doc_before_save())
 
 	def stamp_room_assignment(self):
 		"""Who put the guest in this room, and when. Every writer that
@@ -1596,6 +1598,8 @@ class Reservation(Document):
 				or previous.get("rate_lock_key") != self.get("rate_lock_key")):
 			from kamra.folio import sync_voucher_discount
 			sync_voucher_discount(self)
+		from kamra.sarawat_departures import record_change
+		record_change(self, previous)
 		old_status = previous.status if previous else None
 		if self.status == old_status:
 			return

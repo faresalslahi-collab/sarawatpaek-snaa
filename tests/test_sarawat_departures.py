@@ -1,0 +1,150 @@
+"""Policy tests with an in-memory clock and synthetic folios only."""
+import json
+import runpy
+import unittest
+from datetime import datetime, date
+from types import SimpleNamespace as N
+from unittest.mock import Mock, patch
+
+
+class Departures(unittest.TestCase):
+    def setUp(self):
+        self.day=date(2026,12,21)
+        self.now=datetime(2026,12,21,12,0)
+        self.f=N(local=N(site="official"),session=N(user="clerk"),flags=N(),db=Mock())
+        self.f.throw=Mock(side_effect=ValueError)
+        self.f.whitelist=lambda **kw:lambda f:f
+        self.f.db.sql.return_value=[]
+        self.bell=Mock()
+        m=patch.dict("sys.modules",{
+          "frappe":self.f,"frappe.utils":N(getdate=lambda x:date.fromisoformat(str(x))),
+          "kamra.authz":N(require_perm=lambda *a:lambda f:f,is_agent_identity=lambda:False),
+          "kamra.sarawat_room_alerts":N(is_monitor_owner=lambda u:u=="owner"),
+          "kamra.sarawat_finance_scope":N(OFFICIAL="official",PROPERTY="P"),
+          "kamra.notifications":N(record=self.bell),
+          "kamra.api":N(amend_stay_preview=lambda *a:dict(current_amount=15000,new_amount=30000,difference=15000))
+        })
+        m.start()
+        self.addCleanup(m.stop)
+        self.api=N(**runpy.run_path("kamra/sarawat_departures.py"))
+        self.g=self.api.board.__globals__
+        self.g["_now"]=lambda:self.now
+        self.doc=N(name="R",room="708",status="Checked In",property="P",check_out_date=self.day,
+            planned_check_out_time=None,is_day_use=0,amount_after_tax=15000,group_booking=None,company=None,modified=1)
+        self.new=N(**vars(self.doc))
+        self.new.check_out_date=date(2026,12,22)
+        self.new.amount_after_tax=30000
+        self.g["_position"]=lambda d:dict(due=15000,credit=0,gross=15000,paid=0)
+
+    def test_unpaid_partial_paid_and_deposit(self):
+        for payment,held,due in [(0,0,15000),(5000,0,10000),(15000,0,0),(15000,5000,5000),(18000,0,0)]:
+            r=N(folio_type="Guest",payments_total=payment,balance=15000-payment,grand_total=15000)
+            result=self.api._totals([r],held)
+            self.assertEqual(result["due"],due)
+            self.assertEqual(result["paid"],payment-held)
+            self.assertEqual(result["credit"],max(0,payment-held-15000))
+
+    def test_unknown_amount_is_not_zero(self):
+        self.g["_position"]=Mock(side_effect=ValueError)
+        self.assertIsNone(self.api.estimate(self.doc)["due"])
+
+    def test_extension_requires_bound_consent(self):
+        with self.assertRaises(ValueError):
+            self.api.validate_change(self.new,self.doc)
+        self.api._consent.set(("R","extend","2026-12-22",30000))
+        with self.assertRaises(ValueError):
+            self.api.validate_change(self.new,self.doc)
+        self.f.session.user="owner"
+        self.api.validate_change(self.new,self.doc)
+        self.new.amount_after_tax=31000
+        with self.assertRaises(ValueError):
+            self.api.validate_change(self.new,self.doc)
+
+    def test_paid_extension_and_conflicts(self):
+        self.g["_position"]=lambda d:dict(due=0,credit=15000 if d is self.doc else 0)
+        self.api.validate_change(self.new,self.doc)
+        self.f.db.sql.return_value=[("other",)]
+        with self.assertRaises(ValueError):
+            self.api.validate_change(self.new,self.doc)
+
+    def test_credit_checkout(self):
+        pos=dict(to_city_ledger=[],group_bill=None,owed=6000,refund_due=0)
+        with self.assertRaises(ValueError):
+            self.api.allow_debt(self.doc,pos)
+        self.f.session.user="owner"
+        with self.assertRaises(ValueError):
+            self.api.allow_debt(self.doc,pos)
+        self.api._consent.set(("R","debt","",6000))
+        self.assertTrue(self.api.allow_debt(self.doc,pos))
+        for change in ({"owed":7000},{"refund_due":1},{"group_bill":{"owed":8}}):
+            with self.assertRaises(ValueError):
+                self.api.allow_debt(self.doc,dict(pos,**change))
+        self.f.flags.kamra_agent_call=True
+        with self.assertRaises(ValueError):
+            self.api.allow_debt(self.doc,pos)
+
+    def test_alerts_and_private_snapshot_once(self):
+        saved={}
+        self.g["_events"]=lambda day,kind: saved.get(kind,[])
+        def log(day,kind,stay="",data=None,single=False):
+            self.assertTrue(single)
+            self.assertNotIn(kind,saved)
+            saved[kind]=[N(payload=json.dumps(data))]
+        self.g["_log"]=log
+        self.g["_due"]=lambda day:[self.doc]
+        self.g["_rows"]=lambda now:[dict(state="مستحق",late=None),dict(state="غادر",late=None)]
+        for h,m in ((9,59),(10,0),(11,0),(12,0),(12,1),(12,30),(12,31)):
+            self.now=self.now.replace(hour=h,minute=m)
+            self.api.tick()
+            if h<12:self.assertNotIn("noon",saved)
+        self.assertEqual(self.bell.call_count,3)
+        self.g["_shift"]=lambda:None
+        self.g["_access"]=lambda p:None
+        self.assertNotIn("noon",self.api.board("P"))
+        self.f.session.user="owner"
+        b=self.api.board("P")
+        self.assertEqual((b["stamp"],len(b["noon"]),b["escalation"]),("12:00",2,1))
+
+    def test_late_checkout_and_handover(self):
+        self.g["_due"]=lambda *a:[self.doc]
+        events=[]
+        self.g["_events"]=lambda *a,**kw:events
+        till=N(name="S",property="P",outlet=None)
+        self.now=self.now.replace(hour=11)
+        self.api.guard_shift(till)
+        self.now=self.now.replace(hour=12)
+        with self.assertRaises(ValueError):self.api.guard_shift(till)
+        events.append(N(kind="late",payload='{"time":"13:00"}'))
+        self.api.guard_shift(till)
+        self.now=self.now.replace(hour=13)
+        with self.assertRaises(ValueError):self.api.guard_shift(till)
+        events.insert(0,N(kind="offer",payload='{"from":"S"}'))
+        with self.assertRaises(ValueError):self.api.guard_shift(till)
+        events.insert(0,N(kind="accept",payload='{"from":"S","to":"T"}'))
+        self.f.db.get_value.return_value="Open"
+        self.api.guard_shift(till)
+        till.name="T"
+        with self.assertRaises(ValueError):self.api.guard_shift(till)
+
+    def test_staff_cannot_change_deadline(self):
+        with self.assertRaises(ValueError):self.api.guard_time(self.doc,"14:00")
+        self.f.session.user="owner"
+        self.api._consent.set(("R","late","840",0))
+        self.api.guard_time(self.doc,"14:00")
+        with self.assertRaises(ValueError):self.api.guard_time(self.doc,"14:10")
+
+    def test_approval_invalidated_on_new_amount(self):
+        self.f.session.user="owner"
+        self.g["_position"]=lambda d:dict(due=6000,credit=0)
+        plan,_=self.api._plan(self.doc,"debt","",0)
+        self.g["_position"]=lambda d:dict(due=5000,credit=0)
+        later,_=self.api._plan(self.doc,"debt","",0)
+        self.assertNotEqual(plan["digest"],later["digest"])
+        self.f.db.sql.return_value=[("pending",)]
+        with self.assertRaises(ValueError):self.api._plan(self.doc,"debt","",0)
+
+    def test_no_other_site(self):
+        self.f.local.site="different"
+        self.api.tick()
+        self.api.validate_change(self.new,self.doc)
+        self.f.db.sql.assert_not_called()

@@ -93,7 +93,7 @@ scheduler_events = {
 		"35 5 * * *": ["kamra.telemetry.send_heartbeat"],
 		# every minute - outbound webhook retries that are due (backoff), and
 		# the ARI outbox: what waited for its batch window, pause or retry
-		"* * * * *": ["kamra.webhooks.retry_due", "kamra.channel_ari.enqueue_ari_flushes"],
+		"* * * * *": ["kamra.sarawat_departures.tick", "kamra.webhooks.retry_due", "kamra.channel_ari.enqueue_ari_flushes"],
 		# every 5 min - unacknowledged OTA bookings, in case a webhook was lost
 		"*/5 * * * *": ["kamra.channel_manager.pull_all_bookings"],
 		# 06:20 - the ARI outbox's nightly sweep: only differences (the day

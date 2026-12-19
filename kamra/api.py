@@ -1844,6 +1844,9 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 	`rate_is_final` keeps `gst_rate` as given, 0 included: for a line already
 	taxed on the document it comes from. `key` is stored on the line."""
 	_refuse_opening_balance(charge_type)
+	if charge_type=="Late Checkout":
+		from kamra.sarawat_departures import guard_fee
+		guard_fee(folio)
 	doc = frappe.get_doc("Folio", folio)
 	if charge_type in ("Room", "Discount", "Allowance"):
 		from kamra.sarawat_folio_discount import booking_discount_only
@@ -4229,7 +4232,12 @@ def folio_invoice(folio: str):
 	elif independent and frappe.local.site == OFFICIAL:
 		from kamra_erpnext_integration.live_room_transfer import enabled_providers
 		transfer_options = enabled_providers(doc.property)
+	estimate = None
+	if independent and frappe.local.site == OFFICIAL and res and res.status == "Checked In" and doc.status == "Open" and doc.folio_type == "Guest":
+		from kamra.sarawat_departures import estimate as departure_estimate
+		estimate = departure_estimate(res)
 	return {
+		"departureEstimate": estimate,
 		"independent_finance": independent,
 		"independent_transfer_providers": transfer_options,
 		"security_collection_disabled": security_collection_disabled(doc.property),
@@ -6249,7 +6257,8 @@ def _assert_settled(doc, credit_override_reason: str | None = None,
 	checks each company once for everything the stay bills to it. Returns
 	the checks that warned or were overridden, for the desk to show.
 	"""
-	if frappe.flags.allow_unsettled_checkout:
+	from kamra.sarawat_departures import _official, allow_debt
+	if frappe.flags.allow_unsettled_checkout and not _official(doc.property):
 		return []
 	from kamra.checkout import settlement_position
 	from kamra.folio import post_remaining_nights
@@ -6263,7 +6272,8 @@ def _assert_settled(doc, credit_override_reason: str | None = None,
 	position = settlement_position(doc.name, for_update=True)
 	owed, refund = position["owed"], position["refund_due"]
 	to_city_ledger = [(f, c) for f, c, _b in position["to_city_ledger"]]
-	if owed:
+	approved_debt = allow_debt(doc, position)
+	if owed and not approved_debt:
 		frappe.throw(_("Cannot check out: {0}{1:,.2f} is still owed. Collect payment "
 		               "or transfer it to the city ledger before departure.").format(symbol, owed),
 		             title=_("Settle before check-out"))
@@ -7036,6 +7046,8 @@ def set_stay_times(reservation: str, eta: str | None = None,
 	doc = frappe.get_doc("Reservation", reservation)
 	eta, etd = _stay_slot(str(doc.check_in_date), str(doc.check_out_date),
 	                      eta, etd)
+	from kamra.sarawat_departures import guard_time
+	guard_time(doc, etd)
 	if cint(doc.is_day_use):
 		doc.planned_check_in_time = eta or None
 		doc.planned_check_out_time = etd or None

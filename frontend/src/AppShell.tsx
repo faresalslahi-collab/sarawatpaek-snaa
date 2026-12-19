@@ -1,3 +1,4 @@
+import DepartureWatch from "./components/DepartureWatch"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import {
   ChevronDown,
@@ -799,6 +800,7 @@ export default function AppShell() {
               property === "فندق ومنتجع السروات بارك" && roles.some(r => ["Finance", "Hotel Admin", "Front Desk"].includes(r)) &&
               <RoomTransferBell key={user + property} property={property} />}
             {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && location.pathname !== "/assistant" && <OwnerAuditAlert key={property} property={property} />}
+            {officialSite && property && user && (canBook || can?.["Sarawat Monitor"]?.includes("open")) && <DepartureWatch key={user+property} property={property} />}
             <NotificationBell property={property} />
             <LanguageToggle />
             {user ? <AccountMenu user={user} onSignOut={signOut} /> : null}

@@ -74,6 +74,7 @@ OPERATIONS = {
 	"notifications": "bell mark_read open_one",
 	"guest_documents": "guest_file save_guest_file",
 	"booking_requests": "booking_requests",
+	"sarawat_departures": "board preview decide",
 	"sarawat_room_alerts": "inbox settle",
 	"sarawat_hall": "create_booking recover_booking confirm_booking update_booking record_payment",
 	"banquet": """banquet_catalogue function_sheet venue_availability banquet_calendar
