@@ -1072,6 +1072,8 @@ def shift_report(property: str, business_date: str | None = None,
 			session["activities"] = activities.get(session.name, {})
 			session["room_transfers"] = totals.get(session.name, {})
 			session["wallet_transfers"] = wallets.get(session.name, {})
+		from kamra.sarawat_ticket_report import attach_ticket_sales
+		attach_ticket_sales(property, date, to, sessions)
 	journal = frappe.db.sql(
 		"""
 		SELECT ct.kind, ct.mode, COUNT(*) AS txns,
