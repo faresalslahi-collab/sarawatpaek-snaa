@@ -85,6 +85,7 @@ import { hasPerm, type Can } from "./can"
 const EOD_KEYWORDS = ["End of day", "EOD", "Close the day", "Roll the date"]
 
 /** Shared tile treatment for switcher and launcher. One quiet system, not a rainbow. */
+import { officialSite, receptionOnly } from "./officialWallets"
 import { sarawatHallRental, sarawatRetail } from "./sarawatRetail"
 
 export const APP_TILE =
@@ -141,6 +142,9 @@ export const APPS: AppDef[] = [
       { to: "/in-house", label: "In House", icon: BedDouble,
         keywords: ["Arrivals", "Departures", "In-house guests", "Who is in", "Due out"] },
       { to: "/reservations", label: "Reservations", icon: ClipboardList },
+      ...(officialSite ? [{ to: "/majlis-tickets", label: "تذاكر المجالس", icon: Ticket,
+        roles: ["Front Desk", "Finance", "Hotel Admin", "System Manager", "Administrator"],
+        keywords: ["705", "808", "تذاكر", "مجلس", "Admission"] }] : []),
       { to: "/tape", label: "Tape Chart", icon: LayoutGrid, perm: ["Room", "view_tape"] },
       { to: "/room-board", label: "Room Board", icon: DoorOpen,
         keywords: ["Rooms", "Room status", "Out of order", "Room history"] },
@@ -506,6 +510,7 @@ export function appForPath(pathname: string, among: AppDef[] = APPS, keep?: stri
 export function visibleApps(roles: string[], modules?: string[], can: Can = null): AppDef[] {
   return APPS.filter(
     (a) =>
+      !(a.id === "fnb" && receptionOnly(roles)) &&
       hasPerm(can, roles, "Property", appPerm(a.id), a.roles) &&
       (!modules?.length || modules.includes(a.id)),
   )

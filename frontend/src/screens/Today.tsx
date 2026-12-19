@@ -1193,7 +1193,7 @@ export default function Today() {
         <div>
           <h1 className="text-xl font-semibold text-zinc-900">
             {t("Front Desk Overview")}
-            {officialSite && <Link to="/pos/admission" className="mx-3 rounded-lg border bg-white px-3 py-1 text-sm text-emerald-900">تذاكر المجالس</Link>}
+            {officialSite && <Link to="/majlis-tickets" className="mx-3 rounded-lg border bg-white px-3 py-1 text-sm text-emerald-900">تذاكر المجالس</Link>}
           </h1>
           <p className="mt-0.5 text-sm text-zinc-500">
             {greeting}. {t("Here's what's happening today.")}

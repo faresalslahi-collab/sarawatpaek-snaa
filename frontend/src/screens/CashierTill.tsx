@@ -1,4 +1,4 @@
-import { officialSite } from "../lib/officialWallets"
+import { officialSite, receptionOnly } from "../lib/officialWallets"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
@@ -79,6 +79,7 @@ export default function CashierTill() {
   const { t } = useT()
   const { roles } = useAuth()
   const shishaShift = isShishaCashier(roles)
+  const deskTickets = receptionOnly(roles)
   const { ensureUnlocked, withPin } = useCashierAuth()
   // the country's instant modes (system_upi bucket), "" where it has none
   const instant = useLocale().instant_payment_modes.join(" / ")
@@ -637,7 +638,7 @@ export default function CashierTill() {
                   {!shishaShift && (
                     <>
                       <p className="mt-1 text-xs text-zinc-400">
-                        {t(
+                        {deskTickets ? "تظهر هنا مقبوضات الاستقبال وتذاكر المجالس خلال الوردية." : t(
                           "Collect a payment on Front Desk (Today / reservation) or close a restaurant bill - they appear here while the till is open.",
                         )}
                       </p>
@@ -649,10 +650,10 @@ export default function CashierTill() {
                           {t("Front Desk")}
                         </Link>
                         <Link
-                          to="/pos"
+                          to={deskTickets ? "/majlis-tickets" : "/pos"}
                           className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50"
                         >
-                          {t("Restaurant POS")}
+                          {deskTickets ? "تذاكر المجالس" : t("Restaurant POS")}
                         </Link>
                       </div>
                     </>

@@ -1619,7 +1619,6 @@ export default function POS({ activity }: { activity?: string }) {
         </p>
       )}
       {officialSite && <nav dir="rtl" className="flex flex-wrap items-center gap-3 text-sm text-emerald-900"><strong>المنافذ وفحص الحوالات</strong>
-        <CounterLink className="underline" to="/pos/admission">المجالس العامة</CounterLink>
         <CounterLink className="underline" to="/pos/shisha">الشيش</CounterLink>
         <CounterLink className="underline" to="/pos/grocery">البقالة</CounterLink>
       </nav>}

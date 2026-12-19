@@ -101,6 +101,8 @@ function Counter({title,activity}:{title:string;activity:string}){
         <button className={btn} disabled={blocked||!ready||r.business_date!==state.day}
           onClick={()=>run("sell",{session:state.session,review:r.name,request_id:key.current})}>تحصيل الحوالة المعتمدة</button>}</ApprovedWallet>}
     </section>)}
-    <Link to="/pos" className="block underline print:hidden">نقاط البيع</Link>
+    {activity === "admission"
+      ? <Link to="/" className="block underline print:hidden">العودة إلى الاستقبال</Link>
+      : <Link to="/pos" className="block underline print:hidden">نقاط البيع</Link>}
   </main>
 }

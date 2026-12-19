@@ -405,7 +405,8 @@ export default function App() {
           <Route path="all-properties" element={<AllProperties />} />
           <Route path="pos" element={<SalesCounterRoute />} />
           {window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" && <>
-            <Route path="pos/admission" element={<CounterSale activity="admission" title="المجالس العامة والتذاكر" />} />
+            <Route path="majlis-tickets" element={<CounterSale activity="admission" title="تذاكر المجالس" />} />
+            <Route path="pos/admission" element={<Navigate replace to="/majlis-tickets" />} />
             <Route path="pos/shisha" element={<CounterSale activity="shisha" title="الشيش" />} />
             <Route path="pos/grocery" element={<CounterSale activity="grocery" title="البقالة" />} />
           </>}
