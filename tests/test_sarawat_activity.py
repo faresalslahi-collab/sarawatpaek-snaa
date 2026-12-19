@@ -82,3 +82,49 @@ class Activity(unittest.TestCase):
         self.assertEqual((r['rooms']['Cash'],r['majlis']['KURAIMI'],r['tickets']['ONE_CASH'],r['total']['total']),(100,200,300,50600))
         self.db.execute("UPDATE `tabKamra Transfer Review` SET status='Pending'")
         self.assertEqual(self.report('19')['receipts']['total']['other'],50500)
+
+    def test_period_receipt_gl(self):
+        import ast
+        from decimal import Decimal
+        self.db.executescript("""
+        ALTER TABLE `tabCashier Transaction` ADD COLUMN folio;
+        ALTER TABLE `tabKamra Posting Record` ADD COLUMN journal_entry;
+        ALTER TABLE `tabKamra Posting Record` ADD COLUMN payment_entry;
+        ALTER TABLE `tabKamra Posting Record` ADD COLUMN posting_date;
+        CREATE TABLE `tabGL Entry`(company,voucher_type,voucher_no,posting_date,account,is_cancelled,debit);
+        CREATE TABLE tabAccount(name,company,root_type,account_type);
+        INSERT INTO tabAccount VALUES ('drawer','co','Asset','Cash'),('wallet','co','Asset','Bank');
+        INSERT INTO `tabKamra Posting Record` VALUES
+          ('ereceipt:a',NULL,'co','hotel','Posted','J1',NULL,'17'),
+          ('ereceipt:b',NULL,'co','hotel','Posted','J2',NULL,'19'),
+          ('eapply:a',NULL,'co','hotel','Posted','J3',NULL,'19');
+        INSERT INTO `tabGL Entry` VALUES
+          ('co','Journal Entry','J1','17','drawer',0,50000),
+          ('co','Journal Entry','J2','19','wallet',0,50000),
+          ('co','Journal Entry','J2','19','wallet',1,50000),
+          ('co','Journal Entry','J3','19','drawer',0,50000);
+        """)
+        env={'Decimal':Decimal}
+        tree=ast.parse(Path('kamra/sarawat_daily.py').read_text())
+        tree.body=[fn for fn in tree.body if getattr(fn,'name','') in ('_money','_compare')]
+        exec(compile(tree,'day','exec'),env)
+        sys.modules['kamra.sarawat_daily']=Row(_money=env['_money'],_compare=env['_compare'])
+        sys.modules['kamra_erpnext_integration.pos_posting_review']=Row(source_key=lambda c,p,x:x)
+        sys.modules['frappe'].conf={'kamra_native_room_receipt_accounts':{'cashiers':{'a':'drawer'},'providers':{'JIB':'wallet'}}}
+        sys.modules['kamra.sarawat_activity']=Row(_tender=self.activity.__globals__['_tender'])
+        exec(Path('kamra/sarawat_receipt_check.py').read_text(),env)
+        books=dict(verified=True,groups={'hall':dict(amount=100000)})
+        params=dict(day='17',last='19',rooms=('DBL',),prop='hotel',company='co')
+        rows=[]
+        summary=self.activity(params,books,['e'],rows)
+        self.assertEqual(summary['receipts']['total']['total'],100000)
+        self.assertEqual(len(summary['hall']),2)
+        def check():
+            return env['reconcile'](params,rows,summary,books)['hall']
+        self.assertEqual(check(),dict(amount=100000,ledger=100000,delta=0,state='equal'))
+        self.db.execute("UPDATE `tabGL Entry` SET account='drawer' WHERE voucher_no='J2'")
+        self.assertEqual(check()['state'],'review')
+        self.db.execute("UPDATE `tabGL Entry` SET is_cancelled=1 WHERE voucher_no='J2'")
+        self.assertEqual(check()['delta'],-50000)
+        books['verified']=False
+        self.assertEqual(check()['state'],'unavailable')

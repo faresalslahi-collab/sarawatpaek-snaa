@@ -84,6 +84,7 @@ def _books(params, events=None):
 	from kamra_erpnext_integration.pos_posting_review import source_key
 
 	day = params["day"]
+	params = dict(params, last=params.get("last",day))
 	verified = company_is_verified_property(COMPANY, PROPERTY)
 	profiles = frappe.conf.get("kamra_native_folio_services") or {}
 	accounts = {
@@ -103,10 +104,10 @@ def _books(params, events=None):
 		LEFT JOIN `tabReservation` s ON s.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
 		  AND s.property=f.property
 		LEFT JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=f.property
-		WHERE f.property=%(prop)s AND fc.posting_date=%(day)s AND fc.charge_type IN ('Room','Rate Adjustment')
+		WHERE f.property=%(prop)s AND fc.posting_date BETWEEN %(day)s AND %(last)s AND fc.charge_type IN ('Room','Rate Adjustment')
 	""", params, as_dict=True)
 	markers = frappe.get_all("Kamra Posting Record",
-		filters={"company":COMPANY,"source_property":PROPERTY,"posting_date":day},
+		filters={"company":COMPANY,"source_property":PROPERTY,"posting_date":["between",[day,params["last"]]]},
 		fields=["source_key","sales_invoice","status"])
 	links = {m.source_key:m.sales_invoice for m in markers if m.sales_invoice and m.status in ("Invoiced","Posted")}
 	missing = dict.fromkeys(accounts, 0)
@@ -131,13 +132,13 @@ def _books(params, events=None):
 		SELECT SUM(i.rate) FROM `tabKamra Admission Ticket` t
 		JOIN `tabPOS Order` o ON o.name=t.pos_order AND o.property=t.property AND o.business_date=t.admission_day
 		JOIN `tabPOS Order Item` i ON i.parent=o.name AND i.name=t.order_line AND i.voided=0
-		WHERE t.property=%(prop)s AND t.admission_day=%(day)s AND o.outlet=%(outlet)s
+		WHERE t.property=%(prop)s AND t.admission_day BETWEEN %(day)s AND %(last)s AND o.outlet=%(outlet)s
 		  AND o.paid=1 AND o.status='Delivered'
 	""", dict(params,outlet=ADMISSION))[0][0])
 	gl = frappe.db.sql("""
 		SELECT g.account, g.voucher_type, g.voucher_no, SUM(g.credit-g.debit) AS net
 		FROM `tabGL Entry` g JOIN `tabAccount` a ON a.name=g.account AND a.company=g.company
-		WHERE g.company=%(company)s AND g.posting_date=%(day)s AND g.is_cancelled=0 AND a.root_type='Income'
+		WHERE g.company=%(company)s AND g.posting_date BETWEEN %(day)s AND %(last)s AND g.is_cancelled=0 AND a.root_type='Income'
 		GROUP BY g.account,g.voucher_type,g.voucher_no
 	""", params, as_dict=True) if verified else []
 	valid = set(frappe.get_all("Account", filters={"company":COMPANY,"root_type":"Income","is_group":0,
@@ -198,3 +199,31 @@ def _report(property, day, detail):
 def alerts(property: str):
 	report = _report(property, None, False)
 	return {"day": report["day"], "holds": report["holds"]}
+
+
+def _bounds(start, end, current):
+	from datetime import date
+	first, last = date.fromisoformat(start), date.fromisoformat(end)
+	if not current or first > last or last > getdate(current):
+		frappe.throw("تحقق من ترتيب التاريخين ويوم العمل الجاري.")
+	return first, last
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def period(property: str, start: str, end: str):
+	"""Owner-only read. Each source is selected once over inclusive business dates."""
+	_guard(property)
+	if (frappe.local.site != OFFICIAL or frappe.conf.get("kamra_finance_company") != COMPANY
+			or frappe.db.get_value("Company", COMPANY, "default_currency") != "YER"):
+		frappe.throw("تعذر التحقق من الشركة والعملة.", frappe.PermissionError)
+	from kamra.sarawat_activity import activity
+	from kamra.sarawat_receipt_check import reconcile
+	current = frappe.db.get_value("Property", PROPERTY, "business_date")
+	first, last = _bounds(start, end, current)
+	params = dict(prop=PROPERTY,day=first,last=last,company=COMPANY,rooms=tuple(sorted(ROOM_CODES)))
+	events, receipts = [], []
+	books = _books(params, events)
+	summary = activity(params, books, events, receipts)
+	return dict(start=str(first), end=str(last), current=str(current), books=books, activity=summary,
+		payments=reconcile(params, receipts, summary, books))

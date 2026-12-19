@@ -19,41 +19,92 @@ type Activity = {
   receipts: Record<Sector | "total", Record<Tender | "total", number>>
   hall: {event: string; collected: string; earned: string | null; mode: Tender; amount: number}[]
 }
-function ActivitySummary({data}: {data: Report}) {
+function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books">; span?: Span}) {
   const {receipts, hall, revenue} = data.activity
   const modes = (Object.keys(tenders) as Tender[]).filter(m => m !== "other" || receipts.total.other > 0)
   return <section className="space-y-3">
     <h3 className="font-semibold">إيرادات الأنشطة ومقبوضاتها · <bdi>{data.day}</bdi></h3>
     <div className="grid grid-cols-2 gap-2">
       <div className="rounded-lg bg-emerald-50 p-3">إيراد مثبت قبل الضريبة<strong dir="ltr" className="block text-right text-xl">{num(revenue)}</strong></div>
-      <div className="rounded-lg bg-sky-50 p-3">مقبوضات يوم العمل<strong dir="ltr" className="block text-right text-xl">{num(receipts.total.total)}</strong></div>
+      <div className="rounded-lg bg-sky-50 p-3">{span?"مقبوضات الفترة":"مقبوضات يوم العمل"}<strong dir="ltr" className="block text-right text-xl">{num(receipts.total.total)}</strong></div>
     </div>
     <div className="overflow-x-auto"><table className={grid}>
-      <thead><tr><th>النشاط</th><th>الإيراد</th><th>تاريخ الإثبات</th>{modes.map(m=><th key={m}>{tenders[m]}</th>)}<th>المقبوض</th></tr></thead>
+      <thead><tr><th>النشاط</th><th>الإيراد</th>{!span && <th>تاريخ الإثبات</th>}{modes.map(m=><th key={m}>{tenders[m]}</th>)}<th>المقبوض</th></tr></thead>
       <tbody>{(Object.keys(departments) as Sector[]).map(k=>{
         const group=data.books.groups[k]
         return <tr key={k}><td>{departments[k]}</td><td dir="ltr">{num(group.amount)}</td>
-          <td dir="ltr">{group.state==="equal" ? data.day : group.state==="empty" ? "—" : "راجع المطابقة"}</td>
+          {!span && <td dir="ltr">{group.state==="equal" ? data.day : group.state==="empty" ? "—" : "راجع المطابقة"}</td>}
           {modes.map(m=><td key={m} dir="ltr">{num(receipts[k][m])}</td>)}<td dir="ltr">{num(receipts[k].total)}</td></tr>
       })}</tbody>
-      <tfoot className="bg-zinc-50 font-semibold"><tr><td>الإجمالي</td><td dir="ltr">{num(revenue)}</td><td>—</td>
+      <tfoot className="bg-zinc-50 font-semibold"><tr><td>الإجمالي</td><td dir="ltr">{num(revenue)}</td>{!span && <td>—</td>}
         {modes.map(m=><td key={m} dir="ltr">{num(receipts.total[m])}</td>)}<td dir="ltr">{num(receipts.total.total)}</td></tr></tfoot>
     </table></div>
-    <p className="text-sm text-zinc-600">تاريخ القبض في الجدول هو <bdi>{data.day}</bdi>. تشمل المقبوضات العربون قبل الاسترداد وتستثني التأمينات. تعرض حسابات الإقامة خدماتها أيضًا. لا تُجمع المقبوضات مع الإيراد.</p>
+    <p className="text-sm text-zinc-600">{span?"كل سند محسوب بتاريخ قبضه.":"تاريخ القبض "+data.day+"."} تشمل المقبوضات العربون قبل الاسترداد وتستثني التأمينات. تعرض حسابات الإقامة خدماتها أيضًا. لا تُجمع المقبوضات مع الإيراد.</p>
     {hall.length>0 && <>
-      <h4 className="font-semibold">سندات القاعة المرتبطة باليوم</h4>
+      <h4 className="font-semibold">سندات القاعة</h4>
       <div className="overflow-x-auto"><table className={grid}>
         <thead><tr><th>الحجز</th><th>تاريخ القبض</th><th>الطريقة</th><th>المبلغ</th><th>تاريخ إثبات الإيراد</th></tr></thead>
         <tbody>{hall.map((h,i)=><tr key={i}><td dir="ltr">{h.event}</td>
-          <td><bdi>{h.collected}</bdi>{h.collected!==data.day && <small className="block text-zinc-600">خارج مقبوضات اليوم</small>}</td>
+          <td><bdi>{h.collected}</bdi>{(span ? h.collected<span.start || h.collected>span.end : h.collected!==data.day) && <small className="block text-zinc-600">خارج الإجمالي</small>}</td>
           <td>{tenders[h.mode]}</td><td dir="ltr">{num(h.amount)}</td><td><bdi>{h.earned || "لم يُثبت بعد"}</bdi></td></tr>)}</tbody>
       </table></div>
-      <p className="text-sm text-zinc-600">يشمل التفصيل سندات فواتير اليوم حتى لو قُبضت سابقًا. يدخل كل سند في إجمالي يوم قبضه مرة واحدة.</p>
+      <p className="text-sm text-zinc-600">يشمل التفصيل سندات الفواتير المعروضة حتى لو قُبضت سابقًا. يدخل كل سند في إجمالي يوم قبضه مرة واحدة.</p>
     </>}
   </section>
 }
 
+type Span = {start: string; end: string}
+type Period = Span & Pick<Report,"books"|"activity"> & {payments: Record<Sector,Group>; current: string}
+function PeriodPanel({property, dates, back}: {property:string; dates:string[]; back:()=>void}) {
+  const [start,setStart]=useState(dates.filter(d=>d.slice(0,7)===dates[0].slice(0,7)).at(-1) || dates[0])
+  const [end,setEnd]=useState(dates[0])
+  const [result,setResult]=useState<Period>()
+  const [loading,setLoading]=useState(false)
+  const [failed,setFailed]=useState(false)
+  const invalid=!start || !end || start>end || end>dates[0]
+  async function load() {
+    if (loading || invalid) return
+    setLoading(true); setResult(undefined); setFailed(false)
+    try {
+      setResult(await call<Period>("kamra.sarawat_daily.period",{property, start, end}))
+    } catch {setFailed(true)} finally {setLoading(false)}
+  }
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-end gap-3">
+      <label>من تاريخ<input type="date" className="mt-1 block rounded-lg border p-2" max={dates[0]} disabled={loading}
+        value={start} onChange={e=>{setStart(e.target.value);setResult(undefined);setFailed(false)}} /></label>
+      <label>إلى تاريخ<input type="date" className="mt-1 block rounded-lg border p-2" max={dates[0]} disabled={loading}
+        value={end} onChange={e=>{setEnd(e.target.value);setResult(undefined);setFailed(false)}} /></label>
+      <button className="rounded-lg bg-emerald-900 px-4 py-2 text-white disabled:opacity-50" disabled={invalid||loading} onClick={load}>{loading?"جارٍ المطابقة…":"عرض الفترة"}</button>
+      <button className="p-2 underline" onClick={back}>العودة للتقرير اليومي</button>
+    </div>
+    <p className="text-sm">تشمل الفترة يوم البداية ويوم النهاية. المبالغ بالريال اليمني.</p>
+    {invalid && <p role="alert">اختر تاريخين بالترتيب حتى يوم العمل الجاري.</p>}
+    {failed && <p role="alert">تعذّر تحميل الفترة. لم تُحتسب أي أرقام.</p>}
+    {result && <>
+      {end===result.current && <p className="rounded-lg bg-amber-50 p-2">تشمل الفترة يوم العمل المفتوح وقد تتغير أرقامه.</p>}
+      <ActivitySummary data={{...result, day:start+" – "+end}} span={result}/>
+      <h3 className="font-semibold">مطابقة الفترة مع دفتر أستاذ ERPNext</h3>
+      <p className="text-sm">الفرق يساوي الأستاذ ناقص Kamra. تُطابق المقبوضات بقيود القبض المرتبطة فقط، وتُستبعد قيود تسوية الدفعات.</p>
+      {(["groups","payments"] as const).map(type=><div key={type}>
+        <h4 className="mb-2 font-medium">{type==="groups"?"الإيرادات":"المقبوضات"}</h4>
+        <div className="overflow-x-auto"><table className={grid}>
+          <thead><tr>{["النشاط","Kamra","الأستاذ","الفرق","النتيجة"].map(h=><th key={h}>{h}</th>)}</tr></thead>
+          <tbody>{(Object.keys(departments) as Sector[]).map(k=>{
+            const g=type==="groups"?result.books.groups[k]:result.payments[k]
+            return <tr key={k}><td>{departments[k]}</td>
+              {[g.amount,g.ledger,g.delta].map((a,i)=><td dir="ltr" key={i}>{num(a)}</td>)}
+              <td className={g.state==="equal"?"text-emerald-700":g.state==="empty"?"":"text-amber-800"}>{statuses[g.state]}</td></tr>
+          })}</tbody>
+        </table></div>
+      </div>)}
+      <p className="text-sm">حركات تحتاج مراجعة {result.books.pending} · رسوم غير مصنفة {result.books.unknown} · إيرادات أخرى في الأستاذ {num(result.books.other)}</p>
+    </>}
+  </div>
+}
+
 export default function SarawatDaily({ property, updated }: {property: string; updated: string}) {
+  const [periodDates,setPeriodDates]=useState<string[]>()
   const [day, setDay] = useState("")
   const [data, setData] = useState<Report>()
   const [failed, setFailed] = useState(false)
@@ -64,9 +115,14 @@ export default function SarawatDaily({ property, updated }: {property: string; u
     }).catch(() => { if (active) { setData(undefined); setFailed(true) } })
     return () => { active = false }
   }, [property, day, updated])
+  if(periodDates) return <section className="space-y-4 rounded-xl border bg-white p-5">
+    <h2 className="text-lg font-semibold">تقرير المدير المالي لفترة</h2>
+    <PeriodPanel property={property} dates={periodDates} back={()=>setPeriodDates(undefined)} />
+  </section>
   return <section className="space-y-4 rounded-xl border bg-white p-5">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold">تقرير المدير المالي اليومي</h2>
+      {data && <button className="rounded-lg border border-emerald-900 px-3 py-2 text-emerald-900" onClick={()=>setPeriodDates(data.dates)}>من تاريخ إلى تاريخ</button>}
       {data && <select className="rounded-lg border p-2" aria-label="يوم التقرير" value={day} onChange={e=>{setDay(e.target.value); setData(undefined)}}>
         {data.dates.map((d,i)=><option key={d} value={i ? d : ""}>{d} · {i ? "مقفل" : "يوم العمل الجاري"}</option>)}
       </select>}

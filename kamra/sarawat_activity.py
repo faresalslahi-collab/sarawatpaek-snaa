@@ -14,7 +14,7 @@ def _tender(row):
 	return "other"
 
 
-def _summary(day, groups, rows):
+def _summary(day, groups, rows, last=None):
 	by_activity = {k: dict.fromkeys(MODES, Decimal(0)) for k in groups}
 	seen = set()
 	hall = []
@@ -25,7 +25,7 @@ def _summary(day, groups, rows):
 		seen.add(identity)
 		amount = Decimal(str(row.amount)).quantize(Decimal("0.01"))
 		mode = _tender(row)
-		if str(row.collected) == str(day):
+		if str(day) <= str(row.collected) <= str(last or day):
 			by_activity[row.activity][mode] += amount
 		if row.activity == "hall":
 			hall.append(dict(event=row.booking, collected=str(row.collected), earned=row.earned,
@@ -37,17 +37,17 @@ def _summary(day, groups, rows):
 	return dict(receipts=receipts, revenue=float(revenue), hall=hall)
 
 
-def activity(params, books, events):
+def activity(params, books, events, collected=None):
 	from kamra_erpnext_integration.hall_finance import key
 	from kamra_erpnext_integration.official_counters import ADMISSION
 	from kamra.sarawat_reception_discount import MAJLIS_CODES
 
 	# Each base row is one receipt. A review may identify a tender but cannot
 	# create another payment. Deposits held as security and refunds are excluded.
-	args = dict(params, majlis=tuple(sorted(MAJLIS_CODES)), outlet=ADMISSION,
+	args = dict(params, last=params.get("last", params["day"]), majlis=tuple(sorted(MAJLIS_CODES)), outlet=ADMISSION,
 		events=tuple(events) or ("",))
 	rows = frappe.db.sql("""
-		SELECT fp.name AS receipt, fp.posting_date AS collected, fp.mode, fp.amount,
+		SELECT fp.name AS receipt, fp.payment_kind, fp.parent AS folio, fp.posting_date AS collected, fp.mode, fp.amount,
 			CASE WHEN rt.room_type_code IN %(rooms)s THEN 'rooms' ELSE 'majlis' END AS activity,
 			(SELECT CASE WHEN COUNT(DISTINCT v.provider)=1 THEN MAX(v.provider) END
 			 FROM `tabKamra Transfer Review` v WHERE v.property=f.property AND v.status='Approved'
@@ -56,19 +56,19 @@ def activity(params, books, events):
 		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
 		JOIN `tabReservation` s ON s.name=f.reservation AND s.property=f.property
 		JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=s.property
-		WHERE fp.parenttype='Folio' AND f.property=%(prop)s AND fp.posting_date=%(day)s
+		WHERE fp.parenttype='Folio' AND f.property=%(prop)s AND fp.posting_date BETWEEN %(day)s AND %(last)s
 		  AND fp.payment_kind IN ('Payment','Advance') AND fp.amount>0
 		  AND (rt.room_type_code IN %(rooms)s OR rt.room_type_code IN %(majlis)s)
 	""", args, as_dict=True)
 	rows.extend(frappe.db.sql("""
-		SELECT c.name AS receipt, c.business_date AS collected, c.mode, c.amount, 'tickets' AS activity,
+		SELECT c.name AS receipt, c.pos_order, c.business_date AS collected, c.mode, c.amount, 'tickets' AS activity,
 			(SELECT CASE WHEN COUNT(DISTINCT v.provider)=1 THEN MAX(v.provider) END
 			 FROM `tabKamra Transfer Review` v WHERE v.property=c.property AND v.status='Approved'
 			   AND v.source_order=c.pos_order AND v.collector=c.posted_by
 			   AND v.reference=c.reference AND v.amount=c.amount AND v.currency='YER') AS wallet
 		FROM `tabCashier Transaction` c
 		JOIN `tabPOS Order` o ON o.name=c.pos_order AND o.property=c.property AND o.outlet=c.outlet
-		WHERE c.property=%(prop)s AND c.outlet=%(outlet)s AND c.business_date=%(day)s
+		WHERE c.property=%(prop)s AND c.outlet=%(outlet)s AND c.business_date BETWEEN %(day)s AND %(last)s
 		  AND c.kind='Payment' AND c.amount>0 AND o.paid=1 AND o.status='Delivered'
 	""", args, as_dict=True))
 	hall = frappe.db.sql("""
@@ -81,7 +81,7 @@ def activity(params, books, events):
 		FROM `tabBanquet Receipt` br JOIN `tabVenue Booking` b ON b.name=br.parent
 		WHERE b.property=%(prop)s AND br.parenttype='Venue Booking' AND br.parentfield='receipts'
 		  AND br.kind IN ('Advance','Payment') AND br.amount>0
-		  AND (br.receipt_date=%(day)s OR br.parent IN %(events)s)
+		  AND (br.receipt_date BETWEEN %(day)s AND %(last)s OR br.parent IN %(events)s)
 		ORDER BY br.parent,br.receipt_date,br.name
 	""", args, as_dict=True)
 	if hall:
@@ -96,4 +96,6 @@ def activity(params, books, events):
 			earned = dates.get(keys[row.booking])
 			row.earned = str(earned) if earned else None
 		rows.extend(hall)
-	return _summary(params["day"], books["groups"], rows)
+	if collected is not None:
+		collected.extend(row for row in rows if str(params["day"]) <= str(row.collected) <= str(args["last"]))
+	return _summary(params["day"], books["groups"], rows, args["last"])
