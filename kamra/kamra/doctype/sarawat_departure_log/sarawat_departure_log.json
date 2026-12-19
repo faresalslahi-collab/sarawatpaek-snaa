@@ -9,5 +9,5 @@
   {"fieldname":"stay","fieldtype":"Data","label":"Reservation","search_index":1},
   {"fieldname":"actor","fieldtype":"Data","label":"Actor"},
   {"fieldname":"payload","fieldtype":"Long Text","label":"Snapshot"}
- ],"permissions":[],"links":[],"actions":[],"states":[],"sort_field":"creation","sort_order":"DESC"
+ ],"permissions":[{"role":"System Manager","read":1}],"links":[],"actions":[],"states":[],"sort_field":"creation","sort_order":"DESC"
 }

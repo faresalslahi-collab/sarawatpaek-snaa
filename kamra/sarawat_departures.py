@@ -409,3 +409,12 @@ def decide(property:str,id:str,action:str,target:str="",fee:float=0,digest:str="
 		return {"ok":True}
 	finally:
 		_consent.reset(token)
+
+
+def private_log_query(user=None, **kwargs):
+	"""Only the guarded board may expose departure snapshots."""
+	return "1=0"
+
+
+def private_log_permission(doc, **kwargs):
+	return False

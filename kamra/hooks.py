@@ -313,6 +313,7 @@ _PROPERTY_SCOPED = (
 _CONNECTION_SCOPED = ("Channel ARI State", "Channel Room Mapping")
 
 permission_query_conditions = {
+	"Sarawat Departure Log": "kamra.sarawat_departures.private_log_query",
 	"Guest": "kamra.authz.guest_query_conditions",
 	"Itinerary": "kamra.authz.itinerary_query_conditions",
 	**{dt: "kamra.authz.property_query_conditions" for dt in _PROPERTY_SCOPED},
@@ -323,6 +324,7 @@ permission_query_conditions = {
 }
 
 has_permission = {
+	"Sarawat Departure Log": "kamra.sarawat_departures.private_log_permission",
 	"Guest": "kamra.authz.guest_has_permission",
 	"Itinerary": "kamra.authz.itinerary_has_permission",
 	**{dt: "kamra.authz.property_has_permission" for dt in _PROPERTY_SCOPED},
