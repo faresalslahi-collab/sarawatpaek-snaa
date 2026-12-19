@@ -12,6 +12,7 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 type SessionRow = Record<string, unknown> & {
+  activities?: Record<string, number>
   wallet_transfers?: Record<string, number>
   room_transfers?: Record<string, number>
   name: string
@@ -241,7 +242,13 @@ export default function CashierShiftReport() {
       ) : null}
 
       {report?.sessions.some(s => s.room_transfers) && <section dir="rtl">
-        <h2 className="mb-2 text-sm font-semibold">حوالات الغرف والقاعة المرحّلة حسب الوردية</h2>
+        <h2 className="mb-2 text-sm font-semibold">تحصيل حسب النشاط والوردية</h2>
+        <p className="text-xs">تفصيل للمقبوضات ضمن الإجمالي، وقد يختلف عن الإيراد المستحق.</p>
+        {report.sessions.map(s => <div key={s.name} className="my-3 flex flex-wrap gap-4 rounded-xl border bg-white p-3 text-sm">
+          <strong>{s.cashier_id || s.user} · {s.name}</strong>
+          {Object.entries(s.activities || {}).map(([label,amount]) => <span key={label}>{label} · {inr(amount)}</span>)}
+        </div>)}
+        <h2 className="mb-2 text-sm font-semibold">الحوالات المرحّلة حسب الوردية</h2>
         <p className="mb-2 text-xs text-zinc-500">تفصيل للتحويلات البنكية في اليومية. لا يُضاف إلى الإجمالي أو النقد المطلوب تسليمه.</p>
         <div className="overflow-x-auto rounded-xl border bg-white">
           <table className="w-full text-right text-sm">

@@ -11,7 +11,7 @@ from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
 
 PROPERTY = "فندق ومنتجع السروات بارك"
 ROOM_CODES = frozenset({"DBL", "TWN", "TRP", "DLUX", "MSUT", "LSUT"})
-MAJLIS_CODES = frozenset({"PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G"})
+MAJLIS_CODES = frozenset({"PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G", "PMJ-705"})
 RECEPTION_CODES = ROOM_CODES | MAJLIS_CODES
 MIN_PERCENT = Decimal("12.5")
 MAX_PERCENT = Decimal("25")
@@ -73,6 +73,8 @@ def eligible_stay(code, first, last):
 
 
 def _max_discount(tariff, code):
+	if code == "PMJ-705" and tariff == 30000:
+		return Decimal("10000")
 	if code == "DBL" and tariff == DBL_DISCOUNT_TARIFF:
 		return DBL_DISCOUNT_MAX
 	return tariff * MAX_PERCENT / 100
@@ -85,8 +87,9 @@ def policy_options(property, rooms):
 		"min_percent": float(MIN_PERCENT), "max_percent": float(MAX_PERCENT),
 		"daily_majlis": [r.name for r in rooms if r.room_type_code in MAJLIS_CODES],
 		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in RECEPTION_CODES},
-		"max_amounts": {r.name: int(DBL_DISCOUNT_MAX) for r in rooms
-		                if r.room_type_code == "DBL" and flt(r.base_price) == float(DBL_DISCOUNT_TARIFF)},
+		"min_amounts": {r.name: 1 for r in rooms if r.room_type_code == "PMJ-705" and flt(r.base_price) == 30000},
+		"max_amounts": {r.name: int(_max_discount(Decimal(str(r.base_price)), r.room_type_code)) for r in rooms
+		                if (r.room_type_code == "PMJ-705" and flt(r.base_price) == 30000) or (r.room_type_code == "DBL" and flt(r.base_price) == float(DBL_DISCOUNT_TARIFF))},
 	}
 
 
@@ -100,6 +103,10 @@ def validate_discount_amount(amount, tariff, code=None):
 	if not base.is_finite() or base <= 0:
 		frappe.throw(_("تعرفة هذا النوع غير محددة. راجع إدارة الفندق."))
 	maximum = _max_discount(base, code)
+	if code == "PMJ-705" and base == 30000:
+		if not value.is_finite() or value != value.to_integral_value() or not 0 <= value <= maximum:
+			frappe.throw(_("خصم مجلس 705 من صفر إلى 10,000 ريال صحيح."))
+		return value
 	if (not value.is_finite() or value != value.to_integral_value() or value < 0
 			or (value and not base * MIN_PERCENT / 100 <= value <= maximum)):
 		if code == "DBL" and base == DBL_DISCOUNT_TARIFF:

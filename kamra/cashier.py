@@ -171,6 +171,12 @@ def till_state(property: str) -> dict[str, Any]:
 
 
 def _require_outlet_session(property: str, outlet: str, session: str | None = None) -> str:
+	ctx = getattr(frappe.flags, "sarawat_counter", None)
+	if ctx and ctx.activity == "admission" and ctx.outlet == outlet and ctx.property == property:
+		from kamra_erpnext_integration.official_counters import till
+		if session and session != ctx.session:
+			frappe.throw("الوردية غير مطابقة.")
+		return till("admission", ctx.session).name
 	from kamra.authz import assert_pos_access
 	assert_pos_access("POS Outlet", outlet, property)
 	filters = {"property": property, "outlet": outlet, "status": "Open",
@@ -1060,7 +1066,10 @@ def shift_report(property: str, business_date: str | None = None,
 		from kamra.sarawat_hall import wallet_breakdown
 		totals = shift_receipts(property, date, to)
 		wallets = wallet_breakdown(property, date, to, totals)
+		from kamra_erpnext_integration.official_counters import breakdown
+		activities = breakdown(property, date, to, wallets)
 		for session in sessions:
+			session["activities"] = activities.get(session.name, {})
 			session["room_transfers"] = totals.get(session.name, {})
 			session["wallet_transfers"] = wallets.get(session.name, {})
 	journal = frappe.db.sql(

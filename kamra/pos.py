@@ -61,6 +61,10 @@ def outlets(property: str):
 		        "levy_taxable", "prices_include_tax", "prices_include_levy"],
 		order_by="outlet_name")
 	allowed = allowed_pos_records("POS Outlet", property)
+	# Official counters issue receipts only through the dedicated, shift-bound screen.
+	if frappe.local.site == "sarawatpark-official.nvi.frappe.cloud":
+		from kamra_erpnext_integration.official_counters import activity_of
+		rows = [row for row in rows if not activity_of(row.name)]
 	if allowed is not None:
 		rows = [row for row in rows if row.name in allowed]
 	if retail_counters_only(frappe.local.site):

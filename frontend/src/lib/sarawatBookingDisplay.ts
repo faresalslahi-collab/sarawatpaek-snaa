@@ -3,7 +3,7 @@
 const SARAWAT = "فندق ومنتجع السروات بارك"
 const TYPES = new Set([
   "DBL", "TWN", "TRP", "DLUX", "MSUT", "LSUT",
-  "PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G",
+  "PMJ-A", "PMJ-B", "PMJ-C", "VMJ-A", "VMJ-B", "VMJ-C", "VMJ-G", "PMJ-705",
 ].map((code) => `${SARAWAT}-${code}`))
 const PRE_STAY = new Set(["Waitlist", "Inquiry", "Quoted", "Requested", "Held", "Pending Payment", "Confirmed"])
 const MANAGEMENT = new Set(["Administrator", "System Manager", "Hotel Admin", "Finance", "Revenue Manager"])
