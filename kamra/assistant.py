@@ -1292,6 +1292,9 @@ def ask(property: str, messages, lang: str | None = None):
 	"""One Kamra Agent turn: history in, answer out. The model may call
 	governed tools along the way; every call is returned so the UI can
 	show what actually happened."""
+	from kamra.sarawat_finance_scope import OFFICIAL
+	if frappe.local.site == OFFICIAL:
+		frappe.throw("استخدم شاشة المراقبة المخصصة للقراءة فقط.", frappe.PermissionError)
 	s = _settings(property)
 	if not (s and s.enabled):
 		frappe.throw("The AI assistant is not enabled for this property - "
@@ -1365,6 +1368,9 @@ def ask_stream(property: str, messages, lang: str | None = None):
 	"""
 	from werkzeug.wrappers import Response
 
+	from kamra.sarawat_finance_scope import OFFICIAL
+	if frappe.local.site == OFFICIAL:
+		frappe.throw("استخدم شاشة المراقبة المخصصة للقراءة فقط.", frappe.PermissionError)
 	s = _settings(property)
 	if not (s and s.enabled):
 		frappe.throw("The AI assistant is not enabled for this property.")
@@ -1531,6 +1537,9 @@ def help_ask(property: str, messages):
 	AI key. Events: token {text} · error {message} · done {}."""
 	from werkzeug.wrappers import Response
 
+	from kamra.sarawat_finance_scope import OFFICIAL
+	if frappe.local.site == OFFICIAL:
+		frappe.throw("استخدم شاشة المراقبة المخصصة للقراءة فقط.", frappe.PermissionError)
 	s = _settings(property)
 	if not (s and s.enabled):
 		frappe.throw("The AI assistant is not enabled for this property.")

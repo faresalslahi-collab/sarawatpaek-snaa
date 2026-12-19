@@ -121,10 +121,14 @@ const statusTone: Record<string, "zinc" | "sky" | "amber" | "rose" | "green"> = 
   Expired: "zinc",
 }
 
+import { officialSite } from "../lib/officialWallets"
+import SarawatMonitor from "./SarawatMonitor"
+
 export default function Agents() {
   useUILanguage()
   const property = getCurrentProperty()
   const [panel, setPanel] = useState<"none" | "connect">("none")
+  if (officialSite) return <SarawatMonitor key={property} property={property} />
 
   return (
     <div className="space-y-4">

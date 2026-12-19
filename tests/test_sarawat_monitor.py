@@ -1,0 +1,58 @@
+import ast
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
+
+
+class MonitorTests(unittest.TestCase):
+	def setUp(self):
+		tree = ast.parse(Path("kamra/sarawat_monitor.py").read_text())
+		tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+		for fn in tree.body:
+			fn.decorator_list = []
+		self.env = dict(OFFICIAL="official", PROPERTY="hotel", frappe=SimpleNamespace(
+			local=SimpleNamespace(site="official"), PermissionError=PermissionError,
+			throw=Mock(side_effect=PermissionError)))
+		exec(compile(tree, "monitor", "exec"), self.env)
+
+	def test_counts(self):
+		sessions = [dict(status="Closed", variance=2, ticket_sales={"matched":False}),
+			dict(status="Open", variance=3, ticket_sales={"matched":True})]
+		self.assertEqual(self.env["_counts"](sessions, [("Pending", 4), ("Approved", 1)]),
+			dict(open=1, variance=1, tickets=1, pending=4, approved=1))
+
+	def test_denied(self):
+		for prop in ["unrelated", "hotel"]:
+			if prop == "hotel":
+				self.env["frappe"].local.site = "other"
+			with self.assertRaises(PermissionError):
+				self.env["_guard"](prop)
+
+	def test_no_execution(self):
+		requests = Mock()
+		requests.post.return_value.status_code = 200
+		requests.post.return_value.json.return_value = {"choices":[{"message":{
+			"tool_calls":[{"name":"collect"}], "content":"text"}}]}
+		self.env.update(_guard=Mock(), _provider=Mock(return_value=Mock(model="example")))
+		self.env["_provider"].return_value.get_password.return_value = "dummy"
+		with patch.dict("sys.modules", {"requests":requests}):
+			self.assertEqual(self.env["question"]("hotel","test"),"text")
+		args = requests.post.call_args.kwargs
+		self.assertFalse(args["allow_redirects"])
+		self.assertNotIn("tools", args["json"])
+		self.assertNotIn("hotel", str(args["json"]))
+		self.assertFalse(args["json"]["store"])
+
+	def test_legacy_blocked_before_provider(self):
+		tree = ast.parse(Path("kamra/assistant.py").read_text())
+		for name in ("ask", "ask_stream", "help_ask"):
+			fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name==name)
+			fn.decorator_list = []
+			self.env["_settings"] = Mock()
+			with patch.dict("sys.modules", {"kamra.sarawat_finance_scope":SimpleNamespace(OFFICIAL="official"),
+				"werkzeug.wrappers":Mock()}):
+				exec(compile(ast.Module(body=[fn],type_ignores=[]), "assistant", "exec"), self.env)
+				with self.assertRaises(PermissionError):
+					self.env[name]("hotel", [])
+				self.env["_settings"].assert_not_called()
