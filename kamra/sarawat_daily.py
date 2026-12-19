@@ -163,8 +163,13 @@ def _books(params, events=None):
 
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
-def daily(property: str, day: str | None = None):
-	return _report(property, day, True)
+def daily(property: str, day: str | None = None, include_review: int = 0):
+	report = _report(property, day, True)
+	if not include_review:
+		return report
+	from kamra.sarawat_post_audit import review
+	report["postAudit"] = review(report["dates"], day)
+	return report
 
 
 def _report(property, day, detail):
@@ -198,7 +203,10 @@ def _report(property, day, detail):
 @require_perm("Cashier Session", "view_tills")
 def alerts(property: str):
 	report = _report(property, None, False)
-	return {"day": report["day"], "holds": report["holds"]}
+	from kamra.sarawat_post_audit import review
+	rows = review(report["dates"])
+	return {"day": report["day"], "holds": report["holds"],
+		"differences": sum(len(r["issues"]) for r in rows), "pending": sum(len(r["pending"]) for r in rows)}
 
 
 def _bounds(start, end, current):

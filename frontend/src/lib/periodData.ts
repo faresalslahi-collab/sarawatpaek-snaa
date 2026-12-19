@@ -3,7 +3,7 @@ export const statuses = { equal: "متطابق", review: "يحتاج مراجع�
 export type Group = { amount: number; ledger: number | null; delta: number | null; state: keyof typeof statuses; unlinked: number | null }
 export type Amounts = { received: number; refund: number; discount: number; allowance: number; due: number; credit: number }
 export type Stay = Amounts & { stay: string; unit: string; code: string; nightly: number | null; offered: number | null; rental: number; folios: number; discrepancies: number; occupied: number }
-export type Report = { activity: Activity; holds: string[]; day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
+export type Report = { postAudit?: {day:string;checked?:string;revenue?:number;advances?:number;settled?:number;issues:string[];pending:string[]}[]; activity: Activity; holds: string[]; day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
   books: { groups: Record<keyof typeof departments, Group>; verified: boolean; pending: number; unknown: number; other: number | null } }
 export const tenders = {Cash:"نقد", JIB:"جيب", KURAIMI:"الكريمي", ONE_CASH:"ون كاش", other:"أخرى / مراجعة"}
 export type Tender = keyof typeof tenders

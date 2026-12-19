@@ -96,7 +96,7 @@ export default function SarawatDaily({ property, updated }: {property: string; u
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let active = true
-    call<Report>("kamra.sarawat_daily.daily", {property, day: day || null}).then(res => {
+    call<Report>("kamra.sarawat_daily.daily", {property, day: day || null, include_review: 1}).then(res => {
       if (active) { setData(res); setFailed(false) }
     }).catch(() => { if (active) { setData(undefined); setFailed(true) } })
     return () => { active = false }
@@ -115,6 +115,18 @@ export default function SarawatDaily({ property, updated }: {property: string; u
     </header>
     {!data ? failed ? <p role="alert">تعذر تحميل التقرير. لم تُحتسب أي أرقام. <button className="underline" onClick={()=>setDay("")}>العودة لليوم الجاري</button></p> : <p>جارٍ مطابقة الحسابات…</p> : <>
       <p className="text-sm text-zinc-600">{data.day} · ريال يمني · {day ? "يوم مقفل" : "تقرير مبدئي قبل الإقفال"} · للقراءة فقط · واتساب مؤجل</p>
+      <section className="space-y-2" dir="rtl">
+        <h3 className="font-semibold">مراجعة ما بعد التدقيق الليلي · ERPNext</h3>
+        <p className="text-xs">يُفحص اليوم بعد إقفاله فقط. المقدمات مرتبطة بالإقامة وقد تظهر لأكثر من ليلة. لا تجمعها ولا تُعد التحصيل.</p>
+        {!data.postAudit?.length && <p>بانتظار أول تدقيق مكتمل.</p>}
+        {data.postAudit?.map(r=><div key={r.day} role={r.issues.length || r.pending.length ? "alert":"status"} className={r.issues.length?"rounded-lg bg-red-50 p-3":r.pending.length?"rounded-lg bg-amber-50 p-3":"rounded-lg bg-emerald-50 p-3"}>
+          <strong>{r.day} · {r.issues.length?"تحتاج مراجعة":r.pending.length?"مقدمات بانتظار التسوية":"مطابق"}</strong>
+          {r.checked && <><p>إيراد كَمرا {num(r.revenue ?? null)} · الدفعات المقدمة {num(r.advances ?? null)} · ثبتت تسويتها {num(r.settled ?? null)} ريال</p>
+            <p className="text-xs">وقت الفحص {r.checked}</p></>}
+          {r.issues.map((s,i)=><p key={i}>{s}</p>)}
+          {r.pending.map((s,i)=><p key={i}>بانتظار تسوية المقدم عند المغادرة · {s}</p>)}
+        </div>)}
+      </section>
       {!day && !data.auto && <div className={data.holds.length ? "rounded-lg bg-amber-50 p-3" : "rounded-lg bg-green-50 p-3"}>
         <strong>الإقفال التلقائي متوقف · الاعتماد من حساب فارس فقط</strong>
         <div role="alert">{data.holds.length ? "الإقفال معلّق حتى معالجة ما يلي" : "لا توجد فروقات مالية مانعة في التقرير. أكمل قائمة التدقيق قبل الاعتماد."}</div>
