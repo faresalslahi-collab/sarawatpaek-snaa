@@ -1,24 +1,11 @@
+import PeriodActions from "../components/PeriodActions"
 import { Link } from "react-router-dom"
 import { useEffect, useState } from "react"
 import { call } from "../lib/api"
 
-const departments = { rooms: "الغرف والأجنحة", majlis: "إيجار المجالس", tickets: "التذاكر", hall: "إيجار القاعة" }
-const statuses = { equal: "متطابق", review: "يحتاج مراجعة", empty: "صافي صفر", unavailable: "تعذرت المطابقة" }
-type Group = { amount: number; ledger: number | null; delta: number | null; state: keyof typeof statuses; unlinked: number | null }
-type Amounts = { received: number; refund: number; discount: number; allowance: number; due: number; credit: number }
-type Stay = Amounts & { stay: string; unit: string; code: string; nightly: number | null; offered: number | null; rental: number; folios: number; discrepancies: number; occupied: number }
-type Report = { activity: Activity; holds: string[]; day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
-  books: { groups: Record<keyof typeof departments, Group>; verified: boolean; pending: number; unknown: number; other: number | null } }
+import { departments, statuses, tenders, type Period, type Span, type Report, type Sector, type Tender } from "../lib/periodData"
 const num = (n: number | null) => n == null ? "—" : Number(n).toLocaleString("en-US", {maximumFractionDigits: 2})
 const grid = "w-full whitespace-nowrap text-right text-sm [&_th]:px-3 [&_th]:py-3 [&_th]:bg-zinc-50 [&_td]:p-3 [&_tr]:border-b"
-const tenders = {Cash:"نقد", JIB:"جيب", KURAIMI:"الكريمي", ONE_CASH:"ون كاش", other:"أخرى / مراجعة"}
-type Tender = keyof typeof tenders
-type Sector = keyof typeof departments
-type Activity = {
-  revenue: number
-  receipts: Record<Sector | "total", Record<Tender | "total", number>>
-  hall: {event: string; collected: string; earned: string | null; mode: Tender; amount: number}[]
-}
 function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books">; span?: Span}) {
   const {receipts, hall, revenue} = data.activity
   const modes = (Object.keys(tenders) as Tender[]).filter(m => m !== "other" || receipts.total.other > 0)
@@ -53,8 +40,6 @@ function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books
   </section>
 }
 
-type Span = {start: string; end: string}
-type Period = Span & Pick<Report,"books"|"activity"> & {payments: Record<Sector,Group>; current: string}
 function PeriodPanel({property, dates, back}: {property:string; dates:string[]; back:()=>void}) {
   const [start,setStart]=useState(dates.filter(d=>d.slice(0,7)===dates[0].slice(0,7)).at(-1) || dates[0])
   const [end,setEnd]=useState(dates[0])
@@ -82,6 +67,7 @@ function PeriodPanel({property, dates, back}: {property:string; dates:string[]; 
     {invalid && <p role="alert">اختر تاريخين بالترتيب حتى يوم العمل الجاري.</p>}
     {failed && <p role="alert">تعذّر تحميل الفترة. لم تُحتسب أي أرقام.</p>}
     {result && <>
+      <PeriodActions report={result} property={property} />
       {end===result.current && <p className="rounded-lg bg-amber-50 p-2">تشمل الفترة يوم العمل المفتوح وقد تتغير أرقامه.</p>}
       <ActivitySummary data={{...result, day:start+" – "+end}} span={result}/>
       <h3 className="font-semibold">مطابقة الفترة مع دفتر أستاذ ERPNext</h3>
