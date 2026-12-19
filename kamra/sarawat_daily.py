@@ -1,0 +1,180 @@
+"""Owner-only business-day statement. Internal reads only, with no close or posting path."""
+from decimal import Decimal
+
+import frappe
+from frappe.utils import getdate
+
+from kamra.authz import require_perm
+from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
+from kamra.sarawat_monitor import _guard
+from kamra.sarawat_reception_discount import ROOM_CODES, MAJLIS_CODES
+
+COMPANY = "sarawatpark"
+CLOSED = ("Completed", "Completed with Warnings")
+
+
+def _money(value):
+	return Decimal(str(value or 0)).quantize(Decimal("0.01"))
+
+
+def _compare(expected, ledger, valid, missing=0):
+	expected = _money(expected)
+	if not valid:
+		return dict(amount=float(expected), ledger=None, delta=None, state="unavailable")
+	delta = _money(ledger) - expected
+	state = "review" if missing or delta else ("equal" if expected else "empty")
+	return dict(amount=float(expected), ledger=float(_money(ledger)), delta=float(delta), state=state)
+
+
+def _totals(rows):
+	# Separate receivables and guest credits. A credit on one folio cannot clear another.
+	keys = ("received", "refund", "due", "credit", "discount", "allowance")
+	return {key: float(sum(_money(r[key]) for r in rows)) for key in keys}
+
+
+def _stays(params):
+	return frappe.db.sql("""
+		SELECT COALESCE(r.room_number,'—') AS unit, rt.room_type_code AS code,
+		  s.name AS stay, s.status AS stay_status,
+		  CASE WHEN s.status IN ('Checked In','Checked Out') AND s.check_in_date<=%(day)s
+		    AND (COALESCE(s.check_out_business_date,s.check_out_date)>%(day)s
+		         OR (s.is_day_use=1 AND s.check_in_date=%(day)s)) THEN 1 ELSE 0 END AS occupied,
+		  (SELECT MAX(n.reception_discount_amount) FROM `tabReservation Night Rate` n WHERE n.parent=s.name
+		   AND n.parenttype='Reservation' AND n.stay_date=%(day)s) AS offered,
+		  (SELECT MAX(n.rate) FROM `tabReservation Night Rate` n WHERE n.parent=s.name
+		   AND n.parenttype='Reservation' AND n.stay_date=%(day)s) AS nightly,
+		  SUM(COALESCE(p.received,0)) AS received, SUM(COALESCE(p.refund,0)) AS refund,
+		  SUM(GREATEST(COALESCE(f.balance,0),0)) AS due,
+		  SUM(GREATEST(-COALESCE(f.balance,0),0)) AS credit,
+		  SUM(COALESCE(c.discount,0)) AS discount, SUM(COALESCE(c.allowance,0)) AS allowance,
+		  SUM(COALESCE(c.rental,0)) AS rental, COUNT(f.name) AS folios,
+		  SUM(CASE WHEN ABS(f.grand_total-f.payments_total-f.balance)>=0.01 THEN 1 ELSE 0 END) AS discrepancies
+		FROM `tabReservation` s
+		JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=s.property
+		LEFT JOIN `tabRoom` r ON r.name=s.room AND r.property=s.property
+		LEFT JOIN `tabFolio` f ON f.reservation=s.name AND f.property=s.property
+		LEFT JOIN (
+			SELECT parent, SUM(GREATEST(amount,0)) AS received, SUM(GREATEST(-amount,0)) AS refund
+			FROM `tabFolio Payment` WHERE parenttype='Folio' AND posting_date=%(day)s
+			AND payment_kind IN ('Payment','Advance','Refund') GROUP BY parent
+		) p ON p.parent=f.name
+		LEFT JOIN (
+			SELECT parent, SUM(COALESCE(reception_discount_amount,0)) AS discount,
+			  SUM(CASE WHEN charge_type IN ('Discount','Allowance') THEN -amount ELSE 0 END) AS allowance,
+			  SUM(CASE WHEN charge_type IN ('Room','Rate Adjustment') THEN amount ELSE 0 END) AS rental
+			FROM `tabFolio Charge` WHERE parenttype='Folio' AND posting_date=%(day)s GROUP BY parent
+		) c ON c.parent=f.name
+		WHERE s.property=%(prop)s AND rt.room_type_code IN %(rooms)s
+		  AND ((s.status IN ('Checked In','Checked Out') AND s.check_in_date<=%(day)s
+		    AND COALESCE(s.check_out_business_date,s.check_out_date)>=%(day)s)
+		    OR s.name IN (SELECT x.reservation FROM `tabFolio` x
+		      WHERE x.property=%(prop)s AND (EXISTS (SELECT 1 FROM `tabFolio Payment` fp
+		        WHERE fp.parent=x.name AND fp.posting_date=%(day)s)
+		      OR EXISTS (SELECT 1 FROM `tabFolio Charge` fc
+		        WHERE fc.parent=x.name AND fc.posting_date=%(day)s))))
+		GROUP BY s.name, r.room_number, rt.room_type_code, s.status,s.check_in_date,s.check_out_business_date,s.check_out_date,s.is_day_use
+		ORDER BY r.room_number, s.name
+	""", params, as_dict=True)
+
+
+def _books(params):
+	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
+	from kamra_erpnext_integration.official_counters import ADMISSION
+	from kamra_erpnext_integration.hall_finance import key
+	from kamra_erpnext_integration.pos_posting_review import source_key
+
+	day = params["day"]
+	verified = company_is_verified_property(COMPANY, PROPERTY)
+	profiles = frappe.conf.get("kamra_native_folio_services") or {}
+	accounts = {
+		"rooms": {profiles.get(k, {}).get("income_account") for k in ("1000", "1010")},
+		"majlis": {((frappe.conf.get("kamra_native_private_majlis_revenue") or {}).get("mapping") or {}).get("income_account")},
+		"hall": {(frappe.conf.get("sarawat_hall_finance") or {}).get("income_account")},
+		"tickets": {frappe.db.get_value("Account", {"company": COMPANY, "account_number":"4114-01",
+			"is_group":0, "disabled":0, "root_type":"Income"}, "name")},
+	}
+	for group in accounts.values():
+		group.discard(None)
+		group.discard("")
+	values = dict.fromkeys(accounts, Decimal(0))
+	lines = frappe.db.sql("""
+		SELECT fc.name, fc.source_pos_order, rt.room_type_code AS code, fc.amount
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+		LEFT JOIN `tabReservation` s ON s.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
+		  AND s.property=f.property
+		LEFT JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=f.property
+		WHERE f.property=%(prop)s AND fc.posting_date=%(day)s AND fc.charge_type IN ('Room','Rate Adjustment')
+	""", params, as_dict=True)
+	markers = frappe.get_all("Kamra Posting Record",
+		filters={"company":COMPANY,"source_property":PROPERTY,"posting_date":day},
+		fields=["source_key","sales_invoice","status"])
+	links = {m.source_key:m.sales_invoice for m in markers if m.sales_invoice and m.status in ("Invoiced","Posted")}
+	missing = dict.fromkeys(accounts, 0)
+	unknown = 0
+	sources = {}
+	for line in lines:
+		if line.code not in ROOM_CODES and line.code not in MAJLIS_CODES:
+			unknown += 1
+			continue
+		group = "rooms" if line.code in ROOM_CODES else "majlis"
+		values[group] += _money(line.amount)
+		sources[source_key(COMPANY, PROPERTY, line.source_pos_order or "folio-charge:"+line.name)] = (group, _money(line.amount))
+	for event in frappe.get_all("Venue Booking", filters={"property":PROPERTY,"status":"Completed"},
+			fields=["name","taxable_amount"]):
+		k = key(COMPANY, PROPERTY, event.name, "invoice")
+		if k in links:
+			values["hall"] += _money(event.taxable_amount)
+			sources[k] = ("hall", _money(event.taxable_amount))
+	values["tickets"] = _money(frappe.db.sql("""
+		SELECT SUM(i.rate) FROM `tabKamra Admission Ticket` t
+		JOIN `tabPOS Order` o ON o.name=t.pos_order AND o.property=t.property AND o.business_date=t.admission_day
+		JOIN `tabPOS Order Item` i ON i.parent=o.name AND i.name=t.order_line AND i.voided=0
+		WHERE t.property=%(prop)s AND t.admission_day=%(day)s AND o.outlet=%(outlet)s
+		  AND o.paid=1 AND o.status='Delivered'
+	""", dict(params,outlet=ADMISSION))[0][0])
+	gl = frappe.db.sql("""
+		SELECT g.account, g.voucher_type, g.voucher_no, SUM(g.credit-g.debit) AS net
+		FROM `tabGL Entry` g JOIN `tabAccount` a ON a.name=g.account AND a.company=g.company
+		WHERE g.company=%(company)s AND g.posting_date=%(day)s AND g.is_cancelled=0 AND a.root_type='Income'
+		GROUP BY g.account,g.voucher_type,g.voucher_no
+	""", params, as_dict=True) if verified else []
+	valid = set(frappe.get_all("Account", filters={"company":COMPANY,"root_type":"Income","is_group":0,
+		"disabled":0,"account_currency":"YER"}, pluck="name")) if verified else set()
+	result = {}
+	for group, names in accounts.items():
+		available = bool(names) and names <= valid and all(not names.intersection(v) for k,v in accounts.items() if k!=group)
+		entries = [g for g in gl if g.account in names]
+		invoices = {}
+		for g in entries:
+			if g.voucher_type=="Sales Invoice":
+				invoices[g.voucher_no] = invoices.get(g.voucher_no,Decimal(0)) + _money(g.net)
+		for k,(kind, net) in sources.items():
+			if group==kind and invoices.get(links.get(k)) != net:
+				missing[group] += 1
+		result[group] = _compare(values[group], sum(_money(g.net) for g in entries), available, missing[group])
+		result[group]["unlinked"] = missing[group] if available else None
+	return dict(groups=result, unknown=unknown, verified=verified,
+		other=float(sum(_money(g.net) for g in gl if not any(g.account in names for names in accounts.values()))) if verified else None,
+		pending=sum(m.status in ("Needs Review","Draft Created","Failed") for m in markers))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def daily(property: str, day: str | None = None):
+	_guard(property)
+	if (frappe.local.site != OFFICIAL or frappe.conf.get("kamra_finance_company") != COMPANY
+			or frappe.db.get_value("Company", COMPANY, "default_currency") != "YER"):
+		frappe.throw("تعذر التحقق من الشركة والعملة.", frappe.PermissionError)
+	current = frappe.db.get_value("Property", PROPERTY, "business_date")
+	if not current:
+		frappe.throw("يوم العمل غير محدد.")
+	dates = [str(current)] + [str(d) for d in frappe.get_all("Night Audit Run",
+		filters={"property":PROPERTY,"business_date":["<",current],"status":["in",CLOSED]},
+		pluck="business_date", order_by="business_date desc", limit_page_length=90)]
+	if day and day not in dates:
+		frappe.throw("التاريخ خارج أيام التقرير.")
+	params = dict(prop=PROPERTY,day=getdate(day or current),company=COMPANY,rooms=tuple(sorted(ROOM_CODES)))
+	rows = _stays(params)
+	from kamra.settings import get_setting
+	return dict(occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
+		books=_books(params), auto=bool(int(get_setting(PROPERTY,"night_audit_auto") or 0)))
