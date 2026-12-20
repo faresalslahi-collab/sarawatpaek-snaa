@@ -1,9 +1,11 @@
+import ShiftAttribution, { type Attribution } from "./ShiftAttribution"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
 
 type Shift = {name:string; cashier:string; day:string; closed:string}
 type Detail = Shift & {
+  attribution?: Attribution
   opened:string; opening:number; expected:number; counted:number; variance:number
   totals:Record<string,number>; total:number; verified:boolean
   receipts:{id:string; source:string; mode:string; amount:number; voucher:string; account:string; state:string}[]
@@ -63,7 +65,8 @@ export default function OwnerShiftInbox({property,compact=false}:{property:strin
       <p>{label(d)} · من <bdi>{d.opened}</bdi> إلى <bdi>{d.closed}</bdi></p>
       <p>افتتاحي {money(d.opening)} · النقد المتوقع {money(d.expected)} · المعدود {money(d.counted)} · الفرق {money(d.variance)}</p>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{Object.entries(d.totals).map(([k,v])=><p key={k} className="rounded-lg bg-zinc-50 p-2">{mode(k)} <b>{money(v)}</b></p>)}
-      <p className="rounded-lg bg-emerald-50 p-2">إجمالي القبض <b>{money(d.total)}</b></p></div>
+      <p className="rounded-lg bg-emerald-50 p-2">إجمالي المقبوضات المسجلة في الوردية <b>{money(d.total)}</b></p></div>
+      <ShiftAttribution data={d.attribution}/>
       <h3 className="font-semibold">سندات القبض ومطابقة ERPNext · {d.receipts.length}</h3>
       {!d.verified&&<p>تعذر إثبات ربط الشركة بدفتر الأستاذ</p>}
       {d.receipts.map(r=><p className="border-b py-1" key={r.id}>{r.id} · {r.source} · {mode(r.mode)} · {money(r.amount)} · {r.account} · {r.voucher} · <b>{r.state}</b></p>)}

@@ -187,7 +187,11 @@ def inbox(property: str, session: str | None = None):
 	if not s:
 		frappe.throw("الوردية غير متاحة",frappe.PermissionError)
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
-	return _detail(s,company_is_verified_property(COMPANY,PROPERTY))
+	result = _detail(s,company_is_verified_property(COMPANY,PROPERTY))
+	if result["verified"]:
+		from kamra.sarawat_attribution import summaries
+		result["attribution"] = summaries(property, [s.name]).get(s.name)
+	return result
 
 
 @frappe.whitelist(methods=["POST"])

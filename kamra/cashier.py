@@ -1094,6 +1094,11 @@ def shift_report(property: str, business_date: str | None = None,
 			session["wallet_transfers"] = wallets.get(session.name, {})
 		from kamra.sarawat_ticket_report import attach_ticket_sales
 		attach_ticket_sales(property, date, to, sessions)
+		from kamra.sarawat_attribution import summaries
+		attribution = summaries(property, [s.name for s in sessions])
+		for s in sessions:
+			if s.name in attribution:
+				s["attribution"] = attribution[s.name]
 	if owner and not sessions:
 		return {"business_date": date, "to_date": to, "sessions": [], "journal": []}
 	journal = frappe.db.sql(

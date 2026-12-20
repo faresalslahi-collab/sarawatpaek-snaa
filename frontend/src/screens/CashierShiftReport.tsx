@@ -1,3 +1,4 @@
+import ShiftAttribution, { type Attribution } from "../components/ShiftAttribution"
 import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -12,6 +13,7 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 type SessionRow = Record<string, unknown> & {
+  attribution?: Attribution
   activities?: Record<string, number>
   ticket_sales?: {
     halls: {hall: string; count: number; amount: number}[]
@@ -257,6 +259,7 @@ export default function CashierShiftReport() {
               label !== "التذاكر" || !s.ticket_sales?.matched
             ).map(([label,amount]) => <span key={label}>{label} · {inr(amount)}</span>)}
           </div>
+          {s.attribution && <div className="px-3 pb-3"><ShiftAttribution data={s.attribution}/></div>}
           {s.ticket_sales && <div className="overflow-x-auto border-t">
             <table className="w-full text-right tabular-nums">
               <caption className="p-3 text-right font-semibold">تذاكر المجالس ضمن تحصيل الوردية</caption>
