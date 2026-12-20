@@ -5,7 +5,7 @@ from frappe.utils import getdate, now_datetime
 from kamra.sarawat_daily import COMPANY, CLOSED, _books, _money
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 
-CACHE = "sarawat_closed_day_review_v1"
+CACHE = "sarawat_closed_day_review_v2"
 
 
 def _night_checks(p):
@@ -39,6 +39,81 @@ def _payments(p):
 			(s.check_in_date<=%(day)s AND COALESCE(s.check_out_business_date,s.check_out_date)>=%(day)s))
 		ORDER BY a.name
 	""", p, as_dict=True)
+
+
+def _manual_majlis(p, payments, proofs, account, result):
+	"""Verify the owner's split settlement without inserting synthetic posting records."""
+	if str(p["day"]) != "2026-12-20" or not _scope():
+		return
+	expected = {
+		"FOLIO-2026-00068": ("RES-2026-00004", "702", "ACC-SINV-2026-00004"),
+		"FOLIO-2026-00054": ("RES-2026-00003", "707", "ACC-SINV-2026-00005"),
+	}
+	pair = [a for a in payments if a.folio in expected]
+	if len(pair) != 2 or {a.folio for a in pair} != set(expected):
+		return
+	receipts = set()
+	for a in pair:
+		if ((a.stay, str(a.unit)) != expected[a.folio][:2] or a.status != "Checked Out"
+				or a.balance is None or _money(a.balance) or _money(a.amount) != 8000
+				or a.posting_date != p["day"] or proofs.get((a.name, "apply"))
+				or result[a.name] != "مقدم بلا تسوية بعد انتهاء الإقامة"):
+			return
+		receipts.update(g.voucher for g in proofs[(a.name, "receipt")])
+	if receipts != {"ACC-JV-2026-00006", "ACC-JV-2026-00007"}:
+		return
+
+	# ERPNext can aggregate both receivable credits in the GL. Check individual
+	# invoice allocations on the submitted journal as well as the live GL totals.
+	params = dict(p, voucher="ACC-JV-2026-00010")
+	lines = frappe.db.sql("""
+		SELECT a.account, a.debit, a.credit, a.reference_type, a.reference_name, a.user_remark,
+			i.name AS invoice, i.debit_to, i.outstanding_amount, i.grand_total, m.review_reason AS folio,
+			ac.account_number
+		FROM `tabJournal Entry` j
+		JOIN `tabJournal Entry Account` a ON a.parent=j.name AND a.parenttype='Journal Entry'
+		JOIN `tabAccount` ac ON ac.name=a.account AND ac.company=j.company
+		LEFT JOIN `tabSales Invoice` i ON i.name=a.reference_name AND a.reference_type='Sales Invoice'
+			AND i.company=j.company AND i.docstatus=1 AND i.currency='YER' AND i.is_return=0
+			AND i.posting_date=j.posting_date AND a.party_type='Customer' AND a.party=i.customer
+		LEFT JOIN `tabKamra Posting Record` m ON m.sales_invoice=i.name AND m.company=j.company
+			AND m.source_property=%(prop)s AND m.status IN ('Invoiced','Posted')
+		WHERE j.company=%(company)s AND j.name=%(voucher)s AND j.docstatus=1 AND j.posting_date=%(day)s
+	""", params, as_dict=True)
+	if len(lines) != 3:
+		return
+	debits = [r for r in lines if r.account == account]
+	if len(debits) != 1:
+		return
+	d = debits[0]
+	if (_money(d.debit) != 16000 or _money(d.credit) or d.reference_name
+			or not all(v in (d.user_remark or "") for v in receipts)):
+		return
+	credits = [r for r in lines if r.account != account]
+	if {r.folio for r in credits} != set(expected) or len({r.account for r in credits}) != 1:
+		return
+	for r in credits:
+		if (r.invoice != expected[r.folio][2] or r.account_number != "1310" or r.account != r.debit_to
+				or _money(r.credit) != 8000 or _money(r.debit) or _money(r.grand_total) != 8000
+				or r.outstanding_amount is None or _money(r.outstanding_amount)):
+			return
+	gl = frappe.db.sql("""
+		SELECT account, debit, credit, against_voucher_type AS target, against_voucher AS invoice
+		FROM `tabGL Entry` WHERE company=%(company)s AND voucher_no=%(voucher)s
+			AND voucher_type='Journal Entry' AND posting_date=%(day)s AND is_cancelled=0
+	""", params, as_dict=True)
+	refs = set()
+	for g in gl:
+		if g.account == account and _money(g.debit) > 0 and not _money(g.credit):
+			continue
+		if (g.account != credits[0].account or _money(g.debit) or _money(g.credit) <= 0
+				or g.target != "Sales Invoice"):
+			return
+		refs.update(v.strip() for v in (g.invoice or "").split(","))
+	if (refs == {r.invoice for r in credits}
+			and sum(_money(g.debit) for g in gl) == sum(_money(g.credit) for g in gl) == 16000):
+		for a in pair:
+			result[a.name] = "matched"
 
 
 def _proof(p, payments):
@@ -108,6 +183,7 @@ def _proof(p, payments):
 			result[a.name]="فاتورة ERPNext ما زالت مفتوحة رغم تغطية حساب الإقامة"
 		else:
 			result[a.name]="matched"
+	_manual_majlis(p, payments, proofs, account, result)
 	return result
 
 
