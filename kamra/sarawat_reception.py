@@ -92,11 +92,74 @@ READ = {"Room", "Room Type", "Floor", "Reservation", "Guest", "Folio", "Property
 	"Venue Booking", "Venue", "Rate Plan", "Transaction Code", "Country", "Meal Plan"}
 
 
+def _pending_correction(args):
+	"""Only the collector may request the privately scoped correction once.
+
+	The existing billing endpoint still checks permissions and cashier PIN.
+	Front Desk + independent finance + open guest folio always queues for review.
+	"""
+	from decimal import Decimal, InvalidOperation
+
+	from kamra.authz import is_agent_identity
+	from kamra.business_date import get_business_date
+	from kamra.sarawat_finance_scope import independent_finance
+	from kamra_erpnext_integration.receipt_correction import CO, NOTE, TARGET, SCOPE, digest
+
+	actor = frappe.session.user
+	name = args.get("folio")
+	if (not limited() or not independent_finance(PROPERTY) or "Front Desk" not in frappe.get_roles()
+	        or is_agent_identity() or getattr(frappe.flags, "kamra_agent_call", False)
+	        or not isinstance(name, str) or digest(name) != TARGET
+	        or frappe.conf.get("kamra_finance_company") != CO):
+		return False
+	try:
+		value = Decimal(str(args.get("amount")))
+		if not value.is_finite() or value <= 0 or value > 10**10 or Decimal(str(args.get("gst_rate", 0))) != 0:
+			return False
+	except InvalidOperation:
+		return False
+	folio = frappe.get_doc("Folio", name, for_update=True)
+	if (folio.property != PROPERTY or folio.status != "Open" or folio.folio_type != "Guest"
+	        or folio.invoice_number or len(folio.payments) != 2 or folio.balance
+	        or frappe.db.get_value("Allowance Request", {"folio": name,
+	            "status": ["in", ["Pending", "Approved"]]}, "name", for_update=True)):
+		return False
+	pays = {p.payment_kind: p for p in folio.payments}
+	advance, payment = pays.get("Advance"), pays.get("Payment")
+	day = get_business_date(PROPERTY)
+	if (not advance or not payment or any(p.mode != "Cash" for p in folio.payments)
+	        or str(payment.posting_date) != str(day) or Decimal(str(payment.amount)) != value):
+		return False
+	tx = frappe.get_all("Cashier Transaction", filters=dict(property=PROPERTY, folio=name,
+		business_date=day, posted_by=actor, kind="Payment", mode="Cash", amount=float(value)),
+		fields=["name", "session"])
+	if len(tx) != 1:
+		return False
+	till = frappe.get_doc("Cashier Session", tx[0].session, for_update=True)
+	if (not own(actor, till) or till.status != "Open" or str(till.business_date) != str(day)
+	        or Decimal(str(till.expected_cash)) != value):
+		return False
+	from kamra_erpnext_integration.pos_posting_review import source_key
+	pe = frappe.db.get_value("Kamra Posting Record", dict(company=CO, source_property=PROPERTY,
+		source_key=source_key(CO, PROPERTY, "folio-receipt:" + tx[0].name),
+		status="Posted", posting_date=day), "payment_entry")
+	if not pe or args.get("reason") != NOTE + " " + pe:
+		return False
+	invoice = frappe.db.get_value("Payment Entry Reference", dict(parent=pe, parenttype="Payment Entry",
+		reference_doctype="Sales Invoice", allocated_amount=float(value)), "reference_name")
+	room = frappe.db.get_value("Reservation", folio.reservation, "room")
+	unit = frappe.db.get_value("Room", room, "room_number")
+	return digest(name, folio.reservation, unit, day, till.name, pe, invoice,
+	              format(value, ".2f"), format(Decimal(str(advance.amount)), ".2f")) == SCOPE
+
+
 def permitted(path, verb, args):
 	if "_method" in args or (args.get("cmd") and path != "/api/method/" + str(args["cmd"])):
 		return False
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
+		if method == "kamra.api.post_allowance":
+			return verb == "POST" and _pending_correction(args)
 		if method == "kamra_erpnext_integration.live_room_transfer.request":
 			return verb == "POST" and args.get("payment_kind") == "Payment"
 		if method in {"kamra_erpnext_integration.official_counters.state",
