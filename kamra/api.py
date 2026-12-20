@@ -2093,7 +2093,7 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			and not cutover_excludes_reservation(doc.property, doc.reservation))
 		if native_individual_stay and not for_folio(doc):
 			frappe.throw(_("The stay needs an approved accounting customer before collecting."))
-		if native_individual_stay and kind == "Payment" and not doc.charges:
+		if native_individual_stay and kind == "Payment" and not doc.charges and not live_provider:
 			frappe.throw(_("No charges have been posted yet. Record an advance instead."))
 	native_receipt = native_individual_stay or (
 		pos_room_site
@@ -2108,7 +2108,7 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		from kamra_erpnext_integration.folio_binding import cutover_excludes_reservation, for_folio
 		binding = for_folio(doc) or {}
 		if (kind != "Payment" or fx or doc.status != "Open"
-			or doc.folio_type != "Guest" or not doc.charges
+			or doc.folio_type != "Guest" or (not doc.charges and not (live_provider and native_individual_stay))
 			or frappe.conf.get("kamra_native_pos_room_enabled") != 1
 			or doc.property != frappe.conf.get("kamra_finance_property")
 			or cutover_excludes_reservation(doc.property, doc.reservation)
@@ -2117,6 +2117,10 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			or not binding.get("customer")
 			or not (native_receipt or frappe.conf.get("kamra_native_folio_services"))):
 			frappe.throw(_("This folio is outside the approved native room receipt flow."))
+		if not doc.charges:
+			from kamra_erpnext_integration.live_room_transfer import validate_unbilled_wallet
+			validate_unbilled_wallet(doc, amount, reference, transfer_provider, key)
+			kind = "Advance"
 		native_receipt = True
 	if require_released_receipt and not native_receipt:
 		frappe.throw(_("This folio is outside the approved native room receipt flow."))
@@ -2169,6 +2173,8 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		from kamra.ledger import record_payment_ledger
 		record_payment_ledger(doc, pay.as_dict(), session=sess)
 	except Exception:
+		if live_provider and kind == "Advance":
+			raise
 		frappe.log_error(title="ledger payment write failed")
 	if kind in ("Advance", "Security Deposit"):
 		from kamra.webhooks import emit_payment

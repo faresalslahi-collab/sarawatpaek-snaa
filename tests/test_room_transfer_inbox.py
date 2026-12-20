@@ -48,6 +48,18 @@ class TransferInbox(unittest.TestCase):
         self.assertEqual(filters, dict(name="A", property="hotel", collector="desk",
                                        room_payment_kind="Payment", status="Approved"))
 
+    def test_advance_replay_and_cancelled_journal(self):
+        self.record.payment_entry = None
+        self.record.journal_entry = "JV"
+        self.record.review_reason = "Held receipt: Tx"
+        self.db.get_value.side_effect = [self.row,None,self.record,"JV",self.row,self.record,"JV"]
+        self.assertEqual(self.app.settle("hotel","A")["status"], "Posted")
+        self.assertTrue(self.app.settle("hotel","A")["replay"])
+        self.db.get_value.side_effect = [self.row,self.record,None]
+        with self.assertRaises(ValueError):
+            self.app.settle("hotel","A")
+        self.post.assert_called_once()
+
     def test_no_confirmation_without_proof(self):
         self.db.get_value.side_effect = [self.row, None, None]
         with self.assertRaises(ValueError):

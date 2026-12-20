@@ -150,10 +150,14 @@ def inbox(property: str):
 
 def _posted(key, prop, company, lock=False):
     record = frappe.db.get_value("Kamra Posting Record", {"transfer_key": key},
-        ["status", "payment_entry", "source_property", "company"], as_dict=True, for_update=lock)
+        ["status", "payment_entry", "journal_entry", "review_reason", "source_property", "company"], as_dict=True, for_update=lock)
     if not record:
         return False
-    if (record.status != "Posted" or not record.payment_entry
+    journal = getattr(record, "journal_entry", None)
+    held = (journal and not record.payment_entry and (record.review_reason or "").startswith("Held receipt: ")
+            and frappe.db.get_value("Journal Entry", {"name": journal, "company": company, "docstatus": 1},
+                                    "name", for_update=lock))
+    if (record.status != "Posted" or not (held or (record.payment_entry and not journal))
             or record.source_property != prop or record.company != company):
         frappe.throw("يوجد قيد يحتاج إلى مراجعة مالية. لا تكرر التحصيل.")
     return True
