@@ -122,6 +122,11 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
               )}
               {r.kind === "Closed Folio Correction" && <span className="mx-1 rounded bg-blue-100 px-1 text-xs">تصحيح فاتورة مغلقة</span>}
               {r.reason}
+              {r.reason?.includes("عكس قبض غير مستلم") && (
+                <strong className="block text-rose-800" dir="rtl">
+                  طلب خصم مع عكس قبض غير مستلم. راجع السند والوردية قبل الاعتماد. لا تصرف نقدًا ولا تعِد التحصيل.
+                </strong>
+              )}
             </span>
             {showStay && r.kind === "Write Off" && r.city_ledger_account ? (
               <Link to={`/receivables/${encodeURIComponent(r.city_ledger_account)}`} className="text-xs text-brand-700 hover:underline">

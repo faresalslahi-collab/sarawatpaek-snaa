@@ -71,6 +71,10 @@ def reconcile(params, rows, summary, books):
 	verified = books["verified"] and bool(modes)
 	entries = []
 	if verified:
+		exclude = set()
+		if getattr(getattr(frappe, "local", None), "site", None):
+			from kamra_erpnext_integration.receipt_correction import posted
+			exclude = {p["tx"] for p in posted(params["day"], params["last"])}
 		for txn in frappe.db.sql("""
 			SELECT c.name, rt.room_type_code AS code FROM `tabCashier Transaction` c
 			JOIN `tabFolio` f ON f.name=c.folio AND f.property=c.property
@@ -79,6 +83,8 @@ def reconcile(params, rows, summary, books):
 			WHERE c.property=%(prop)s AND c.kind='Payment' AND c.amount>0
 			  AND c.business_date BETWEEN %(day)s AND %(last)s
 		""",params,as_dict=True):
+			if txn.name in exclude:
+				continue
 			if txn.code in params["rooms"] or txn.code in MAJLIS_CODES:
 				targets[source_key(company,prop,"folio-receipt:"+txn.name)] = (
 					"rooms" if txn.code in params["rooms"] else "majlis")

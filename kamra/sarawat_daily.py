@@ -32,8 +32,15 @@ def _totals(rows):
 	return {key: float(sum(_money(r[key]) for r in rows)) for key in keys}
 
 
+def _corrections(first, last=None):
+	if getattr(getattr(frappe, "local", None), "site", None):
+		from kamra_erpnext_integration.receipt_correction import posted
+		return posted(first, last)
+	return []
+
+
 def _stays(params):
-	return frappe.db.sql("""
+	rows = frappe.db.sql("""
 		SELECT COALESCE(r.room_number,'—') AS unit, rt.room_type_code AS code,
 		  s.name AS stay, s.status AS stay_status,
 		  CASE WHEN s.status IN ('Checked In','Checked Out') AND s.check_in_date<=%(day)s
@@ -76,6 +83,13 @@ def _stays(params):
 		ORDER BY r.room_number, s.name
 	""", params, as_dict=True)
 
+	for pair in _corrections(params["day"]):
+		for row in rows:
+			if row.stay == pair["stay"]:
+				row.received = _money(row.received) - pair["amount"]
+				row.refund = _money(row.refund) - pair["amount"]
+	return rows
+
 
 def _books(params, events=None):
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
@@ -112,6 +126,8 @@ def _books(params, events=None):
 	links = {m.source_key:m.sales_invoice for m in markers if m.sales_invoice and m.status in ("Invoiced","Posted")}
 	missing = dict.fromkeys(accounts, 0)
 	unknown = 0
+	for pair in _corrections(day, params["last"]):
+		values["majlis"] -= pair["amount"]
 	sources = {}
 	for line in lines:
 		if line.code not in ROOM_CODES and line.code not in MAJLIS_CODES:

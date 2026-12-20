@@ -130,7 +130,12 @@ def _detail(s, verified):
 	receipts, exceptions, transfers = [], [], []
 	totals = dict.fromkeys(MODES,Decimal(0))
 	vouchers = Counter()
+	from kamra_erpnext_integration.receipt_correction import posted
+	pairs = posted(session=s.name)
+	exclude = {k for p in pairs for k in (p["tx"], p["contra"])}
 	for t in txns:
+		if t.name in exclude:
+			continue
 		if t.kind != "Payment" or t.amount <= 0:
 			exceptions.append(dict(kind=t.kind,amount=t.amount))
 			continue

@@ -96,6 +96,11 @@ def activity(params, books, events, collected=None):
 			earned = dates.get(keys[row.booking])
 			row.earned = str(earned) if earned else None
 		rows.extend(hall)
+	exclude = set()
+	if getattr(getattr(frappe, "local", None), "site", None):
+		from kamra_erpnext_integration.receipt_correction import posted
+		exclude = {p["payment"] for p in posted(args["day"], args["last"])}
+	rows = [r for r in rows if not (r.activity == "majlis" and r.receipt in exclude)]
 	if collected is not None:
 		collected.extend(row for row in rows if str(params["day"]) <= str(row.collected) <= str(args["last"]))
 	return _summary(params["day"], books["groups"], rows, args["last"])
