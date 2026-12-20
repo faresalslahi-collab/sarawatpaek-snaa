@@ -240,6 +240,13 @@ def _verified_bill(res):
 	                           for i in range((end-first).days)):
 		return False
 	ctx = _checkout_context(res.name)
+	# A waiver is recorded as a document even when no money ever moved.
+	# Normalize only a complete, zero-valued waiver in this preview.
+	deposit = ctx.get("deposit") or {}
+	if deposit.get("status") == "Waived" and all(deposit.get(key) == 0 for key in (
+		"held", "balance", "collected_amount", "withheld_amount", "refunded_amount"
+	)):
+		ctx = dict(ctx, deposit=None)
 	t = ctx.get("totals") or {}
 	return (_settled_without_new_charges(ctx) and t["charges"] > 0
 	        and t.get("paid") == t["charges"] and t.get("balance") == 0
