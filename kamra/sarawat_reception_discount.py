@@ -7,6 +7,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate
 
 from kamra.authz import ADMIN
+from kamra.sarawat_finance_scope import OFFICIAL
 from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
 
 PROPERTY = "فندق ومنتجع السروات بارك"
@@ -72,10 +73,14 @@ def eligible_stay(code, first, last):
 	return first < last or (first == last and code in MAJLIS_CODES)
 
 
+def _special_double(code):
+	return code == "DBL" or (code == "TWN" and getattr(frappe.local, "site", None) == OFFICIAL)
+
+
 def _max_discount(tariff, code):
 	if code == "PMJ-705" and tariff == 30000:
 		return Decimal("10000")
-	if code == "DBL" and tariff == DBL_DISCOUNT_TARIFF:
+	if _special_double(code) and tariff == DBL_DISCOUNT_TARIFF:
 		return DBL_DISCOUNT_MAX
 	return tariff * MAX_PERCENT / 100
 
@@ -89,7 +94,7 @@ def policy_options(property, rooms):
 		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in RECEPTION_CODES},
 		"min_amounts": {r.name: 1 for r in rooms if r.room_type_code == "PMJ-705" and flt(r.base_price) == 30000},
 		"max_amounts": {r.name: int(_max_discount(Decimal(str(r.base_price)), r.room_type_code)) for r in rooms
-		                if (r.room_type_code == "PMJ-705" and flt(r.base_price) == 30000) or (r.room_type_code == "DBL" and flt(r.base_price) == float(DBL_DISCOUNT_TARIFF))},
+		                if (r.room_type_code == "PMJ-705" and flt(r.base_price) == 30000) or (_special_double(r.room_type_code) and flt(r.base_price) == float(DBL_DISCOUNT_TARIFF))},
 	}
 
 
@@ -109,7 +114,7 @@ def validate_discount_amount(amount, tariff, code=None):
 		return value
 	if (not value.is_finite() or value != value.to_integral_value() or value < 0
 			or (value and not base * MIN_PERCENT / 100 <= value <= maximum)):
-		if code == "DBL" and base == DBL_DISCOUNT_TARIFF:
+		if _special_double(code) and base == DBL_DISCOUNT_TARIFF:
 			frappe.throw(_("يمكن بيع الغرفة المزدوجة بالتعرفة الكاملة، أو بخصم من ١٬٨٧٥ إلى ٥٬٠٠٠ ريال لليلة."))
 		frappe.throw(_("يمكن البيع بالتعرفة الكاملة، أو بخصم من ١٢٫٥٪ إلى ٢٥٪ من تعرفة الليلة، بالريال الصحيح."))
 	return value
@@ -203,6 +208,10 @@ def prepare_reservation(doc):
 			not old or _changed(doc, old, "over_capacity_charge")):
 		_no_custom_price()
 	if old:
+		# Keep the old cap on edits. An already discounted stay can retain its agreed price.
+		if (code == "TWN" and _special_double(code) and flt(old.get("reception_tariff") or frappe.db.get_value("Room Type", doc.room_type, "base_price")) == 15000
+				and flt(doc.get("reception_discount_amount")) > max(3750, flt(old.get("reception_discount_amount")) if old.room_type == doc.room_type else 0)):
+			_no_custom_price()
 		if old.status in ("Checked Out", "Cancelled", "No Show") and (
 				flt(doc.get("reception_discount_amount")) != flt(old.get("reception_discount_amount"))):
 			_no_custom_price()

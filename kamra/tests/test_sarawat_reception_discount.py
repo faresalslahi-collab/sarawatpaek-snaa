@@ -40,6 +40,13 @@ class ReceptionDiscountAmountTest(unittest.TestCase):
 			with self.subTest(amount=amount, tariff=tariff, code=code), self.assertRaises(frappe.ValidationError):
 				policy.validate_discount_amount(amount, tariff, code)
 
+	def test_official_twin_cap(self):
+		with patch.object(policy, "OFFICIAL", getattr(frappe.local, "site", None)):
+			self.assertEqual(policy.validate_discount_amount(5000, 15000, "TWN"), 5000)
+			for amount, tariff in ((5001, 15000), (5000, 16000)):
+				with self.assertRaises(frappe.ValidationError):
+					policy.validate_discount_amount(amount, tariff, "TWN")
+
 	def test_malformed_values_cannot_become_discounts(self):
 		for amount in (-1, "free", "NaN", "Infinity", "5000.25"):
 			with self.subTest(amount=amount), self.assertRaises(frappe.ValidationError):
@@ -73,6 +80,25 @@ class ReceptionDiscountBookingTest(AuditTestCase):
 	def stay(self, code="LSUT", **kwargs):
 		return {"property": self.property_name, "room_type": self.types[code],
 		        "check_in_date": self.ci, "check_out_date": self.co, **kwargs}
+
+	def test_twin_existing_price(self):
+		out = api.create_booking(**self.stay("TWN", reception_discount_amount=3750), guest_name="UT Existing Twin")
+		with patch.object(policy, "OFFICIAL", frappe.local.site):
+			stay = frappe.get_doc("Reservation", out["reservation"])
+			stay.reception_discount_amount = 5000
+			with self.assertRaises(frappe.PermissionError):
+				stay.save()
+			stay.reload()
+			self.assertEqual(stay.amount_after_tax, 22500)
+
+	def test_new_twin(self):
+		with patch.object(policy, "OFFICIAL", frappe.local.site):
+			options = api.booking_options(self.property_name)["receptionist_discount_policy"]
+			self.assertEqual(options["max_amounts"][self.types["TWN"]], 5000)
+			stay = self.stay("TWN", reception_discount_amount=5000)
+			self.assertEqual(api.get_quote(**stay)["amount_after_tax"], 20000)
+			out = api.create_booking(**stay, guest_name="UT Twin New")
+			self.assertEqual(frappe.get_doc("Reservation", out["reservation"]).amount_after_tax, 20000)
 
 	def test_double_quote_and_booking_at_ten_thousand_per_night(self):
 		stay = self.stay("DBL", reception_discount_amount=5000)
