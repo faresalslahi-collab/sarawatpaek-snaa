@@ -1,3 +1,4 @@
+import { ExpectedDue } from "../components/ExpectedDue"
 import ShiftAttribution, { type Attribution } from "./ShiftAttribution"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
@@ -9,7 +10,7 @@ type Detail = Shift & {
   opened:string; opening:number; expected:number; counted:number; variance:number
   totals:Record<string,number>; total:number; verified:boolean
   receipts:{id:string; source:string; mode:string; amount:number; voucher:string; account:string; state:string}[]
-  stays:{stay:string; unit:string; price:number|null; discount:number; due:number|null; created_here:number}[]
+  stays:{stay:string; unit:string; price:number|null; discount:number; due:number|null; expected_due?:number|null; created_here:number}[]
   reviews:{provider:string; reference:string; amount:number; status:string; source:string; posting:string}[]
   exceptions:{kind:string;amount:number}[]
 }
@@ -72,7 +73,7 @@ export default function OwnerShiftInbox({property,compact=false}:{property:strin
       {d.receipts.map(r=><p className="border-b py-1" key={r.id}>{r.id} · {r.source} · {mode(r.mode)} · {money(r.amount)} · {r.account} · {r.voucher} · <b>{r.state}</b></p>)}
       {d.exceptions.map((r,i)=><p key={i}>حركة منفصلة عن القبض · {r.kind} · {money(r.amount)}</p>)}
       <h3 className="font-semibold">الحجوزات التي أنشأها الموظف أو ارتبطت بحركات الوردية · {d.stays.length}</h3>
-      {d.stays.map(s=><p key={s.stay}>{s.stay} · الوحدة {s.unit} · {s.created_here?"أنشأها الموظف":"مرتبطة بالوردية"} · سعر الإقامة بعد الخصم {money(s.price)} · خصم الاستقبال {money(s.discount)} · المتبقي الآن {money(s.due)}</p>)}
+      {d.stays.map(s=><p key={s.stay}>{s.stay} · الوحدة {s.unit} · {s.created_here?"أنشأها الموظف":"مرتبطة بالوردية"} · سعر الإقامة بعد الخصم {money(s.price)} · خصم الاستقبال {money(s.discount)} · {s.expected_due !== undefined ? <ExpectedDue value={s.expected_due} /> : <>المتبقي الآن {money(s.due)}</>}</p>)}
       <h3 className="font-semibold">طلبات الحوالات · {d.reviews.length}</h3>
       {d.reviews.map((r,i)=><p className="rounded-lg bg-zinc-50 p-2" key={i}>{mode(r.provider)} · <bdi>{r.reference}</bdi> · {r.source} · {money(r.amount)} · {r.status} · {r.posting}</p>)}
       <p className="text-xs text-zinc-600">تخص المقبوضات وقت الوردية. بيانات الحجوزات والحوالات والمطابقة تُحدَّث عند القراءة. لا تُجمع الطلبات مع السندات. لا تعد التحصيل عند وجود فرق.</p>

@@ -726,7 +726,10 @@ def _checkout_context(reservation: str) -> dict:
 	from kamra.sarawat_reception_discount import is_scoped_receptionist
 	restricted_discount = bool(collect and is_scoped_receptionist(res.property)
 	                           and booking_discount_only(frappe.get_doc("Folio", collect[0]["folio"])))
+	from kamra.sarawat_departures import _official, estimate
+	expected = estimate(res)["due"] if in_house and _official(res.property) else None
 	return {
+		"expected_due": expected,
 		"booking_discount_only": restricted_discount,
 		"reservation": {
 			"name": res.name, "status": res.status, "guest": res.guest,

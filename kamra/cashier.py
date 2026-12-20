@@ -986,6 +986,15 @@ def session_report(session: str):
 		"closed_by_user": person(d.get("closed_by")),
 		"supervisor": person(d.get("variance_approved_by")),
 	})
+	from kamra.sarawat_departures import _active_estimates, _official
+	if _official(d.get("property")):
+		names = {t.reservation for t in receipts if t.reservation}
+		if d.get("user") and d.get("opened_at"):
+			end = d.get("closed_at") or frappe.utils.now_datetime()
+			names.update(frappe.get_all("Reservation", filters={
+				"property": d["property"], "owner": d["user"], "status": "Checked In",
+				"creation": ["between", [d["opened_at"], end]]}, pluck="name"))
+		d["expected_stays"] = list(_active_estimates(names).values())
 	return d
 
 

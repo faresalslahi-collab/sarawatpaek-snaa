@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react"
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom"
 import { ChevronLeft, ChevronRight, LogIn, LogOut, Receipt, Users } from "lucide-react"
 
-import { getSnapshot, reservationDetail, type ReservationRow, type Snapshot } from "../lib/api"
+import { ExpectedDue } from "../components/ExpectedDue"
+import { officialSite } from "../lib/officialWallets"
+import { frappeFetch, getCurrentProperty, getSnapshot, reservationDetail, type ReservationRow, type Snapshot } from "../lib/api"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Avatar } from "../components/ui/avatar"
@@ -41,6 +43,8 @@ const short = (d: string) =>
 
 function Balance({ row }: { row: ReservationRow }) {
   const { t } = useT()
+  if (officialSite && row.status === "Checked In")
+    return <ExpectedDue value={(row as ReservationRow & { expected_due?: number | null }).expected_due} />
   const due = Number(row.balance_due ?? 0)
   const paid = Number(row.paid_total ?? 0)
   if (due <= 0 && paid > 0) return <Badge tone="green">{t("Paid")}</Badge>
@@ -65,7 +69,12 @@ export default function InHouse() {
   const [checkingOut, setCheckingOut] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    getSnapshot(date === today ? undefined : date)
+    const request = officialSite
+      ? frappeFetch<{message: Snapshot}>("/api/method/kamra.sarawat_departures.residents", {
+          method: "POST", body: JSON.stringify({property: getCurrentProperty(), date: date === today ? "" : date}),
+        }).then(r => r.message)
+      : getSnapshot(date === today ? undefined : date)
+    request
       .then((s) => {
         setSnap(s)
         setError(null)

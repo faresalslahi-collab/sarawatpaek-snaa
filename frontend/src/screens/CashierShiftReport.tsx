@@ -1,3 +1,4 @@
+import { ExpectedDue } from "../components/ExpectedDue"
 import ShiftAttribution, { type Attribution } from "../components/ShiftAttribution"
 import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useState } from "react"
@@ -55,6 +56,7 @@ export default function CashierShiftReport() {
   } | null>(null)
   const [sessionDetail, setSessionDetail] = useState<{
     name?: string
+    expected_stays?: {stay: string; unit: string; due: number | null}[]
     cashier_id?: string
     status?: string
     totals?: Totals
@@ -248,6 +250,14 @@ export default function CashierShiftReport() {
           </div>
         </div>
       ) : null}
+
+      {officialSite && !!sessionDetail?.expected_stays?.length && <section dir="rtl" className="rounded-xl border bg-white p-4 text-sm">
+        <h2 className="font-semibold">الإقامات المستمرة المرتبطة بالوردية المحددة</h2>
+        <p className="mb-2 text-xs">تقدير وقت العرض يشمل الرسوم غير المثبتة ولا يُضاف إلى المقبوضات أو العهدة.</p>
+        {sessionDetail.expected_stays.map(row => <p key={row.stay}>
+          الوحدة {row.unit} · <bdi>{row.stay}</bdi> · <ExpectedDue value={row.due} />
+        </p>)}
+      </section>}
 
       {report?.sessions.some(s => s.room_transfers) && <section dir="rtl">
         <h2 className="mb-2 text-sm font-semibold">تحصيل حسب النشاط والوردية</h2>

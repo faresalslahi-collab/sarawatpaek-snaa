@@ -95,6 +95,34 @@ def estimate(doc):
 		return dict(gross=None,paid=None,due=None,credit=None)
 
 
+def _active_estimates(names):
+	"""One current preview per authorized stay. Never add these to receipts."""
+	ids = sorted(set(filter(None, names)))
+	if not ids or not _official(PROPERTY):
+		return {}
+	rows = frappe.get_all("Reservation", filters={"property": PROPERTY,
+		"name": ["in", ids], "status": "Checked In"}, fields=["name", "room"], order_by="room asc")
+	result = {}
+	for row in rows:
+		unit = frappe.db.get_value("Room", row.room, "room_number") if row.room else None
+		result[row.name] = dict(stay=row.name, unit=unit or "—",
+			due=estimate(frappe.get_doc("Reservation", row.name))["due"])
+	return result
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Property", "view_snapshot")
+def residents(property: str, date: str = ""):
+	from kamra.api import front_desk_snapshot
+	_access(property)
+	snap = front_desk_snapshot(property=property, date=date or None)
+	rows = snap["in_house"] + snap["departures"]
+	values = _active_estimates(r["name"] for r in rows)
+	for row in rows:
+		row["expected_due"] = values.get(row["name"], {}).get("due")
+	return snap
+
+
 def _phase(now):
 	m = now.hour*60 + now.minute
 	return ("حسم المغادرات" if m>=720 else "تواصل مع النزلاء" if m>=660

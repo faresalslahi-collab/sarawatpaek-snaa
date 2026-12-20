@@ -188,6 +188,11 @@ def inbox(property: str, session: str | None = None):
 		frappe.throw("الوردية غير متاحة",frappe.PermissionError)
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
 	result = _detail(s,company_is_verified_property(COMPANY,PROPERTY))
+	from kamra.sarawat_departures import _active_estimates
+	values = _active_estimates(row["stay"] for row in result["stays"])
+	for row in result["stays"]:
+		if row["stay"] in values:
+			row["expected_due"] = values[row["stay"]]["due"]
 	if result["verified"]:
 		from kamra.sarawat_attribution import summaries
 		result["attribution"] = summaries(property, [s.name]).get(s.name)

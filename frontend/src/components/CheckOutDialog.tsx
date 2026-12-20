@@ -1,3 +1,5 @@
+import { officialSite } from "../lib/officialWallets"
+import { ExpectedDue } from "../components/ExpectedDue"
 import { receptionModes } from "../lib/officialWallets"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
@@ -178,6 +180,7 @@ export interface CheckoutContext {
   folios: FolioRow[]
   groups: Record<string, { group: string; amount: number; count: number; lines: ChargeLine[] }>
   bill_split?: BillSplit
+  expected_due?: number | null
   totals: {
     charges: number
     paid: number
@@ -807,6 +810,12 @@ export default function CheckOutDialog(props: {
       {loadError && !ctx && <p role="alert" className="text-sm text-rose-700">{loadError}</p>}
       {ctx && r && (
         <div className="space-y-4">
+          {officialSite && !checkedOut && r.status === "Checked In" && ctx.expected_due !== 0 && (
+            <div role="alert" dir="rtl" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+              <ExpectedDue value={ctx.expected_due} />
+              <p>راجع الفاتورة والدفعات المقدمة قبل المغادرة. لا تُعد تحصيل أي مبلغ مسجل.</p>
+            </div>
+          )}
           <StepFlowHeader
             steps={headerSteps}
             current={current}
@@ -1299,7 +1308,7 @@ export default function CheckOutDialog(props: {
                   purpose={ctx.refunds.length && !ctx.collect.length
                     ? t("to give the money back") : t("to take the payment")} />
               )}
-              {settleDone && !groupReleased && (
+              {settleDone && !groupReleased && (!officialSite || checkedOut || ctx.expected_due === 0) && (
                 <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
                   <Check className="me-1 inline size-4" aria-hidden />
                   {t("The guest's bill is settled.")}
