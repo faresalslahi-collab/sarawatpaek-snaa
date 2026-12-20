@@ -40,7 +40,12 @@ export default function OwnerShiftInbox({property,compact=false}:{property:strin
         setList(rows)
         if(compact||!rows.length){fail("");return}
         const name=selected||rows[0].name
-        const data=await read<Detail>(property,name)
+        const data=await read<Detail>(property,name).catch(async error=>{
+          // One retry for this read only, never revive a previous selection.
+          await new Promise(resolve=>window.setTimeout(resolve,900))
+          if(!live || seq!==id || document.hidden)throw error
+          return read<Detail>(property,name)
+        })
         if(!live||seq!==id)return
         show(data);fail("")
         if(!document.hidden && name===rows[0].name)localStorage.setItem(key,name)
@@ -58,6 +63,15 @@ export default function OwnerShiftInbox({property,compact=false}:{property:strin
   return <section className="space-y-3 rounded-xl border bg-white p-5 text-sm" dir="rtl">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">تقارير إقفال الورديات · ريال يمني</h2>
     <button className="underline" onClick={()=>refresh(n=>n+1)}>تحديث التقارير</button></div>
+    {latest&&<div className="flex flex-wrap gap-2">
+      {list.slice(0,6).map(s=><button key={s.name} type="button"
+        aria-pressed={(selected||latest.name)===s.name}
+        className="rounded-lg border px-3 py-2 text-start aria-pressed:bg-emerald-50 aria-pressed:border-emerald-700"
+        onClick={()=>{show(undefined);select(s.name);refresh(n=>n+1)}}>
+        <b>{s.cashier}</b> · <bdi>{s.day}</bdi> · <bdi>{s.name}</bdi>
+        <small className="block">أُقفلت <bdi>{s.closed.slice(0,16)}</bdi></small>
+      </button>)}
+    </div>}
     {latest&&<select aria-label="الوردية المغلقة" className="w-full rounded-lg border p-2" value={selected} onChange={e=>{show(undefined);select(e.target.value)}}>
       <option value="">الأحدث تلقائيًا · {label(latest)}</option>
       {list.map(s=><option key={s.name} value={s.name}>{label(s)}</option>)}</select>}

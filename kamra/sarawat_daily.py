@@ -161,10 +161,30 @@ def _books(params, events=None):
 		pending=sum(m.status in ("Needs Review","Draft Created","Failed") for m in markers))
 
 
+def _majlis_preview():
+	"""Live owner view only. Never feed estimates into revenue, receipts or holds."""
+	from kamra.sarawat_departures import _active_estimates
+	names = frappe.db.sql("""
+		SELECT s.name FROM `tabReservation` s
+		JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=s.property
+		WHERE s.property=%s AND s.status='Checked In' AND rt.room_type_code IN %s
+	""", (PROPERTY, tuple(sorted(MAJLIS_CODES))))
+	return _preview_summary(_active_estimates(row[0] for row in names))
+
+
+def _preview_summary(values):
+	rows = list(values.values())
+	total = None if any(row["due"] is None for row in rows) else float(
+		sum((_money(row["due"]) for row in rows), Decimal(0)))
+	return dict(rows=rows, total=total)
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def daily(property: str, day: str | None = None, include_review: int = 0):
 	report = _report(property, day, True)
+	if report["day"] == report["dates"][0]:
+		report["majlisPreview"] = _majlis_preview()
 	if not include_review:
 		return report
 	from kamra.sarawat_post_audit import review

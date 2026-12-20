@@ -1,3 +1,4 @@
+import { ExpectedDue } from "../components/ExpectedDue"
 import PeriodActions from "../components/PeriodActions"
 import { Link } from "react-router-dom"
 import { useEffect, useState } from "react"
@@ -134,6 +135,16 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         <Link className="underline" to={`/end-of-day/${encodeURIComponent(property)}`}>مراجعة التدقيق الليلي</Link>
       </div>}
       {data.auto && <p role="alert" className="rounded-lg bg-amber-50 p-3">إعداد التدقيق التلقائي في نظام الفندق مفعّل. لا ينفّذ المدير المالي إقفالًا أو ترحيلًا.</p>}
+      {data.majlisPreview && <section dir="rtl" className="rounded-xl border bg-white p-4 text-sm">
+        <div className="flex flex-wrap justify-between gap-2 font-semibold">
+          <h3>المجالس المشغولة · {data.majlisPreview.rows.length}</h3>
+          <span>الإجمالي · <ExpectedDue value={data.majlisPreview.total} /></span>
+        </div>
+        {data.majlisPreview.rows.map(m=><p key={m.stay} className="mt-2 border-t pt-2">
+          مجلس {m.unit} · <bdi>{m.stay}</bdi> · <ExpectedDue value={m.due} />
+        </p>)}
+        <p className="mt-2 text-xs text-zinc-600">تقدير وقت العرض بعد خصم الدفعات المسجلة، يشمل الرسوم غير المثبتة ولا يضاف إلى الإيراد أو المقبوضات.</p>
+      </section>}
       <ActivitySummary data={data} />
       <h3 className="font-semibold">الغرف والأجنحة · {data.occupied} وحدات مؤجرة</h3>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
