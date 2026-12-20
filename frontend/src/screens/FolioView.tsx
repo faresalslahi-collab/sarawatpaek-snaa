@@ -1,3 +1,5 @@
+import { officialSite, walletNames } from "../lib/officialWallets"
+import { frappeFetch } from "../lib/api"
 import { useWalletCheck } from "../components/WalletCheck"
 import { Fragment, useCallback, useEffect, useState } from "react"
 import { ArrowLeft, ArrowRightLeft, Download, Printer, Trash2, X } from "lucide-react"
@@ -319,6 +321,7 @@ export default function FolioView() {
   })
   // one key per Record press; reused on retry (#550)
   const checkRef = useWalletCheck(!!payment.provider && payment.mode === "Bank Transfer", payment.reference, {folio: data?.folio.name, provider: payment.provider})
+  const [requested, setRequested] = useState("")
   const [paymentKey, setPaymentKey] = useState(newIdempotencyKey)
   // foreign currencies the hotel set a rate for TODAY (the only rate the
   // server converts a payment at); "" = the hotel's own currency
@@ -521,6 +524,8 @@ export default function FolioView() {
   const canRecordLinkedCredit = isAdministrator || roles.includes("System Manager")
   // Presentation only: server-side permissions are unchanged. Keep the
   // accounting tools available to users who also hold an elevated role.
+  const walletReview = officialSite && data.independent_finance && !!payment.provider && payment.mode === "Bank Transfer"
+  const reviewKey = JSON.stringify([folio.name, payment.reference.trim().toUpperCase()])
   const simple = !!data.departureEstimate && !expanded
   const compactReceptionFolio = sarawatFolioPresentation && folio.folio_type === "Guest"
     && roles.includes("Front Desk") && !isAdministrator
@@ -2004,13 +2009,35 @@ export default function FolioView() {
               />
               <input
                 className={`${inputCls} flex-1`}
-                placeholder={payment.provider ? "مرجع التحويل المعتمد (إلزامي)" : t("Reference (optional)")}
+                placeholder={walletReview ? "رقم العملية كما يظهر في المحفظة" : payment.provider ? "مرجع التحويل المعتمد (إلزامي)" : t("Reference (optional)")}
                 value={payment.reference}
                 onChange={(e) =>
                   setPayment({ ...payment, reference: e.target.value })
                 }
               />
-              {checkRef.feedback}
+              {walletReview ? <div dir="rtl" className="w-full" role="status">
+                {requested === reviewKey ? <p>أُرسل طلب المطابقة فقط. تابع الاعتماد من جرس الحوالات ولا تكرر التحصيل.</p>
+                  : checkRef.state === "clear" ? <p>اعتماد موجود. تابع السداد المعتمد من جرس الحوالات.</p>
+                  : checkRef.state !== "approval_required" ? checkRef.feedback
+                  : payment.kind !== "Payment" || payment.currency || !stay.reservation || folio.folio_type !== "Guest"
+                    ? <p>اختر سداد فاتورة حساب النزيل بالريال اليمني.</p>
+                    : <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" disabled={busy || !validReceiptAmount || !Number.isSafeInteger(receivedAmount)
+                        || !data.independent_transfer_providers?.includes(payment.provider)
+                        || (data.departureEstimate?.due != null && receivedAmount > data.departureEstimate.due)}
+                        onClick={() => act(async () => {
+                          const reply = await frappeFetch<{message:{status:string}}>("/api/method/kamra_erpnext_integration.live_room_transfer.request", {
+                            method: "POST", body: JSON.stringify({reservation: stay.reservation, payment_kind:"Payment",
+                              provider:payment.provider, reference:payment.reference.trim(), amount:receivedAmount})
+                          })
+                          if (reply.message?.status !== "Pending") throw new Error("راجع حالة الحوالة قبل أي إجراء آخر.")
+                          setRequested(reviewKey)
+                        })}>إرسال للاعتماد</Button>
+                      <span className="text-sm">{walletNames[payment.provider]} · طلب مطابقة فقط دون تحصيل أو قيد.</span>
+                      {data.departureEstimate?.due != null && receivedAmount > data.departureEstimate.due &&
+                        <span>المبلغ يتجاوز المتبقي المتوقع.</span>}
+                    </div>}
+              </div> : checkRef.feedback}
               {fxRate && Number(payment.amount) > 0 && (
                 <span className="text-xs text-zinc-500">
                   {t("About {cur}{amount} at {rate}", {
@@ -2018,7 +2045,7 @@ export default function FolioView() {
                   })}
                 </span>
               )}
-              <Button
+              {!walletReview && <Button
                 disabled={busy || checkRef.blocked || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
                   || (data.independent_finance && (payment.mode !== "Cash" && !payment.provider || !!payment.provider && (!data.independent_transfer_providers?.includes(payment.provider) || !payment.reference.trim())))}
                 onClick={() =>
@@ -2041,7 +2068,7 @@ export default function FolioView() {
                 }
               >
                 {t("Record")}
-              </Button>
+              </Button>}
             </CardContent>
           </Card>
         </div>

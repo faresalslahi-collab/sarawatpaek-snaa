@@ -77,6 +77,11 @@ class Reception(unittest.TestCase):
 
     def test_gate(self):
         check = self.policy.permitted
+        route = "/api/method/kamra_erpnext_integration.live_room_transfer.request"
+        self.assertTrue(check(route,"POST",{"payment_kind":"Payment"}))
+        self.assertFalse(check(route,"GET",{"payment_kind":"Payment"}))
+        self.assertFalse(check(route,"POST",{"payment_kind":"Advance"}))
+        self.assertFalse(check(route.replace(".request",".decide"),"POST",{"payment_kind":"Payment"}))
         for m in ("cashier.open_session","cashier.close_session","api.walk_in",
                   "sarawat_hall.record_payment","sarawat_room_alerts.settle"):
             self.assertTrue(check("/api/method/kamra."+m, "POST", {}))

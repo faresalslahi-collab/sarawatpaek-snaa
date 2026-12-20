@@ -46,7 +46,7 @@ export function useWalletCheck(active: boolean, input: string, scope: Scope = {}
     {ok && (scope.approval_id || scope.folio || scope.pos_order) ? "لم يُسجّل تحصيل سابق لهذا المرجع." : messages[state]}
     {state === "error" && <button type="button" className="mx-2 underline" onClick={() => setRetry(v => v + 1)}>إعادة الفحص</button>}
   </div>
-  return {blocked: enabled && !ok, feedback}
+  return {blocked: enabled && !ok, feedback, state}
 }
 
 export function ApprovedWallet({id, reference, children}: {

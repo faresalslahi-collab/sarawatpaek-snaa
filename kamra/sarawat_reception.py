@@ -97,6 +97,8 @@ def permitted(path, verb, args):
 		return False
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
+		if method == "kamra_erpnext_integration.live_room_transfer.request":
+			return verb == "POST" and args.get("payment_kind") == "Payment"
 		if method in {"kamra_erpnext_integration.official_counters.state",
 		              "kamra_erpnext_integration.official_counters.sell"}:
 			return args.get("activity") == "admission"
