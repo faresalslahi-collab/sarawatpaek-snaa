@@ -1,4 +1,4 @@
-"""Opt-in 04:00 close for explicitly listed private/VIP majlis at Sarawat UAT.
+"""Opt-in 04:00 close for explicitly listed private/VIP majlis at Sarawat.
 
 A rental deadline is not evidence of vacancy. Staff may record actual
 departure on the registration card; the scheduler completes the ordinary
@@ -71,6 +71,8 @@ def _config():
 
 
 def applies(res):
+	if getattr(frappe.local, "site", None) == OFFICIAL:
+		return _official_majlis(res)
 	cfg = _config()
 	types = cfg.get("room_types")
 	if (cfg.get("enabled") != 1 or not cfg.get("property")
@@ -151,6 +153,8 @@ def _notify(res):
 
 
 def run_close():
+	if getattr(frappe.local, "site", None) == OFFICIAL:
+		return _run_official()
 	cfg = _config()
 	if cfg.get("enabled") != 1 or not cfg.get("property") or not cfg.get("not_before"):
 		return []
@@ -197,4 +201,112 @@ def run_close():
 		except Exception:
 			frappe.db.rollback(save_point=point)
 			frappe.log_error(title="Sarawat majlis checkout was not completed")
+	return closed
+
+
+OFFICIAL = "sarawatpark-official.nvi.frappe.cloud"
+
+
+def _official_majlis(res):
+	from kamra.sarawat_reception_discount import MAJLIS_CODES
+
+	if res.get("property") != FINAL_PROPERTY or res.get("is_day_use") or not res.get("room_type"):
+		return False
+	return frappe.db.get_value("Room Type", {
+		"property": FINAL_PROPERTY, "name": res.get("room_type")
+	}, "room_type_code") in MAJLIS_CODES
+
+
+def _desk_alert(res, message):
+	from kamra.notifications import record
+
+	unit = frappe.db.get_value("Room", res.room, "room_number") if res.room else None
+	subject = f"مجلس {unit or res.name} · {getdate(res.check_out_date)} · {message}"
+	if not frappe.db.exists("Kamra Notification", {
+		"property": FINAL_PROPERTY, "reference_doctype": "Reservation",
+		"reference_name": res.name, "subject": subject
+	}):
+		record(FINAL_PROPERTY, "front-desk", subject, doctype="Reservation",
+		       name=res.name, route="/reservations?" + urlencode({"open": res.name}))
+
+
+def _verified_bill(res):
+	from datetime import timedelta
+	from kamra.checkout import _checkout_context
+	from kamra.folio import _charge_posted
+
+	first, end = getdate(res.check_in_date), getdate(res.check_out_date)
+	if first >= end or not all(_charge_posted(res.name, "Room", str(first + timedelta(days=i)))
+	                           for i in range((end-first).days)):
+		return False
+	ctx = _checkout_context(res.name)
+	t = ctx.get("totals") or {}
+	return (_settled_without_new_charges(ctx) and t["charges"] > 0
+	        and t.get("paid") == t["charges"] and t.get("balance") == 0
+	        and not ctx.get("pending_bills") and not ctx.get("collect") and not ctx.get("refunds"))
+
+
+def _review_official(res, now):
+	from frappe.utils import now_datetime
+	from kamra.sarawat_departures import _events
+
+	if (res.status != "Checked In" or not _official_majlis(res)
+	    or not res.check_out_date or not res.check_in_date):
+		return False
+	end = getdate(res.check_out_date)
+	if end > now.date():
+		return False
+	if end == now.date() and now.time() < CLOSE:
+		if now.time() >= time(3, 30):
+			_desk_alert(res, "تنتهي المدة 04:00. تحقّق من الإخلاء وسجّل وقت المغادرة الفعلي فقط.")
+		return False
+	if (end != now.date() or not res.room or res.get("late_checkout") or res.get("group_booking")
+	    or res.get("company") or not _departure_evidence(res, now_datetime())
+	    or _events(end, "late", res.name, lock=True)
+	    or frappe.db.exists("Allowance Request", {"property": FINAL_PROPERTY,
+	                       "reservation": res.name, "status": "Pending"})):
+		_desk_alert(res, "لم تتم المغادرة التلقائية. راجع الإخلاء والاستثناءات مع فارس دون تمديد تلقائي.")
+		return False
+	if not _verified_bill(res):
+		_desk_alert(res, "راجع الرسوم والدفعات مع فارس قبل المغادرة. لا تكرر التحصيل.")
+		return False
+	from kamra.api import check_out, set_actual_times
+	departed = str(res.actual_check_out)
+	check_out(res.name)
+	set_actual_times(res.name, actual_check_out=departed)
+	return True
+
+
+def _run_official():
+	from kamra.sarawat_departures import _now
+	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
+	from kamra.sarawat_reception_discount import MAJLIS_CODES
+
+	if getattr(frappe.local, "site", None) != OFFICIAL or frappe.db.get_value("Property", FINAL_PROPERTY, "disabled") != 0:
+		return []
+	now = _now().replace(tzinfo=None)  # Asia/Aden, independent of server and business date
+	if now.time() < time(3, 30):
+		return []
+	types = frappe.get_all("Room Type", filters={"property": FINAL_PROPERTY,
+	                       "room_type_code": ["in", sorted(MAJLIS_CODES)]}, pluck="name")
+	if not types:
+		return []
+	names = frappe.get_all("Reservation", filters={"property": FINAL_PROPERTY,
+		"status": "Checked In", "room_type": ["in", types], "check_out_date": ["<=", now.date()]},
+		pluck="name", order_by="name asc", limit_page_length=0)
+	closed = []
+	for name in names:
+		point = "official_majlis"
+		frappe.db.savepoint(point)
+		try:
+			lock_property_for_inventory(FINAL_PROPERTY)
+			res = frappe.get_doc("Reservation", name, for_update=True)
+			if _review_official(res, now):
+				closed.append(name)
+		except Exception:
+			frappe.db.rollback(save_point=point)
+			frappe.log_error(title="Official majlis departure requires review")
+			doc = frappe.get_doc("Reservation", name)
+			if doc.status == "Checked In" and _official_majlis(doc):
+				_desk_alert(doc, "تعذرت المغادرة. أبلغ فارس وراجع السجل قبل أي إجراء.")
 	return closed
