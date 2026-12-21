@@ -18,7 +18,7 @@ def _night_checks(p):
 			AND n.stay_date=%(day)s
 		LEFT JOIN (`tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent AND f.property=%(prop)s)
 			ON COALESCE(NULLIF(c.reservation,''),f.reservation)=s.name AND c.parenttype='Folio'
-			AND c.posting_date=%(day)s AND c.charge_type='Room' AND c.auto_posted=1
+			AND COALESCE(c.stay_date,c.posting_date)=%(day)s AND c.charge_type='Room' AND c.auto_posted=1
 		WHERE s.property=%(prop)s AND s.status IN ('Checked In','Checked Out')
 			AND s.check_in_date<=%(day)s AND COALESCE(s.check_out_business_date,s.check_out_date)>%(day)s
 			AND COALESCE(s.is_day_use,0)=0

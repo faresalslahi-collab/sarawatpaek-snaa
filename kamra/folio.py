@@ -639,7 +639,8 @@ def _charge_posted(reservation_name: str, charge_type: str, date: str) -> bool:
 		"""
 		SELECT 1 FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
-		WHERE fc.charge_type = %(ct)s AND fc.posting_date = %(date)s
+		WHERE fc.charge_type = %(ct)s
+          AND IF(fc.charge_type='Room',COALESCE(fc.stay_date,fc.posting_date),fc.posting_date) = %(date)s
 		  AND fc.auto_posted = 1""" + own + """ AND """ + NOT_VOIDED + """
 		  AND (fc.reservation = %(res)s
 		       OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s))
@@ -1238,7 +1239,7 @@ def charged_nights(reservation_name: str, digits: int = 2) -> dict:
 	(folio, levy, tax), the bill holding the most first."""
 	rows = frappe.db.sql(
 		"""
-		SELECT IF(fc.charge_type IN (%(adj)s, 'Room Levy') AND fc.stay_date IS NOT NULL,
+		SELECT IF(fc.charge_type IN (%(adj)s, 'Room Levy', 'Room') AND fc.stay_date IS NOT NULL,
 		          fc.stay_date, fc.posting_date) AS night,
 		       fc.charge_type, fc.amount, fc.gst_rate, fc.parent
 		FROM `tabFolio Charge` fc

@@ -88,7 +88,19 @@ def _stays(params):
 			if row.stay == pair["stay"]:
 				row.received = _money(row.received) - pair["amount"]
 				row.refund = _money(row.refund) - pair["amount"]
+	for stay, amount in _room_allowances(params):
+		for row in rows:
+			if row.stay == stay:
+				row.rental = _money(row.rental) - amount
 	return rows
+
+
+def _room_allowances(params):
+	"""An integration may attest separately posted discounts without altering the invoice amount."""
+	if not getattr(frappe, "local", None):
+		return
+	for path in frappe.get_hooks("kamra_verified_room_allowances") or ():
+		yield from frappe.get_attr(path)(params.get("prop",PROPERTY), params["day"], params.get("last") or params["day"])
 
 
 def _books(params, events=None):
@@ -136,6 +148,8 @@ def _books(params, events=None):
 		group = "rooms" if line.code in ROOM_CODES else "majlis"
 		values[group] += _money(line.amount)
 		sources[source_key(COMPANY, PROPERTY, line.source_pos_order or "folio-charge:"+line.name)] = (group, _money(line.amount))
+	for stay, amount in _room_allowances(params):
+		values["rooms"] -= amount
 	for event in frappe.get_all("Venue Booking", filters={"property":PROPERTY,"status":"Completed"},
 			fields=["name","taxable_amount"]):
 		k = key(COMPANY, PROPERTY, event.name, "invoice")

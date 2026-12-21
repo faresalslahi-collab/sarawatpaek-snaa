@@ -13,7 +13,8 @@ _MONEY_FIELDS = ("status", "invoice_number", "charges_total", "tax_total",
 
 def _rows(doc, table):
 	return [(r.name, r.get("charge_type") or r.get("mode"), round(float(r.amount or 0), 6),
-	         float(r.get("gst_rate") or 0), r.get("reversal_of"))
+	         float(r.get("gst_rate") or 0), r.get("reversal_of"), str(r.get("stay_date") or ""),
+	         str(r.get("posting_date") or ""), r.get("auto_posted") or 0)
 	        for r in (doc.get(table) or [])] if doc else []
 
 
