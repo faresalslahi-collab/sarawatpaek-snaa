@@ -3960,6 +3960,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	else:
 		_pin_guard(req.folio, pin)
 	note = (note or "").strip()
+	early_room = None
 	if cint(approve) and req.get("kind") == "Closed Folio Correction":
 		from kamra_erpnext_integration.closed_folio_correction import post
 		journal = post(req, approver)
@@ -3986,7 +3987,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 			if bill.folio_type == "Guest":
 				if bill.reservation != req.reservation:
 					frappe.throw("تغير الحجز المرتبط بالطلب.")
-				check_bill(bill, req.amount, deciding=True)
+				early_room = check_bill(bill, req.amount, deciding=True)
 		_post_allowance(req.folio, flt(req.amount), req.reason, req.gst_rate,
 		                approver, requested_by=req.requested_by, req=req)
 		req.status = "Approved"
@@ -4004,6 +4005,9 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	req.decision_note = note
 	req.flags.kamra_decision = True
 	req.save(ignore_permissions=True)
+	if early_room:
+		from kamra.sarawat_stay_allowance import verify_early_approval
+		verify_early_approval(req, early_room)
 	from kamra.webhooks import emit_approval
 	emit_approval("approval.decided", req)
 	return {"ok": True, "request": req.name, "status": req.status,

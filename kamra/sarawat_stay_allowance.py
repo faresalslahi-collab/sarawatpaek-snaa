@@ -55,8 +55,11 @@ def check_bill(doc, amount, deciding=False):
 	due = estimate(stay).get("due")
 	if due is None or not 0 < Decimal(str(amount)) <= Decimal(str(due)):
 		frappe.throw("الخصم يتجاوز المتبقي المتوقع أو تعذر التحقق منه. راجع الحساب دون تحصيل جديد.")
-	if deciding and not any(c.charge_type == "Room" and not c.get("reversal_of") for c in doc.charges):
-		frappe.throw("الطلب محفوظ. انتظر إثبات رسم الإقامة وربطه بفاتورة ERPNext قبل الاعتماد. لا تسجّل دفعة.")
+	if deciding:
+		if not signed_owner(doc.property, frappe.session.user):
+			frappe.throw("اعتماد الخصم للمالك فقط.", frappe.PermissionError)
+		if not any(c.charge_type == "Room" and not c.get("reversal_of") for c in doc.charges):
+			return _post_current_night(doc, stay, amount, due)
 
 
 def check_request(doc, amount, tax, reason, code):
@@ -74,3 +77,85 @@ def check_request(doc, amount, tax, reason, code):
 	if frappe.db.get_value("Allowance Request", dict(property=PROPERTY, folio=doc.name,
 			status=["in", ["Pending", "Approved"]]), "name", for_update=True):
 		frappe.throw("يوجد طلب معلق أو خصم معتمد لهذا الحساب. لا تكرر الإرسال.")
+
+
+def _ensure(ok):
+	if not ok:
+		frappe.throw("تعذرت مطابقة الليلة والخصم والمقدم. راجع الحساب دون تحصيل جديد.")
+
+
+def _money(value):
+	return Decimal(str(value or 0)).quantize(Decimal("0.01"))
+
+
+def _receipts(bill):
+	return sorted((p.name, p.payment_kind, p.mode, p.reference, _money(p.amount)) for p in bill.payments)
+
+
+def _post_current_night(bill, stay, amount, due):
+	"""Called after the owner PIN check with both the request and stay locked."""
+	from frappe.utils import getdate, nowdate
+	from kamra.business_date import get_business_date
+	from kamra.folio import carried_forward_until, post_room_night, save_folios
+	from kamra_erpnext_integration.folio_allowance import enabled
+
+	business_day = frappe.db.get_value("Property", PROPERTY, "business_date", for_update=True)
+	_ensure(business_day and stay.check_in_date and stay.check_out_date)
+	day = getdate(business_day)
+	start, end = getdate(stay.check_in_date), getdate(stay.check_out_date)
+	cutoff = carried_forward_until(stay.name)
+	_ensure(str(day) == str(get_business_date(PROPERTY)) and day <= getdate(nowdate())
+	        and (start <= day < end or (stay.get("is_day_use") and start == end == day))
+	        and (not cutoff or getdate(cutoff) <= day) and enabled(PROPERTY, bill.name))
+	_ensure(not any(c.charge_type in ("Room", "Allowance") or c.get("reversal_of") for c in bill.charges))
+	before = _receipts(bill)
+	batch = {}
+	_ensure(post_room_night(stay, str(day), batch) and set(batch) == {bill.name})
+	target = batch[bill.name]
+	added = [c for c in target.charges if not c.name]
+	_ensure(len(added) == 1 and added[0].charge_type == "Room" and added[0].auto_posted
+	        and added[0].reservation == stay.name and str(added[0].posting_date) == str(day)
+	        and not _money(added[0].gst_rate) and _money(added[0].amount) >= _money(amount)
+	        and _receipts(target) == before)
+	save_folios(batch)
+	return (day, before, _money(target.grand_total) - _money(amount), _money(due) - _money(amount))
+
+
+def verify_early_approval(req, context):
+	"""Verify the native discount and apply only already recorded, fully matching advances."""
+	from kamra.sarawat_departures import estimate
+	from kamra_erpnext_integration import folio_allowance, native_cash
+	from kamra_erpnext_integration.pos_posting_review import source_key
+
+	day, before, net, remaining = context
+	_ensure(req.status == "Approved" and req.serial and signed_owner(req.property, req.decided_by))
+	bill = frappe.get_doc("Folio", req.folio, for_update=True)
+	stay = frappe.get_doc("Reservation", req.reservation, for_update=True)
+	co = frappe.conf.get("kamra_finance_company")
+	rooms = [c for c in bill.charges if c.charge_type == "Room"]
+	discounts = [c for c in bill.charges if c.get("allowance_serial") == req.serial]
+	_ensure(co and bill.property == PROPERTY and bill.reservation == stay.name and bill.status == "Open"
+	        and _receipts(bill) == before and _money(bill.grand_total) == net
+	        and len(rooms) == len(discounts) == 1 and _money(discounts[0].amount) == -_money(req.amount)
+	        and folio_allowance.posted_marker(co, PROPERTY, bill.name, discounts[0]))
+	current = estimate(stay).get("due")
+	_ensure(current is not None and _money(current) == remaining)
+	if (remaining or _money(bill.balance) or not before or len(bill.charges) != 2
+	        or any(p.payment_kind != "Advance" or p.get("fx_amount") or _money(p.amount) <= 0
+	               for p in bill.payments)):
+		return
+	marker = frappe.db.get_value("Kamra Posting Record", dict(company=co, source_property=PROPERTY,
+		source_key=source_key(co, PROPERTY, "folio-charge:" + rooms[0].name), review_reason=bill.name),
+		["name", "sales_invoice", "status"], as_dict=True, for_update=True)
+	_ensure(marker and marker.sales_invoice and marker.status == "Invoiced")
+	invoice = frappe.get_doc("Sales Invoice", marker.sales_invoice, for_update=True)
+	_ensure(invoice.docstatus == 1 and not invoice.is_return and invoice.company == co
+	        and str(invoice.posting_date) == str(day) and _money(invoice.outstanding_amount) == net
+	        and _money(invoice.grand_total) == net + _money(req.amount)
+	        and sum(_money(p.amount) for p in bill.payments) == net)
+	with native_cash._posting_identity():
+		native_cash._apply_recorded_held_funds(bill, [(marker, invoice)], co, str(day),
+			float(net), checkout_advance=True)
+	invoice.reload()
+	_ensure(invoice.outstanding_amount is not None and not _money(invoice.outstanding_amount))
+	frappe.db.set_value("Kamra Posting Record", marker.name, "status", "Posted")

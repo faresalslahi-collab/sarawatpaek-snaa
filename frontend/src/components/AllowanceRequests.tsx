@@ -128,6 +128,11 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
               )}
               {r.kind === "Closed Folio Correction" && <span className="mx-1 rounded bg-blue-100 px-1 text-xs">تصحيح فاتورة مغلقة</span>}
               {r.reason}
+              {officialSite && canDecide && r.status === "Pending" && r.kind === "Allowance" && !r.reason?.includes("عكس قبض غير مستلم") && (
+                <span dir="rtl" className="mt-1 block text-xs text-amber-900">
+                  موافقة المالك على خصم الإقامة تثبت رسم الليلة المستحقة إن لم يُسجّل، وتسوّي المقدم المطابق دون تحصيل جديد. لا تغلق الوردية.
+                </span>
+              )}
               {r.reason?.includes("عكس قبض غير مستلم") && (
                 <strong className="block text-rose-800" dir="rtl">
                   طلب خصم مع عكس قبض غير مستلم. راجع السند والوردية قبل الاعتماد. لا تصرف نقدًا ولا تعِد التحصيل.
