@@ -812,6 +812,10 @@ def _record_receipt(doc, amount, mode, kind, reference=None, receipt_date=None, 
 	if float(amount) <= 0:
 		frappe.throw(_("A receipt has to be a positive amount - use kind "
 		              "'Refund' to give money back."))
+	if kind == "Security Deposit":
+		from kamra.deposit import no_security_policy, assert_security_collection_enabled
+		if no_security_policy(doc.property):
+			assert_security_collection_enabled(doc.property)
 	if kind not in ("Advance", "Payment", "Security Deposit", "Refund"):
 		frappe.throw(_("Unknown receipt kind: {0}").format(kind))
 	from kamra.localization import assert_payment_mode

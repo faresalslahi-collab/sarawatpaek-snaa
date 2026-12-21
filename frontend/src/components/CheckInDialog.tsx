@@ -1,3 +1,4 @@
+import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react"
 import {
   BedDouble,
@@ -215,9 +216,9 @@ const BUILT_IN: Record<string, { title: string; instruction: string }> = {
       translate("Give a clean, empty room of the booked type, or keep the room already assigned."),
   },
   security_deposit: {
-    title: translate("Deposit and advance"),
+    title: officialSite ? "الدفعة المقدمة" : translate("Deposit and advance"),
     instruction:
-      translate("Take the security deposit (or waive it with a reason) and any advance the booking still owes."),
+      officialSite ? "راجع الدفعة المقدمة المسجلة قبل أي تحصيل." : translate("Take the security deposit (or waive it with a reason) and any advance the booking still owes."),
   },
   registration_card: {
     title: translate("Registration card"),

@@ -7,6 +7,8 @@ behind auth. Money still comes only from the pricing engine.
 
 import re
 
+from kamra.deposit import no_security_policy
+
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
@@ -115,7 +117,7 @@ def _property_payload(prop) -> dict:
 		"pets_allowed": int(prop.get("pets_allowed") or 0),
 		"pet_charge": float(prop.get("pet_charge") or 0),
 		"pet_charge_basis": prop.get("pet_charge_basis") or "Per stay",
-		"security_deposit_amount": float(prop.get("security_deposit_amount") or 0),
+		"security_deposit_amount": 0.0 if no_security_policy(prop.name) else float(prop.get("security_deposit_amount") or 0),
 		"minimum_nights": int(prop.get("minimum_nights") or 1),
 		"free_cancel_days": int(prop.get("free_cancel_days") or 0),
 		"cancellation_fee": prop.get("cancellation_fee") or "None",
@@ -1247,7 +1249,7 @@ def _book_single_stay(property: str, room_type: str, check_in_date: str,
 		"cleaning_fee": float(
 			frappe.db.get_value("Property", property, "cleaning_fee") or 0
 		),
-		"security_deposit_amount": float(
+		"security_deposit_amount": 0.0 if no_security_policy(property) else float(
 			frappe.db.get_value("Property", property, "security_deposit_amount") or 0
 		),
 	}
@@ -1356,7 +1358,7 @@ def _public_replay(property, key, check_in_date, check_out_date, guest_name,
 		"cleaning_fee": float(
 			frappe.db.get_value("Property", property, "cleaning_fee") or 0
 		),
-		"security_deposit_amount": float(
+		"security_deposit_amount": 0.0 if no_security_policy(property) else float(
 			frappe.db.get_value("Property", property, "security_deposit_amount") or 0
 		),
 	}
@@ -1612,7 +1614,7 @@ def book(property: str, room_type: str = "", check_in_date: str = "",
 				"cleaning_fee": float(
 					frappe.db.get_value("Property", property, "cleaning_fee") or 0
 				),
-				"security_deposit_amount": float(
+				"security_deposit_amount": 0.0 if no_security_policy(property) else float(
 					frappe.db.get_value("Property", property, "security_deposit_amount") or 0
 				),
 			}

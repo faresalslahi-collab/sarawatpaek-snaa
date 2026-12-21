@@ -39,13 +39,22 @@ def _has_doctype() -> bool:
 	return bool(frappe.db.exists("DocType", "Security Deposit"))
 
 
+def no_security_policy(property: str) -> bool:
+	from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
+	return getattr(getattr(frappe, "local", None), "site", None) == OFFICIAL and property == PROPERTY
+
+
 def _policy_amount(property: str) -> float:
+	if no_security_policy(property):
+		return 0.0
 	return flt(frappe.get_cached_value("Property", property,
 	                                   "security_deposit_amount") or 0)
 
 
 def security_collection_disabled(property: str) -> bool:
 	"""Sarawat's explicit zero-security policy; other properties keep manual collection."""
+	if no_security_policy(property):
+		return True
 	from kamra.sarawat_retail import FINAL_SITE, UAT_SITE
 	return (getattr(getattr(frappe, "local", None), "site", None) in (FINAL_SITE, UAT_SITE)
 	        and property == "فندق ومنتجع السروات بارك"

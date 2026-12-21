@@ -1,3 +1,4 @@
+import { officialSite } from "../lib/officialWallets"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { call, getCurrentProperty } from "../lib/api"
@@ -25,7 +26,7 @@ const helpFor = (): Record<string, { what: string; where: string; changes: strin
   Deposit: {
     what: translate("Advances held for guests who have not arrived yet. Negative means the hotel holds that money for them. An advance leaves this ledger when the guest checks in (it pays the stay) or when a no-show or cancellation fee uses it."),
     where: translate("Each booking's folio; the total is Advances held in Receivables, and the night audit pack lists every booking holding one."),
-    changes: translate("Added when an advance or security deposit is taken on a booking; moved out at check-in, by a no-show or cancellation fee, or by a refund."),
+    changes: officialSite ? "تظهر هنا الدفعات المقدمة إلى حين تسويتها أو استردادها." : translate("Added when an advance or security deposit is taken on a booking; moved out at check-in, by a no-show or cancellation fee, or by a refund."),
     fix: translate("Refund the advance from the booking's folio, or cancel the payment the same day. Nothing is edited in place."),
     drill: translate("Click the card: every booking still holding an advance, with its status. A Cancelled or No Show one needs a refund or a fee."),
   },

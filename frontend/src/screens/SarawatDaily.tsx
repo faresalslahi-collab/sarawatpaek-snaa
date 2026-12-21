@@ -27,7 +27,7 @@ function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books
       <tfoot className="bg-zinc-50 font-semibold"><tr><td>الإجمالي</td><td dir="ltr">{num(revenue)}</td>{!span && <td>—</td>}
         {modes.map(m=><td key={m} dir="ltr">{num(receipts.total[m])}</td>)}<td dir="ltr">{num(receipts.total.total)}</td></tr></tfoot>
     </table></div>
-    <p className="text-sm text-zinc-600">{span?"كل سند محسوب بتاريخ قبضه.":"تاريخ القبض "+data.day+"."} تشمل المقبوضات العربون قبل الاسترداد وتستثني التأمينات. تعرض حسابات الإقامة خدماتها أيضًا. لا تُجمع المقبوضات مع الإيراد.</p>
+    <p className="text-sm text-zinc-600">{span?"كل سند محسوب بتاريخ قبضه.":"تاريخ القبض "+data.day+"."} تشمل المقبوضات العربون قبل الاسترداد. تعرض حسابات الإقامة خدماتها أيضًا. لا تُجمع المقبوضات مع الإيراد.</p>
     {hall.length>0 && <>
       <h4 className="font-semibold">سندات القاعة</h4>
       <div className="overflow-x-auto"><table className={grid}>
@@ -151,7 +151,7 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         {([["received","مقبوضات اليوم مع العربون"],["refund","المسترد اليوم"],["discount","خصم الاستقبال المسجل"],["allowance","خصومات وتسويات أخرى"],["due","المتبقي حاليًا"],["credit","أرصدة دائنة حاليًا"]] as const).map(([k,label])=>
           <div key={k} className="rounded-lg bg-zinc-50 p-3"><div className="text-xs text-zinc-600">{label}</div><strong dir="ltr">{num(data.totals[k])}</strong></div>)}
       </div>
-      <p className="text-sm text-zinc-600">تخص الأرصدة حسابات الإقامات المعروضة وقت القراءة، بما فيها الخدمات. تُستثنى التأمينات من المقبوضات. سعر الليلة بعد خصم الاستقبال. لا يُطرح الخصم مجددًا.</p>
+      <p className="text-sm text-zinc-600">تخص الأرصدة حسابات الإقامات المعروضة وقت القراءة، بما فيها الخدمات. سعر الليلة بعد خصم الاستقبال. لا يُطرح الخصم مجددًا.</p>
       {data.rows.length ? <div className="overflow-x-auto"><table className={grid}>
         <thead><tr>{["الوحدة","الحجز","سعر الليلة","خصم الليلة","إيراد مسجل","المقبوض","المسترد","المتبقي الآن","دائن الآن","ملاحظة"].map(x=><th key={x}>{x}</th>)}</tr></thead>
         <tbody>{data.rows.map(r=><tr key={r.stay}><td>{r.unit} · {r.code}</td><td dir="ltr">{r.stay}</td>

@@ -1544,7 +1544,8 @@ def quote(
 	total = total_base + tax + rounding
 	effective_pct = float(tax / total_base * 100) if total_base else 0
 
-	deposit_required = float(prop.get("security_deposit_amount") or 0)
+	from kamra.deposit import no_security_policy
+	deposit_required = 0.0 if no_security_policy(property) else float(prop.get("security_deposit_amount") or 0)
 
 	room_label = "Room nights"
 	if day_use_meta:

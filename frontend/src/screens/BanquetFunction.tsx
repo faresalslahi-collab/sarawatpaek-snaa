@@ -2375,7 +2375,7 @@ function MoneyTab({
                 <Select
                   value={receipt.kind}
                   onChange={(v) => setReceipt({ ...receipt, kind: v })}
-                  options={["Advance", "Payment", "Security Deposit", "Refund"]}
+                  options={officialHallVenue ? ["Advance", "Payment", "Refund"] : ["Advance", "Payment", "Security Deposit", "Refund"]}
                 />
               </Field>
               <Field label={translate("How")}>

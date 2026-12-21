@@ -191,7 +191,7 @@ export function BookingDialog(props: {
     booker_relation: "",
     contact_preference: "Booker",
   })
-  const [walkIn, setWalkIn] = useState(!!props.initial.walkIn)
+  const [walkIn, setWalkIn] = useState(officialSite || !!props.initial.walkIn)
   // Keep the normal reservation draft intact. Wait for the property's open
   // day before requesting walk-in inventory or prices on the official site.
   const businessWalkIn = walkIn && officialSite
@@ -343,7 +343,7 @@ export function BookingDialog(props: {
   // what can still be sold of each room type; null until the server answers
   const [sales, setSales] = useState<RoomSales | null>(null)
   const [walk, setWalk] = useState({
-    room: "",
+    room: officialSite ? props.initial.room || "" : "",
     id_type: "",
     id_number: "",
     nationality: "",
@@ -675,7 +675,7 @@ export function BookingDialog(props: {
           ...w,
           room: sorted.some((r) => r.name === w.room)
             ? w.room
-            : (sorted[0]?.name ?? ""),
+            : officialSite ? "" : (sorted[0]?.name ?? ""),
         }))
       })
       .catch(() => live && setFreeRooms([]))
@@ -692,7 +692,7 @@ export function BookingDialog(props: {
     setWalk((w) =>
       walkRooms.some((r) => r.name === w.room)
         ? w
-        : { ...w, room: walkRooms[0]?.name ?? "" },
+        : { ...w, room: officialSite ? "" : (walkRooms[0]?.name ?? "") },
     )
   }, [walkIn, form.room_type, freeRooms, sales])
 
@@ -896,6 +896,7 @@ export function BookingDialog(props: {
 
   async function submitWalkIn() {
     if (!options || badDate || hasInvalidDiscount || invalidTransfer) return
+    if (officialSite && !walkRooms?.some(r => r.name === walk.room)) return
     setBusy(true)
     setError(null)
     try {
@@ -1040,7 +1041,7 @@ export function BookingDialog(props: {
     badDate ||
     badPhone ||
     badSlot ||
-    !walk.room ||
+    !walk.room || (officialSite && !walkRooms?.some(r => r.name === walk.room)) ||
     extraNeedsReason || // as on a new booking
     payAmount < 0 || invalidTransfer ||
     (payAmount > 0 && !!cardProblem(walk.pay_mode, walk.pay_network, walk.pay_last4)) ||
@@ -1108,7 +1109,7 @@ export function BookingDialog(props: {
               )}
             </p>
           </div>
-          {!done && (
+          {!done && !officialSite && (
             <div
               role="radiogroup"
               aria-label={t("Booking mode")}
@@ -1565,6 +1566,7 @@ export function BookingDialog(props: {
                       disabled={!walkRooms?.length}
                       onChange={(e) => setW("room", e.target.value)}
                     >
+                      {officialSite && !!walkRooms?.length && <option value="">{"اختر الغرفة أو المجلس"}</option>}
                       {walkRooms === null ? (
                         <option value="">{t("Loading…")}</option>
                       ) : walkRooms.length === 0 ? (

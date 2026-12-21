@@ -562,7 +562,7 @@ export default function FolioView() {
       )}
       {data.departureEstimate && <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
         <h2 className="font-semibold">حساب الإقامة · {stay.room?.split("-").pop()} · {stay.reservation}</h2>
-        <p className="my-2 text-xs">تقدير حتى المغادرة بعد الخصم، يشمل الخدمات ويستثني التأمين. لا يُضاف إلى الفاتورة مرة أخرى.</p>
+        <p className="my-2 text-xs">تقدير حتى المغادرة بعد الخصم، يشمل الخدمات. لا يُضاف إلى الفاتورة مرة أخرى.</p>
         {data.departureEstimate.due==null ? <p>تعذّر حساب المتبقي. راجع تفاصيل الحساب قبل التحصيل.</p> :
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Object.entries({"الإجمالي المتوقع":data.departureEstimate.gross,"صافي المقبوض":data.departureEstimate.paid,"المتبقي المتوقع":data.departureEstimate.due,"رصيد دائن":data.departureEstimate.credit}).map(([label,value])=>
