@@ -64,6 +64,15 @@ def _row(s, source):
         ["status", "company", "source_property", "journal_entry", "review_reason"], as_dict=True)
     if record:
         if (record.status == "Posted" and record.company == COMPANY and record.source_property == PROPERTY
+                and record.review_reason == "Closed till receipt correction: " + s.name and record.journal_entry):
+            from kamra_erpnext_integration.receipt_correction import posted
+            pairs = posted(session=s.name)
+            if (len(pairs) == 1 and pairs[0]["journal"] == record.journal_entry
+                    and pairs[0]["account"] == source and pairs[0]["amount"] == amount
+                    and _money(s.counted_cash) == amount and not s.variance):
+                return dict(row, state="corrected", remaining=0, voucher=record.journal_entry)
+            return dict(row, state="conflict", remaining=None)
+        if (record.status == "Posted" and record.company == COMPANY and record.source_property == PROPERTY
                 and record.review_reason == "Owner cash handover: " + s.name and record.journal_entry
                 and _verified_journal(record.journal_entry, source, amount)):
             return dict(row, state="received", received=float(amount), remaining=0, voucher=record.journal_entry)

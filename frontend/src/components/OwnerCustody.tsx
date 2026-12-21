@@ -4,10 +4,10 @@ import { frappeFetch } from "../lib/api"
 type Row = {
   session: string; cashier: string; day: string; account: string | null; closed: string
   expected: number; counted: number; variance: number; received: number; remaining: number | null
-  state: "open" | "review" | "conflict" | "pending" | "received"; voucher: string
+  state: "open" | "review" | "conflict" | "pending" | "received" | "corrected"; voucher: string
 }
 type Report = { rows: Row[]; main: string; pin: boolean }
-const labels = { open: "وردية مفتوحة", pending: "بانتظار التسليم", review: "تحتاج مطابقة", conflict: "راجع قيد التسليم", received: "تم الاستلام" }
+const labels = { corrected: "عُكس قبض غير مستلم · لا تسليم نقدي", open: "وردية مفتوحة", pending: "بانتظار التسليم", review: "تحتاج مطابقة", conflict: "راجع قيد التسليم", received: "تم الاستلام" }
 const money = (value: number | null) => value === null ? "—" : value.toLocaleString("en-US", {maximumFractionDigits: 2})
 async function live<T>(method: "overview" | "receive", data: Record<string,string>) {
   const res = await frappeFetch<{message: T}>("/api/method/kamra.sarawat_custody." + method,
@@ -74,6 +74,7 @@ export default function OwnerCustody({property}: {property: string}) {
             <span className={r.state === "received" ? "text-emerald-800" : "text-amber-800"}>{labels[r.state]}</span>
           </div>
           <p>{r.account || "تحقق من ربط الصندوق"} {r.voucher && <bdi> · {r.voucher}</bdi>}</p>
+          {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {([["المتوقع", r.expected], ["المعدود",r.closed ? r.counted : null], ["الفرق",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>
               <div key={key}><dt className="text-zinc-600">{key}</dt><dd dir="ltr" className="text-right font-semibold">{money(v)}</dd></div>)}
