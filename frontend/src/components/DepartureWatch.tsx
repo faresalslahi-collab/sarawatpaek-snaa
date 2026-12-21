@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom"
 import { useEffect, useState, useRef } from "react"
 import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
@@ -87,7 +88,7 @@ export default function DepartureWatch({property}:{property:string}){
     <button type="button" aria-live="polite" className={count&&board.phase?"rounded bg-amber-100 p-1 text-xs text-amber-950":"text-xs"} onClick={()=>show(true)}>
       {count&&board.phase ? board.phase : "المغادرات"} ({count}) {board.owner&&board.noon?"· تقرير الظهر":""}
     </button>
-    {open&&<div className="fixed inset-0 z-[100] overflow-auto bg-black/40 p-4" dir="rtl" role="dialog" aria-label="متابعة المغادرات">
+    {open&&createPortal(<div className="fixed inset-0 z-[100] overflow-auto overscroll-contain print:hidden bg-black/40 p-4" dir="rtl" role="dialog" aria-label="متابعة المغادرات">
       <div className="mx-auto max-w-3xl space-y-3 rounded-xl bg-white p-5 text-sm text-zinc-900 [&_button]:m-1 [&_button]:rounded [&_button]:border [&_button]:p-2 [&_button:disabled]:opacity-40 [&_input]:m-1 [&_input]:border">
         <button onClick={()=>show(false)}>إغلاق</button><button onClick={()=>reload(t=>t+1)}>تحديث</button>
         <h2>مغادرات {board.day} · توقيت اليمن · ريال يمني</h2>
@@ -105,6 +106,6 @@ export default function DepartureWatch({property}:{property:string}){
           <Decisions row={r} board={board} property={property} refresh={()=>reload(t=>t+1)} close={()=>show(false)}/>
         </article>)}
       </div>
-    </div>}
+    </div>, document.body)}
   </>
 }

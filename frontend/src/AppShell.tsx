@@ -141,10 +141,11 @@ function AccountMenu({
   const { t } = useT()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
-  const { isAdministrator } = useAuth()
+  const { isAdministrator, can } = useAuth()
   const { status: pinStatus, refresh: refreshPinStatus } = useCashierAuth()
   const [settingPin, setSettingPin] = useState(false)
-  const canEnroll = isAdministrator && pinStatus !== null && (!pinStatus.has_pin || pinStatus.must_reset)
+  const ownerEnrollment = officialSite && can?.["Sarawat Monitor"]?.includes("open") && pinStatus?.approves && !pinStatus.locked
+  const canEnroll = (officialSite ? ownerEnrollment : isAdministrator) && pinStatus !== null && (!pinStatus.has_pin || pinStatus.must_reset)
   const [dark, setDark] = useState(() =>
     document.documentElement.classList.contains("dark"),
   )
@@ -274,7 +275,7 @@ function AccountMenu({
           </button>
         </div>
       )}
-      {isAdministrator && settingPin && (
+      {canEnroll && settingPin && (
         <AdminCashierPinDialog
           onClose={() => setSettingPin(false)}
           onSaved={() => { setSettingPin(false); void refreshPinStatus() }}
