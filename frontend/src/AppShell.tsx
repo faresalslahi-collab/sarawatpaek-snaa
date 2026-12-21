@@ -801,6 +801,7 @@ export default function AppShell() {
               property === "فندق ومنتجع السروات بارك" && roles.some(r => ["Finance", "Hotel Admin", "Front Desk"].includes(r)) &&
               <RoomTransferBell key={user + property} property={property} />}
             {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && location.pathname !== "/assistant" && <OwnerAuditAlert key={property} property={property} />}
+            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && <OwnerDiscountAlert property={property} />}
             {officialSite && property && user && (canBook || can?.["Sarawat Monitor"]?.includes("open")) && <DepartureWatch key={user+property} property={property} />}
             <NotificationBell property={property} />
             <LanguageToggle />
@@ -871,4 +872,17 @@ export default function AppShell() {
     </div>
     </div>
   )
+}
+
+function OwnerDiscountAlert({property}:{property:string}){
+  const [count,setCount]=useState(0)
+  useEffect(()=>{
+    let active=true
+    const refresh=()=>call<{requests:unknown[],can_decide:boolean}>("kamra.api.allowance_requests",{property,status:"Pending"})
+      .then(r=>{if(active)setCount(r.can_decide?r.requests.length:0)}).catch(()=>{})
+    void refresh()
+    const timer=window.setInterval(refresh,30000)
+    return ()=>{active=false;window.clearInterval(timer)}
+  },[property])
+  return count?<NavLink dir="rtl" className="rounded bg-amber-100 px-2 py-1 text-xs text-amber-900" to="/allowances">خصومات بانتظارك ({count})</NavLink>:null
 }

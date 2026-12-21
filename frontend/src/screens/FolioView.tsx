@@ -533,6 +533,33 @@ export default function FolioView() {
 
   return (
     <div>
+      {officialSite && compactReceptionFolio && open && stay?.reservation && (
+        <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
+          <h2 className="font-semibold">طلب خصم الإقامة</h2>
+          <p className="my-2 text-sm">يراجع المالك الطلب. لا تغيّر المبلغ المقبوض ولا تسجّل الفرق كدفعة.</p>
+          <div className="flex flex-wrap gap-2">
+            <input className={inputCls} type="number" min="1" placeholder="مبلغ الخصم بالريال" value={allowance.amount}
+              onChange={e=>setAllowance({...allowance,amount:e.target.value})}/>
+            <input className={inputCls} placeholder="سبب الخصم" maxLength={180} value={allowance.reason}
+              onChange={e=>setAllowance({...allowance,reason:e.target.value})}/>
+            <Button disabled={busy || !(Number(allowance.amount)>0) || !allowance.reason.trim() || !!pendingAllowance}
+              onClick={()=>act(async()=>{
+                setAllowanceNote(null)
+                const result=await call<{pending:boolean;request:string}>("kamra.api.post_allowance",withPin({
+                  folio:folio.name,amount:Number(allowance.amount),reason:allowance.reason.trim(),gst_rate:0
+                }))
+                if(result.pending && result.request){
+                  setPendingAllowance(Number(allowance.amount))
+                  setAllowanceNote("بانتظار اعتماد المالك · رقم الطلب "+result.request)
+                  setAllowance({amount:"",reason:"",gst_rate:"0",reason_code:""})
+                  setAllowanceKey(k=>k+1)
+                }
+              })}>إرسال للاعتماد</Button>
+          </div>
+          {allowanceNote && <p role="status" className="mt-2 text-sm text-brand-800">{allowanceNote}</p>}
+          {!!pendingAllowance && <p>خصم معلّق {inr(pendingAllowance)} ريال</p>}
+        </section>
+      )}
       {data.departureEstimate && <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
         <h2 className="font-semibold">حساب الإقامة · {stay.room?.split("-").pop()} · {stay.reservation}</h2>
         <p className="my-2 text-xs">تقدير حتى المغادرة بعد الخصم، يشمل الخدمات ويستثني التأمين. لا يُضاف إلى الفاتورة مرة أخرى.</p>
@@ -1780,7 +1807,7 @@ export default function FolioView() {
                     : null)
                   setAllowanceKey((k) => k + 1)
                 }} />}
-              <div className="mt-1 w-full border-t border-zinc-100 pt-3">
+              <div hidden={officialSite && compactReceptionFolio} className="mt-1 w-full border-t border-zinc-100 pt-3">
                 <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
                   {t(data.booking_discount_only ? "Request a billing adjustment" : "Pass an allowance")}
                   <span className="ml-1.5 normal-case tracking-normal">

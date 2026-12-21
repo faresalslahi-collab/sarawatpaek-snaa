@@ -159,7 +159,12 @@ def permitted(path, verb, args):
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
 		if method == "kamra.api.post_allowance":
-			return verb == "POST" and _pending_correction(args)
+			from kamra.sarawat_stay_allowance import reception_request
+			return verb == "POST" and (reception_request(args) or _pending_correction(args))
+		if method == "kamra.api.allowance_requests":
+			return (verb in ("GET", "POST") and args.get("property") == PROPERTY
+			        and isinstance(args.get("folio"), str) and bool(args.get("folio"))
+			        and args.get("status") == "Pending" and not args.get("city_ledger_account"))
 		if method == "kamra_erpnext_integration.live_room_transfer.request":
 			return verb == "POST" and args.get("payment_kind") == "Payment"
 		if method in {"kamra_erpnext_integration.official_counters.state",

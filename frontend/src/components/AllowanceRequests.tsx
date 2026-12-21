@@ -1,3 +1,4 @@
+import { officialSite } from "../lib/officialWallets"
 /*  Allowances waiting for a manager. A manager approves or rejects
     (a rejection says why); at the desk, a manager can approve on the spot
     by picking their name and typing their own PIN. A signed-in manager
@@ -76,6 +77,11 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
       .catch((e) => setError(serverError(e)))
   }, [property, status, folio, cityLedgerAccount])
   useEffect(load, [load, refreshKey])
+  useEffect(()=>{
+    if(!showStay || status!=="Pending" || !officialSite)return
+    const timer=window.setInterval(load,30000)
+    return ()=>window.clearInterval(timer)
+  },[showStay,status,load])
 
   async function decide(req: string, params: Record<string, unknown>, ownPin: boolean) {
     setBusy(true)

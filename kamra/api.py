@@ -3552,7 +3552,16 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	voucher serial (allowance_voucher)."""
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
-	doc = frappe.get_doc("Folio", folio)
+	from kamra.sarawat_stay_allowance import scoped, check_request
+	from kamra.sarawat_reception import limited
+	if scoped(frappe.db.get_value("Folio", folio, "property")):
+		frappe.db.get_value("Folio", folio, "name", for_update=True)
+		doc = frappe.get_doc("Folio", folio, for_update=True)
+	else:
+		doc = frappe.get_doc("Folio", folio)
+	if limited() and (not scoped(doc.property) or doc.status != "Open" or doc.folio_type != "Guest"
+	                  or "Front Desk" not in frappe.get_roles()):
+		frappe.throw("لطلبات الإقامة المفتوحة فقط.", frappe.PermissionError)
 	assert_property_access(doc.property)
 	from kamra.sarawat_finance_scope import independent_finance
 	if doc.status == "Closed" and independent_finance(doc.property):
@@ -3593,6 +3602,8 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	_check_allowance_tax(doc.name, gst_rate)
 	from kamra.sarawat_folio_discount import booking_discount_only
 	desk_request = booking_discount_only(doc) or (independent_finance(doc.property) and doc.folio_type == "Guest" and "Front Desk" in frappe.get_roles())
+	if scoped(doc.property) and doc.folio_type == "Guest" and not _may_approve_allowance(doc.property):
+		desk_request = True
 	if desk_request or _allowance_needs_approval(doc.property, amount, reason_code):
 		from kamra.credit import _is_agent
 		if desk_request or _is_agent() or not _may_approve_allowance(doc.property):
@@ -3601,6 +3612,7 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 				if previous:
 					return {"ok": True, "pending": True, "request": previous,
 					        "folio": folio, "idempotent_replay": 1}
+				check_request(doc, amount, gst_rate, text, reason_code)
 			req = frappe.get_doc({
 				"doctype": "Allowance Request", "property": doc.property,
 				"folio": doc.name, "reservation": doc.reservation,
@@ -3793,6 +3805,9 @@ def _allowance_approver_roles(prop: str) -> tuple:
 
 def _may_approve_allowance(prop: str, user: str | None = None) -> bool:
 	user = user or frappe.session.user
+	from kamra.sarawat_stay_allowance import scoped, signed_owner
+	if scoped(prop) and not signed_owner(prop, user):
+		return False
 	return user == "Administrator" or bool(
 		set(_allowance_approver_roles(prop) + ("System Manager",))
 		& set(frappe.get_roles(user)))
@@ -3867,6 +3882,9 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 	posted straight away. Returns the serial."""
 	_check_allowance_tax(folio, gst_rate)  # also guards approval of an older request
 	prop = frappe.db.get_value("Folio", folio, "property")
+	from kamra.sarawat_stay_allowance import scoped, signed_owner
+	if scoped(prop) and not signed_owner(prop, approver):
+		frappe.throw("اعتماد الخصم للمالك فقط.", frappe.PermissionError)
 	serial = _allowance_serial(prop)
 	from kamra.folio import post_allowance as _allow
 	_allow(folio, amount, text, flt(gst_rate), approver=approver,
@@ -3962,6 +3980,13 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 				               "Do not reopen or cancel the original invoice."))
 			frappe.throw(_("This folio is settled now. Reject this request and "
 			               "pass the allowance on the guest's open folio."))
+		from kamra.sarawat_stay_allowance import scoped, check_bill
+		if scoped(req.property) and "عكس قبض غير مستلم" not in req.reason:
+			bill = frappe.get_doc("Folio", req.folio, for_update=True)
+			if bill.folio_type == "Guest":
+				if bill.reservation != req.reservation:
+					frappe.throw("تغير الحجز المرتبط بالطلب.")
+				check_bill(bill, req.amount, deciding=True)
 		_post_allowance(req.folio, flt(req.amount), req.reason, req.gst_rate,
 		                approver, requested_by=req.requested_by, req=req)
 		req.status = "Approved"
@@ -3994,6 +4019,11 @@ def allowance_requests(property: str, status: str = "Pending",
 	the stay they are for. can_decide says if the caller may approve."""
 	assert_property_access(property)
 	filters = {"property": property}
+	from kamra.sarawat_reception import limited
+	if limited():
+		if not folio or status != "Pending" or city_ledger_account:
+			frappe.throw("غير مسموح.", frappe.PermissionError)
+		filters["requested_by"] = frappe.session.user
 	if status:
 		filters["status"] = status
 	if folio:
