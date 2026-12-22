@@ -48,7 +48,7 @@ def authorize(prop, day, confirmation):
 	if not locked or str(locked[0][0]) != day:
 		frappe.throw("تغير يوم العمل. حدّث التقرير.")
 	report = daily(PROPERTY)
-	if report["day"] != day or report["auto"] or report["holds"]:
+	if report["day"] != day or report["auto"] or not _holds_cleared(prop, day, report["holds"]):
 		frappe.throw("تعذر إقفال اليوم. راجع التقرير. " + "، ".join(report["holds"]))
 	frappe.flags.sarawat_approval = (frappe.session.user, PROPERTY, day)
 
@@ -59,3 +59,17 @@ def require_approval(prop, day, mode="manual"):
 		if (mode != "manual" or prop != PROPERTY or not day or
 				frappe.flags.get("sarawat_approval") != (frappe.session.user, PROPERTY, day)):
 			frappe.throw("لا يوجد اعتماد لهذا اليوم.", frappe.PermissionError)
+
+
+def _holds_cleared(prop, day, reasons):
+	"""Only a single open till may qualify. Keep the report and every other hold intact."""
+	if reasons and reasons != ["ورديات مفتوحة (1)"]:
+		return False
+	from kamra.night_audit import check_open_tills
+	tills = check_open_tills(prop, day)
+	if not tills["count"]:
+		return not reasons
+	if tills["count"] != 1:
+		return False
+	from kamra_erpnext_integration.night_alignment import approved_carry
+	return approved_carry(prop, day) is True
