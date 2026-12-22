@@ -205,11 +205,42 @@ def _settled_departure_invoice(name):
 	return bill.balance == 0 and bill.grand_total > 0 and bill.payments_total == bill.grand_total
 
 
+def _confirm_clean(args):
+	"""Limit the existing housekeeping writer to vacant dirty rooms at this site."""
+	from kamra.authz import is_agent_identity
+	from kamra.business_date import get_business_date
+	from frappe.utils import nowdate
+
+	room = args.get("room")
+	if (not limited() or "Front Desk" not in frappe.get_roles() or is_agent_identity()
+	        or getattr(frappe.flags, "kamra_agent_call", False)
+	        or not isinstance(room, str) or not room.strip()
+	        or args.get("status") != "Clean" or args.get("expected") not in (None, "Dirty")):
+		return False
+	if not frappe.db.exists("Cashier", dict(user=frappe.session.user, property=PROPERTY,
+	                                        disabled=0, cashier_id=("in", ["AYMEN", "ABDO"]))):
+		return False
+	row = frappe.db.get_value("Room", room, ["property", "housekeeping_status", "occupancy_status"],
+	                          as_dict=True, for_update=True)
+	if (not row or row.property != PROPERTY or row.housekeeping_status != "Dirty"
+	        or row.occupancy_status != "Vacant"):
+		return False
+	if frappe.db.get_value("Reservation", dict(room=room, status="Checked In"), "name", for_update=True):
+		return False
+	for day in {nowdate(), str(get_business_date(PROPERTY))}:
+		if frappe.db.get_value("Room Block", dict(room=room, block_status="Active",
+		                       from_date=("<=", day), to_date=(">", day)), "name", for_update=True):
+			return False
+	return True
+
+
 def permitted(path, verb, args):
 	if "_method" in args or (args.get("cmd") and path != "/api/method/" + str(args["cmd"])):
 		return False
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
+		if method == "kamra.api.set_housekeeping_status":
+			return verb == "POST" and _confirm_clean(args)
 		if method == "kamra.api.close_folio":
 			return verb == "POST" and _settled_departure_invoice(args.get("folio"))
 		if method == "kamra.sarawat_departures.residents":
