@@ -153,11 +153,65 @@ def _pending_correction(args):
 	              format(value, ".2f"), format(Decimal(str(advance.amount)), ".2f")) == SCOPE
 
 
+def _settled_departure_invoice(name):
+	"""Allow only the departing cashier's settled guest invoice in the same shift."""
+	from kamra.authz import is_agent_identity
+	from kamra.cashier import require_open_session
+	from kamra.folio import _recalculate
+	from kamra.sarawat_departures import LOG, _shift
+
+	actor = frappe.session.user
+	if (not limited() or "Front Desk" not in frappe.get_roles() or is_agent_identity()
+	        or getattr(frappe.flags, "kamra_agent_call", False)
+	        or not isinstance(name, str) or not name):
+		return False
+	session = _shift(lock=True)
+	if not session:
+		return False
+	till = frappe.db.get_value("Cashier Session", session,
+		["user", "cashier", "property", "outlet", "opened_at", "cashier_terminal"], as_dict=True)
+	if (not own(actor, till) or not till.opened_at or not till.cashier_terminal
+	        or frappe.db.get_value("Cashier", till.cashier, "cashier_id") not in ("AYMEN", "ABDO")):
+		return False
+	if require_open_session(PROPERTY, session=session) != session:
+		return False
+
+	stay = frappe.db.get_value("Folio", name, "reservation")
+	if not stay:
+		return False
+	res = frappe.db.get_value("Reservation", stay, ["property", "status", "company", "group_booking"],
+		as_dict=True, for_update=True)
+	if (not res or res.property != PROPERTY or res.status != "Checked Out"
+	        or res.company or res.group_booking):
+		return False
+	event = frappe.db.get_value(LOG, {"kind": "departed", "stay": stay},
+		["actor", "creation"], order_by="creation desc", as_dict=True, for_update=True)
+	if not event or event.actor != actor or event.creation < till.opened_at:
+		return False
+
+	# Serialize duplicate clicks and check every bill, including split stays.
+	rows = frappe.qb.get_query("Folio", filters={"reservation": stay},
+		fields=["name", "balance", "property"], order_by="name asc",
+		ignore_permissions=True, for_update=True).run(as_dict=True)
+	if (name not in {r.name for r in rows}
+	        or any(r.property != PROPERTY or r.balance != 0 for r in rows)):
+		return False
+	bill = frappe.get_doc("Folio", name, for_update=True)
+	if (bill.property != PROPERTY or bill.reservation != stay or bill.folio_type != "Guest"
+	        or bill.status != "Open" or bill.invoice_number or bill.group_booking
+	        or not bill.charges or not bill.payments):
+		return False
+	_recalculate(bill)
+	return bill.balance == 0 and bill.grand_total > 0 and bill.payments_total == bill.grand_total
+
+
 def permitted(path, verb, args):
 	if "_method" in args or (args.get("cmd") and path != "/api/method/" + str(args["cmd"])):
 		return False
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
+		if method == "kamra.api.close_folio":
+			return verb == "POST" and _settled_departure_invoice(args.get("folio"))
 		if method == "kamra.sarawat_departures.residents":
 			# Read-only desk list. Keep property access and view_snapshot checks in residents.
 			return verb == "POST" and args.get("property") == PROPERTY
