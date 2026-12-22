@@ -158,6 +158,9 @@ def permitted(path, verb, args):
 		return False
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
+		if method == "kamra.sarawat_departures.residents":
+			# Read-only desk list. Keep property access and view_snapshot checks in residents.
+			return verb == "POST" and args.get("property") == PROPERTY
 		if method == "kamra.api.post_allowance":
 			from kamra.sarawat_stay_allowance import reception_request
 			return verb == "POST" and (reception_request(args) or _pending_correction(args))
