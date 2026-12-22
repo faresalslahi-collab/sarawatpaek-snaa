@@ -588,6 +588,17 @@ def _till(property: str) -> dict:
 	return till_state(property)
 
 
+def _visible_checkin_steps(steps):
+	"""Only change the guided UI. Retain readiness and backfill for managers."""
+	from kamra.sarawat_reception import limited
+
+	if not limited():
+		return steps
+	# Restricted reception cannot set room charging privileges. Never submit
+	# a default decision or mark the manager's step as completed for them.
+	return [s for s in steps if s["step_key"] != "room_charges"]
+
+
 def _flow_payload(res, steps, ctx, guest) -> dict:
 	from kamra.localization import (
 		default_nationality,
@@ -651,7 +662,7 @@ def _flow_payload(res, steps, ctx, guest) -> dict:
 			                     if x) if guest else "",
 		},
 		"vocabulary": front_desk_vocabulary(pack_for(res.property)),
-		"steps": steps,
+		"steps": _visible_checkin_steps(steps),
 		"missing_required": [s["step_key"] for s in hard_missing(steps)],
 		"pending_backfill": [
 			{"step": s["step_key"], "title": s["title"], "tip": s.get("tip") or ""}
