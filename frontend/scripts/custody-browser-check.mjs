@@ -5,8 +5,8 @@ const browser = await chromium.launch({executablePath: process.env.KAMRA_TEST_CH
 const base="http://127.0.0.1:5959"
 const root="../kamra/public/frontend/"
 try {
- for (const actor of ["owner","ABDO","AYMEN"]) {
-  const owner=actor==="owner";let sent=false
+ for (const actor of ["ABDO","AYMEN"]) for (const owner of [true,false]) {
+  let sent=false
   const page=await browser.newPage({serviceWorkers:"block",viewport:{width:1320,height:830}})
   await page.addInitScript(()=>{localStorage.setItem("kamra_property","fixture");localStorage.setItem("kamra-lang","ar")})
   await page.addInitScript(()=>{window.print=()=>{window.didPrint=true}})
@@ -34,7 +34,7 @@ try {
     const message={
      "kamra.sarawat_custody.mine":{rows:[active,row],employee:true},
      "kamra.sarawat_custody.request_handover":{requested:true},
-     "kamra.sarawat_custody.statement":{...row,name:"s1",activity:[{action:"check_in",unit:"101",stay:"stay"}],totals:{Cash:100},stays:[],receipts:[],reviews:[],exceptions:[],custody:row,daily:[active,row]},
+     "kamra.sarawat_custody.statement":{...row,name:"s1",activity:[{action:"check_in",unit:"101",stay:"stay"}],totals:{Cash:100},stays:[],receipts:[],reviews:[],exceptions:[],custody:{...row,collection:{...row.collection,pending:713}},daily:[{...active,cashier:"SECOND"},row]},
      "kamra.api.front_desk_snapshot":null,
      "kamra.sarawat_departures.board":{rows:[],owner:false},
      "kamra.sarawat_daily.alerts":{holds:[],differences:0,pending:0},
@@ -43,7 +43,7 @@ try {
      "kamra.api.property_locale":{currency:"YER",enabled_languages:["ar","en"],instant_payment_modes:[],payment_modes:[],outlet_payment_modes:[]},
      "kamra.api.cashier_pin_status":{required:false,has_pin:false},
      "kamra.public_api.site_info":{demo_mode:false},
-     "kamra.sarawat_custody.overview":{rows:[active,{...row,cashier:"SECOND"}],main:"test",pin:true}
+     "kamra.sarawat_custody.overview":{rows:[{...active,cashier:"SECOND"},row],main:"test",pin:true}
     }[name]??(name==="kamra.api.front_desk_snapshot"?null:[])
     return route.fulfill({json:{message}})
    }
@@ -71,7 +71,10 @@ try {
    await page.emulateMedia({media:"print"})
    const print=await page.locator("#shift-print").innerText()
    assert.ok(print.includes("SECOND")&&print.includes("602")&&print.includes("الإجمالي العام"))
+   await page.emulateMedia({media:"screen"})
+   await page.evaluate(()=>{window.didPrint=false})
   }else{
+   assert.equal(await page.getByText("طباعة ملخص اليوم").count(),0)
    await page.getByText("إرسال طلب التسليم إلى فارس").waitFor({timeout:60000})
    const link=page.getByRole("link",{name:"تسليم العهدة"})
    assert.equal(await link.count(),1)
@@ -80,15 +83,19 @@ try {
    await page.getByText("بانتظار تأكيد فارس").waitFor()
    assert.equal(await page.getByText("مراجعة الاستلام").count(),0)
    assert.equal(await page.getByText("إرسال طلب التسليم إلى فارس").count(),0)
-   await page.getByText("طباعة تقرير الوردية").click()
-   await page.waitForFunction(()=>window.didPrint)
-   await page.emulateMedia({media:"print"})
-   const print=await page.locator("#shift-print").innerText()
-   assert.ok(print.includes("602")&&print.includes("إجمالي وردياتي")&&!print.includes("SECOND"))
-   assert.ok(print.includes(actor)&&print.includes("وصول")&&print.includes("لم يُؤكد استلام النقد"))
    assert.equal(calls.filter(x=>x.endsWith("request_handover")).length,1)
    assert.ok(!calls.includes("kamra.sarawat_custody.overview"))
   }
+  await page.getByText("طباعة تقرير الوردية").click()
+  await page.waitForFunction(()=>window.didPrint)
+  await page.emulateMedia({media:"print"})
+  const individual=await page.locator("#shift-print").innerText()
+  for(const label of ["602","SECOND","إجمالي وردياتي","الإجمالي العام","sample-0"])
+   assert.ok(!individual.includes(label),individual)
+  for(const label of [actor,"وصول","لم يُؤكد استلام النقد","النقد المطلوب تسليمه","100","حوالات معلّقة خارج الإجمالي","713"])
+   assert.ok(individual.includes(label),individual)
+  await page.evaluate(()=>window.dispatchEvent(new Event("afterprint")))
+  await page.locator("#shift-print").waitFor({state:"detached"})
   assert.ok(!calls.includes("kamra.sarawat_custody.receive"))
   console.log(owner?"owner sidebar OK":actor+" scoped request and print OK")
   await page.close()

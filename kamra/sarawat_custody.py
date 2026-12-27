@@ -403,7 +403,5 @@ def statement(property: str, session: str):
     result["attribution"] = summaries(property, [s.name]).get(s.name)
     rows = _collection_rows(filters)
     result["custody"] = next((r for r in rows if r["session"] == session), None)
-    result["daily"] = [dict(day=r["day"], cashier=r["cashier"], collection=r["collection"])
-                       for r in rows if r["day"] == str(s.business_date)]
     result.update(drops=s.drops, paid_outs=s.paid_outs, petty_cash=s.petty_cash)
     return result

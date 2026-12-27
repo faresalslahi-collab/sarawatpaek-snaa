@@ -79,10 +79,20 @@ export default function OwnerCustody({property,employee=false}: {property: strin
     }
   }
   const [printData,setPrintData] = useState<Statement | SummaryRow[]>()
+  const printRequest = useRef(0)
+  useEffect(()=>{
+    if (typeof window === "undefined") return
+    function clearPrint() { setPrintData(undefined) }
+    window.addEventListener("afterprint",clearPrint)
+    return ()=>window.removeEventListener("afterprint",clearPrint)
+  },[])
   async function printShift(session:string) {
+    const request=++printRequest.current
+    setPrintData(undefined)
     try {
       const data=await live<Statement>("statement",{property,session})
-      if (data?.name !== session) throw new Error()
+      if (request !== printRequest.current) return
+      if (data?.name !== session || (data.custody && (data.custody.session !== session || data.custody.cashier !== data.cashier))) throw new Error()
       setPrintData(data)
     } catch { setNotice("تعذر تحميل تقرير الوردية للطباعة. حدّث الصفحة وحاول مجددًا.") }
   }
@@ -101,7 +111,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
     }
   }
   return <section dir="rtl" className="mx-auto max-w-5xl rounded-xl border bg-white p-5 text-sm">
-    {printData && <PrintShift data={printData} property={property} employee={employee} />}
+    {printData && (!employee || !Array.isArray(printData)) && <PrintShift data={printData} property={property} employee={employee} />}
     <h1 className="text-xl font-semibold">تسليم العهدة</h1>
     <div className="mt-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -113,7 +123,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
         {employee ? <p>عهدتي · أرسل طلب التسليم بعد إغلاق ورديتك. يؤكد فارس استلام النقد بعد تسلّمه فعليًا.</p> : <p>وجهة التحويل · {report.main}</p>}
         {Array.from(new Set(report.rows.map(r=>r.day))).sort().reverse().map(day=>{
           const rows=report.rows.filter(r=>r.day===day)
-          return <DaySummary key={day} rows={rows} employee={employee} onPrint={()=>setPrintData([...rows])}/>
+          return <DaySummary key={day} rows={rows} employee={employee} onPrint={employee ? undefined : ()=>{ printRequest.current++; setPrintData([...rows]) }}/>
         })}
         {!report.rows.length && <p>لا توجد عهد نقدية.</p>}
         {report.rows.map(r => <article key={r.session} className="space-y-3 rounded-xl border p-4">
@@ -160,7 +170,6 @@ import { createPortal } from "react-dom"
 import ShiftAttribution, { type Attribution } from "./ShiftAttribution"
 
 type Statement = {
-  daily?:SummaryRow[]
   name:string; day:string; cashier:string; opened:string; closed:string; opening:number
   drops:number; paid_outs:number; petty_cash:number; expected:number; counted:number; variance:number
   total:number; totals:Record<string,number>; custody:Row|null; attribution?:Attribution
@@ -209,7 +218,6 @@ function PrintShift({data:d,property,employee}:{data:Statement|SummaryRow[];prop
     {table("المقبوضات حسب طريقة الدفع", [...Object.values(modes),"الإجمالي"],
       [[...Object.keys(modes).map(k=>money(d.totals[k]??0)),money(d.total)]])}
     {r?.collection && <ShiftSummary value={r.collection}/>}
-    {d.daily && <DaySummary rows={d.daily} employee={employee}/>}
     <ShiftAttribution data={d.attribution}/>
     {table("التسكين والمغادرة",["الوقت","العملية","الوحدة","الحجز"],d.activity.map(a=>[a.at_time,a.action==="check_in"?"وصول":"مغادرة",a.unit||"—",a.stay]))}
     {table("الحجوزات والأرصدة عند الطباعة",["الحجز","الوحدة","العلاقة بالوردية","السعر","خصم الاستقبال","المتبقي المثبت","المتبقي المتوقع"],

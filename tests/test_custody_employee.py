@@ -58,6 +58,26 @@ class EmployeeCustody(unittest.TestCase):
         self.receipts.assert_called_once()
         self.db.set_value.assert_not_called()
 
+    def test_statement_excludes_day_even_for_owner(self):
+        from unittest.mock import patch
+        shift = Row(name="own", user=self.actor, opened_at=1, closed_at=2,
+                    drops=0, paid_outs=0, petty_cash=0, business_date="day")
+        rows = [dict(session=k, cashier=k, day="day", collection={}) for k in ("other", "own")]
+        modules = {"kamra.sarawat_reception": Row(limited=lambda:False),
+                   "kamra.sarawat_departures": Row(_active_estimates=lambda stays:{}),
+                   "kamra.sarawat_attribution": Row(summaries=lambda p,s:{})}
+        self.db.sql.return_value = []
+        authorize = Mock()
+        api = functions("sarawat_custody", ["statement"], frappe=self.f, PROPERTY="hotel",
+                        _authorize=authorize, _closed=lambda *args:shift,
+                        _collection_rows=lambda scope:rows, _detail=lambda *args:dict(stays=[]))
+        with patch.dict("sys.modules", modules):
+            result = api.statement("hotel", "own")
+        authorize.assert_called_once_with("hotel")
+        self.assertEqual(result["custody"], rows[1])
+        self.assertNotIn("daily", result)
+        self.assertNotIn("other", str(result))
+
     def test_reception_routes(self):
         api=functions("sarawat_reception",["permitted"],METHODS=set(),PROPERTY="hotel")
         for method in ("mine","statement","request_handover","overview","receive"):
