@@ -385,6 +385,10 @@ def record_cashier_txn(
 		"posted_by": frappe.session.user,
 		"posted_at": now_datetime(),
 	}).insert(ignore_permissions=True)
+	if kind == "Payment" and mode == "Bank Transfer" and folio:
+		from kamra.sarawat_prior_shift import _advance_source
+		if _advance_source(frappe.session.user, property, folio, reference, amount, session=sess):
+			return sess  # Noncash adjustment. Keep the signed closing snapshot intact.
 	_recompute_session_totals(sess)
 	return sess
 

@@ -3,7 +3,7 @@ import { frappeFetch } from "../lib/api"
 
 type Preview = {
   source:string; stay:string; folio:string; target:string; day:string; reference:string
-  amount:number; provider:string; charge:boolean; digest:string; pin_required:boolean
+  amount:number; provider:string; advance:boolean; charge:boolean; digest:string; pin_required:boolean
 }
 export default function PriorShift({property,review}:{property:string;review:string}) {
   const [plan,show] = useState<Preview>()
@@ -45,10 +45,10 @@ export default function PriorShift({property,review}:{property:string;review:str
     {!plan && !done && <button type="button" className="underline" disabled={busy} onClick={()=>void run()}>تسوية حوالة وردية سابقة</button>}
     {plan && <div className="space-y-2">
       <strong>معاينة فقط · {plan.stay} · {plan.folio}</strong>
-      <p>الوردية المغلقة {plan.source} · ورديتك الحالية {plan.target} · {plan.day}</p>
-      <p>المرجع <bdi>{plan.reference}</bdi> · {Number(plan.amount).toLocaleString("en-US")} ريال يمني</p>
-      <p>{plan.charge ? "سيُثبت رسم الإقامة الموضح أعلاه مرة واحدة ثم تُسوّى الحوالة." : "الرسم مثبت. ستُسوّى الحوالة فقط."} لا تستلم مبلغًا جديدًا.</p>
-      <label className="block"><input type="checkbox" checked={checked} disabled={busy} onChange={e=>check(e.target.checked)} /> طابقت المرجع والمبلغ مع كشف المحفظة وتحققت من استحقاق الرسم وعدم تسجيل السداد سابقًا</label>
+      <p>الوردية المغلقة {plan.source} · {plan.advance ? "دون فتح وردية" : "ورديتك الحالية "+plan.target} · {plan.day}</p>
+      <p>{plan.provider} · المرجع <bdi>{plan.reference}</bdi> · {Number(plan.amount).toLocaleString("en-US")} ريال يمني</p>
+      <p>{plan.advance ? "سيُسجّل المبلغ دفعة مقدمة دون إثبات رسم الليلة أو تعديل النقد." : plan.charge ? "سيُثبت رسم الإقامة الموضح أعلاه مرة واحدة ثم تُسوّى الحوالة." : "الرسم مثبت. ستُسوّى الحوالة فقط."} لا تستلم مبلغًا جديدًا.</p>
+      <label className="block"><input type="checkbox" checked={checked} disabled={busy} onChange={e=>check(e.target.checked)} /> طابقت المرجع والمبلغ مع كشف المحفظة وتحققت من عدم تسجيل السداد سابقًا</label>
       {plan.pin_required && <input type="password" autoComplete="off" ref={pin} aria-label="رمز الصندوق" placeholder="رمز الصندوق" />}
       <button type="button" className="rounded bg-green-900 p-2 text-white disabled:opacity-40" disabled={busy||!checked} onClick={()=>void run(true)}>تأكيد التسوية والترحيل</button>
       <button type="button" disabled={busy} className="mx-3" onClick={()=>{show(undefined);check(false)}}>إلغاء</button>

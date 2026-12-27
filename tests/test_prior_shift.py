@@ -33,6 +33,9 @@ class PriorShift(unittest.TestCase):
                 self.assertEqual(args,("P","owner"))
                 return self.current
             self.assertIn("tabGL Entry",sql)
+            if "tabJournal Entry" in sql:
+                self.assertEqual(args,("K","C","P","SIM708",6000,"closed","owner",self.bill.name,"2026-12-20","1122",6000,"2160",6000))
+                return self.vouchers
             self.assertEqual(args,("K","C","P","SIM708",6000,"1122","new","owner",self.bill.name,"2026-12-20"))
             return self.vouchers
         def get(dt,key,field,**kw):
@@ -45,9 +48,11 @@ class PriorShift(unittest.TestCase):
             self.bill.balance=6000
             return 1
         def pay(**kw):
-            self.assertEqual(self.m._collector("owner","P",self.bill.name,"SIM708",6000,session="new",review="R"),"ABDO")
+            expected="new" if self.bill.charges else "closed"
+            self.assertEqual(self.m._advance_source("owner","P",self.bill.name,"SIM708",6000),None if self.bill.charges else "closed")
+            self.assertEqual(self.m._collector("owner","P",self.bill.name,"SIM708",6000,session=expected,review="R"),"ABDO")
             with self.assertRaises(ValueError):
-                self.m._collector("owner","P",self.bill.name,"SIM708",6000,session="closed")
+                self.m._collector("owner","P",self.bill.name,"SIM708",6000,session="wrong")
             self.used=True
             self.bill.balance=0
             return {}
@@ -55,10 +60,10 @@ class PriorShift(unittest.TestCase):
         self.pay=Mock(side_effect=pay)
         deco=lambda *a,**kw:lambda f:f
         self.f=N(whitelist=deco,throw=throw,PermissionError=PermissionError,flags=N(),session=N(user="owner"),
-                 conf={"kamra_finance_company":"C","kamra_native_room_receipt_accounts":{"providers":{"JIB":"1122"}}},
+                 conf={"kamra_native_folio_liabilities":{"Advance":"2160"},"kamra_finance_company":"C","kamra_native_room_receipt_accounts":{"providers":{"JIB":"1122"}}},
                  db=N(get_value=get,sql=query,savepoint=Mock(),rollback=Mock()),
-                 get_doc=lambda dt,*a,**kw:self.till if dt=="Cashier Session" else self.bill)
-        bridge=N(PRIOR_SHIFT_VERSION=1,FIELDS=[],_reference=lambda s:s,_reference_key=lambda *a:"K",
+                 get_doc=lambda dt,*a,**kw:N(name=a[0],business_date=day) if dt=="Cashier Session" else self.bill)
+        bridge=N(CLOSED_ADVANCE_VERSION=1,closed_source=lambda *a:True,PRIOR_SHIFT_VERSION=1,FIELDS=[],_reference=lambda s:s,_reference_key=lambda *a:"K",
                  enabled_providers=lambda p:["JIB"],_named_till=lambda *a:True,
                  _stay=lambda *a,**kw:self.stay,_folio=lambda *a,**kw:self.bill)
         def unused(*args,**kw):
@@ -82,11 +87,11 @@ class PriorShift(unittest.TestCase):
         plan=self.m.preview("P","R")
         self.post.assert_not_called()
         self.pay.assert_not_called()
-        self.assertTrue(plan["charge"])
+        self.assertTrue(plan["advance"])
         self.assertEqual(self.m.settle("P","R",plan["digest"],1),{"voucher":"PE1"})
         with self.assertRaises(ValueError):
             self.m.settle("P","R",plan["digest"],1)
-        self.post.assert_called_once()
+        self.post.assert_not_called()
         self.pay.assert_called_once()
         self.assertEqual(self.pay.call_args.kwargs["reference"],"SIM708")
         self.assertEqual(self.r.collector,"ABDO")
@@ -112,6 +117,11 @@ class PriorShift(unittest.TestCase):
 
     def test_no_owner_till_or_ambiguous_origin(self):
         self.current=[]
+        plan=self.m.preview("P","R")
+        self.assertEqual(plan["target"],"closed")
+        self.assertTrue(plan["advance"])
+        self.bill.charges=self.projected.charges
+        self.bill.balance=6000
         with self.assertRaises(ValueError):
             self.m.preview("P","R")
         self.current=[("new",)]

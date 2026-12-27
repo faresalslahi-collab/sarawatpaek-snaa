@@ -2125,7 +2125,10 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	if require_released_receipt and not native_receipt:
 		frappe.throw(_("This folio is outside the approved native room receipt flow."))
 	sess = None
-	if native_receipt:
+	if native_receipt and live_provider and kind == "Advance":
+		from kamra.sarawat_prior_shift import _advance_source
+		sess = _advance_source(frappe.session.user, doc.property, doc.name, reference, amount)
+	if native_receipt and not sess:
 		tills = frappe.get_all("Cashier Session", filters={
 			"property": doc.property, "user": frappe.session.user, "status": "Open",
 			"outlet": ["is", "not set"],
@@ -2138,7 +2141,7 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			mapped = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("cashiers") or {}
 			if not mapped.get(cashier):
 				frappe.throw(_("Open your mapped front desk till before collecting."))
-	else:
+	elif not native_receipt:
 		try:
 			sess = require_open_session(doc.property)
 		except Exception:
