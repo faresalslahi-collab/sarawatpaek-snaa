@@ -252,10 +252,11 @@ def _report(property, day, detail):
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def alerts(property: str):
+	from kamra.sarawat_manager import pulse
 	report = _report(property, None, False)
 	from kamra.sarawat_post_audit import review
 	rows = review(report["dates"])
-	return {"day": report["day"], "holds": report["holds"],
+	return {"day": report["day"], "holds": report["holds"], "manager": len(pulse()["alerts"]),
 		"custody": frappe.db.count("Kamra Custody Request", {"voucher": ["is", "not set"]}),
 		"differences": sum(len(r["issues"]) for r in rows), "pending": sum(len(r["pending"]) for r in rows)}
 

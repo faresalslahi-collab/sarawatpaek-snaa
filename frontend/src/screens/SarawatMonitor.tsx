@@ -1,3 +1,4 @@
+import ManagerDesk from "../components/ManagerDesk"
 import OwnerTransferAlerts from "../components/OwnerTransferAlerts"
 import OwnerShiftInbox from "../components/OwnerShiftInbox"
 import SarawatDaily from "./SarawatDaily"
@@ -55,8 +56,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const button = "rounded-lg bg-brand-700 px-4 py-2 text-white disabled:opacity-40"
   return <main dir="rtl" className="mx-auto max-w-4xl space-y-5 text-right">
     <header className="flex items-center justify-between gap-3">
-      <div><h1 className="text-xl font-semibold">الموظف الذكي</h1>
-        <p className="text-sm text-zinc-600">مراقبة محلية للقراءة فقط · تتحدث كل دقيقة أثناء عرض الصفحة</p></div>
+      <div><h1 className="text-xl font-semibold">المدير الذكي</h1>
+        <p className="text-sm text-zinc-600">للمالك فقط · فحص كل خمس دقائق وتحديث الشاشة كل دقيقة</p></div>
       <button className={button} onClick={refresh}>تحديث</button>
     </header>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
@@ -71,6 +72,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </div>
         <p className="mt-3 text-sm">راجع حالة الترحيل قبل أي إجراء. لا تعِد التحصيل بناءً على التنبيه.</p>
       </section>
+      <ManagerDesk property={property} updated={time} />
+      <div id="finance-review" />
       <OwnerTransferAlerts key={property} property={property} />
       <OwnerShiftInbox property={property} />
       <SarawatDaily property={property} updated={time} />
