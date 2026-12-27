@@ -27,7 +27,7 @@ class EmployeeCustody(unittest.TestCase):
         self.receipts = Mock()
         self.api = functions("sarawat_custody", ["_closed", "request_handover","mine"],
             frappe=self.f, PROPERTY="hotel", FIELDS=[], REQUEST="Request", _money=Decimal,
-            _scope=lambda p:self.scope, _check_receipts=self.receipts, _snapshot=self.snapshot)
+            _scope=lambda p:self.scope, _check_receipts=self.receipts, _visible_rows=self.snapshot, _snapshot=self.snapshot)
 
     def snapshot(self, filters):
         self.assertEqual(filters,self.scope)
@@ -65,3 +65,49 @@ class EmployeeCustody(unittest.TestCase):
             self.assertEqual(api.permitted(path,"POST",dict(property="hotel")),method not in ("overview","receive"))
             self.assertFalse(api.permitted(path,"GET",dict(property="hotel")))
             self.assertFalse(api.permitted(path,"POST",dict(property="other")))
+
+
+class TransferVisibility(unittest.TestCase):
+    def test_query_is_read_only_and_scoped_by_shift_collector_time_property(self):
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE `tabCashier Session`(name,user,property,status,opened_at,closed_at,outlet);
+            CREATE TABLE `tabKamra Transfer Review`(name,property,collector,creation,status,provider,reference,
+                amount,currency,source_reservation,source_event,source_order,reference_key);
+            CREATE TABLE `tabKamra Posting Record`(company,source_property,transfer_key,status,journal_entry,payment_entry);
+            CREATE TABLE `tabJournal Entry`(name,company,docstatus);
+            CREATE TABLE `tabPayment Entry`(name,company,docstatus);
+            CREATE TABLE tabReservation(name,property,room);
+            CREATE TABLE tabRoom(name,property,room_number);
+            INSERT INTO `tabCashier Session` VALUES ('A','a','P','Open',5,NULL,''),('B','b','P','Closed',1,4,'');
+            INSERT INTO tabReservation VALUES ('R','P','room');
+            INSERT INTO tabRoom VALUES ('room','P','101');
+            INSERT INTO `tabKamra Posting Record` VALUES ('C','P','posted','Posted','J',NULL),
+                ('C','P','cancel','Posted','K',NULL);
+            INSERT INTO `tabJournal Entry` VALUES ('J','C',1),('K','C',2);
+        """)
+        for key, prop, actor, at, state in [
+            ('pending','P','a',6,'Pending'), ('wrong','X','a',7,'Pending'), ('old','P','a',4,'Approved'),
+            ('approved','P','a',8,'Approved'), ('reject','P','a',9,'Rejected'),('posted','P','b',3,'Approved'),
+            ('cancel','P','b',2,'Approved'), ('late','P','b',5,'Pending')]:
+            db.execute("INSERT INTO `tabKamra Transfer Review` VALUES (?,?,?,?,?,'JIB','ref',800,'YER','R','','',?)",
+                       (key, prop, actor, at, state, key))
+        db.execute("PRAGMA query_only=ON")
+        db.row_factory = sqlite3.Row
+
+        def read(sql, params, as_dict):
+            self.assertTrue(as_dict)
+            sql = sql % dict(company='?1', prop='?2', sessions='('+','.join('?' for _ in params['sessions'])+')')
+            return [Row(**dict(r)) for r in db.execute(sql,(params['company'],params['prop'],*params['sessions']))]
+
+        api = functions("sarawat_custody", ["_visible_rows"], COMPANY="C", PROPERTY="P",
+                        frappe=Row(db=Row(sql=read)), _snapshot=lambda ids:[dict(session=i,remaining=75) for i in ids])
+        for ids in [['A'], ['B'], ['A','B']]:
+            for card in api._visible_rows(ids):
+                self.assertIn(card['session'], ids)
+                self.assertEqual(card['remaining'],75)
+                expected = {'pending':'pending','approved':'approved','reject':'rejected'} if card['session']=='A' else {'posted':'posted','cancel':'review'}
+                self.assertEqual({t['id']:t['phase'] for t in card['transfers']},expected)
+                self.assertTrue(all(t['room']=='101' for t in card['transfers']))

@@ -26,9 +26,12 @@ try {
     const name=path.split("/").pop()
     calls.push(name)
     const row={session:"s1",cashier:actor,day:"2026-12-27",closed:"13:00",expected:100,counted:100,received:0,variance:0,state:"pending",remaining:100,requested:sent?"13:02":undefined}
+    const active={...row,session:"open",state:"open",closed:"",transfers:
+      ["pending","approved","posted","rejected"].map((phase,i)=>({phase,id:"w"+i,source:"stay",room:"101",
+        reference:"sample-"+i,provider:"JIB",amount:400+i,currency:"YER"}))}
     if(name==="kamra.sarawat_custody.request_handover")sent=true
     const message={
-     "kamra.sarawat_custody.mine":{rows:[row],employee:true},
+     "kamra.sarawat_custody.mine":{rows:[active,row],employee:true},
      "kamra.sarawat_custody.request_handover":{requested:true},
      "kamra.sarawat_custody.statement":{...row,name:"s1",activity:[{action:"check_in",unit:"101",stay:"stay"}],totals:{Cash:100},stays:[],receipts:[],reviews:[],exceptions:[],custody:row},
      "kamra.api.front_desk_snapshot":null,
@@ -39,7 +42,7 @@ try {
      "kamra.api.property_locale":{currency:"YER",enabled_languages:["ar","en"],instant_payment_modes:[],payment_modes:[],outlet_payment_modes:[]},
      "kamra.api.cashier_pin_status":{required:false,has_pin:false},
      "kamra.public_api.site_info":{demo_mode:false},
-     "kamra.sarawat_custody.overview":{rows:[],main:"test",pin:true}
+     "kamra.sarawat_custody.overview":{rows:[active],main:"test",pin:true}
     }[name]??(name==="kamra.api.front_desk_snapshot"?null:[])
     return route.fulfill({json:{message}})
    }
@@ -47,8 +50,14 @@ try {
    return route.abort()
   })
   await page.goto(base+"/kamra/cashier/custody")
+  const card=page.locator("article").filter({hasText:"sample-0"})
+  await card.waitFor({timeout:30000})
+  const content=await card.innerText()
+  for(const label of ["بانتظار اعتماد فارس","معتمدة بانتظار الترحيل","مرحّلة","مرفوضة","101","جيب","403"])assert.ok(content.includes(label),label)
+  assert.equal(await card.locator("button").count(),0)
+  assert.ok(!(await card.locator("dl").innerText()).includes("403"))
   if(owner){
-   await page.getByText("لا توجد عهد نقدية.").waitFor({timeout:60000}).catch(async e=>{console.log(page.url(),calls.slice(-12),(await page.locator("body").innerText()).slice(0,350));throw e})
+   await page.getByText("العهدة النقدية",{exact:true}).waitFor({timeout:60000}).catch(async e=>{console.log(page.url(),calls.slice(-12),(await page.locator("body").innerText()).slice(0,350));throw e})
    const link=page.getByRole("link",{name:"تسليم العهدة"})
    assert.equal(await link.count(),1)
    assert.ok((await link.boundingBox()).x > 660)

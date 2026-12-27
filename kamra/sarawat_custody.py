@@ -145,11 +145,51 @@ def _snapshot(scope=None):
     return rows
 
 
+def _visible_rows(scope=None):
+    """Only decorate already authorized shifts. Never used to calculate or receive cash."""
+    rows = _snapshot(scope)
+    if not rows:
+        return rows
+    by_shift = {row["session"]: row for row in rows}
+    for row in rows:
+        row["transfers"] = []
+    # Attribute by original request time even when the owner settles after closing.
+    items = frappe.db.sql("""
+        SELECT s.name AS shift_id,t.name AS id,t.status,t.provider,t.reference,t.amount,t.currency,
+               COALESCE(NULLIF(t.source_reservation,''),NULLIF(t.source_event,''),t.source_order) AS source,
+               room.room_number AS room,
+               (SELECT COUNT(*) FROM `tabKamra Posting Record` p
+                WHERE p.company=%(company)s AND p.source_property=t.property
+                  AND p.transfer_key=NULLIF(t.reference_key,'')) AS markers,
+               (SELECT COUNT(*) FROM `tabKamra Posting Record` p
+                LEFT JOIN `tabJournal Entry` j ON j.name=p.journal_entry AND j.company=p.company AND j.docstatus=1
+                LEFT JOIN `tabPayment Entry` e ON e.name=p.payment_entry AND e.company=p.company AND e.docstatus=1
+                WHERE p.company=%(company)s AND p.source_property=t.property AND p.status='Posted'
+                  AND p.transfer_key=NULLIF(t.reference_key,'')
+                  AND ((j.name IS NOT NULL AND e.name IS NULL) OR (e.name IS NOT NULL AND j.name IS NULL))) AS posted
+        FROM `tabCashier Session` s
+        JOIN `tabKamra Transfer Review` t ON t.property=s.property AND t.collector=s.user
+          AND t.creation>=s.opened_at AND (s.status='Open' OR t.creation<=s.closed_at)
+        LEFT JOIN `tabReservation` v ON v.name=t.source_reservation AND v.property=t.property
+        LEFT JOIN `tabRoom` room ON room.name=v.room AND room.property=t.property
+        WHERE s.property=%(prop)s AND s.name IN %(sessions)s AND COALESCE(s.outlet,'')=''
+        ORDER BY t.creation DESC,t.name DESC
+    """, dict(company=COMPANY, prop=PROPERTY, sessions=tuple(by_shift)), as_dict=True)
+    for item in items:
+        phase = {"Approved": "approved", "Rejected": "rejected", "Pending": "pending"}.get(item.status, "review")
+        if item.markers:
+            phase = "posted" if item.markers == item.posted == 1 and item.status == "Approved" else "review"
+        by_shift[item.shift_id]["transfers"].append(dict(
+            id=item.id, source=item.source or "—", room=item.room, provider=item.provider,
+            reference=item.reference, amount=item.amount, currency=item.currency, phase=phase))
+    return rows
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def overview(property: str):
     _authorize(property)
-    rows = _snapshot()
+    rows = _visible_rows()
     desk = _desk_cashiers()
     for r in rows:
         r["needs_request"] = r["cashier"] in desk
@@ -257,7 +297,7 @@ def _closed(session, filters, lock=False):
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def mine(property: str):
-    return {"rows": _snapshot(_scope(property)), "employee": True}
+    return {"rows": _visible_rows(_scope(property)), "employee": True}
 
 
 @frappe.whitelist(methods=["POST"])

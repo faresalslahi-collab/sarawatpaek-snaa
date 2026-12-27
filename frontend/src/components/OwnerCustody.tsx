@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { frappeFetch } from "../lib/api"
 
+type WalletRow = {
+  id:string; room:string|null; source:string; provider:string; reference:string
+  amount:number; currency:string; phase:"pending"|"approved"|"posted"|"rejected"|"review"
+}
 type Row = {
+  transfers?:WalletRow[]
   session: string; cashier: string; day: string; account: string | null; closed: string
   expected: number; counted: number; variance: number; received: number; remaining: number | null
   requested?:string; received_at?:string; needs_request?:boolean
@@ -33,10 +38,26 @@ export default function OwnerCustody({property,employee=false}: {property: strin
     choose(); setReport(undefined); setFailed(false); setVersion(v => v + 1)
   }
   useEffect(() => {
-    let current = true
-    live<Report>(employee ? "mine" : "overview", {property}).then(v => { if (current) setReport(v) })
-      .catch(() => { if (current) setFailed(true) })
-    return () => { current = false }
+    let current = true, loading = false
+    async function load() {
+      if (loading || !current) return
+      loading = true
+      try {
+        const next = await live<Report>(employee ? "mine" : "overview", {property})
+        if (current) { setReport(next); setFailed(false) }
+      } catch { if (current) setFailed(true) }
+      finally { loading = false }
+    }
+    void load()
+    if (typeof window === "undefined") return () => { current = false }
+    function update() { if (!document.hidden && !lock.current) void load() }
+    const timer = window.setInterval(update, 15000)
+    document.addEventListener("visibilitychange", update)
+    return () => {
+      current = false
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", update)
+    }
   }, [property, employee, version])
   const digits = value.trim().replace(/[٠-٩]/g, x => String(x.charCodeAt(0)-1632)).replace("٫",".")
   const normalized = /^\d{1,3}([,٬]\d{3})+(\.\d{1,2})?$/.test(digits)
@@ -83,7 +104,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
     <h1 className="text-xl font-semibold">تسليم العهدة</h1>
     <div className="mt-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <p>النقد فقط · المبالغ بالريال اليمني · كل وردية تُسلّم كاملة بعد الإقفال</p>
+        <p>التسليم للنقد فقط بالريال اليمني بعد الإقفال. تُعرض الحوالات للمتابعة وتتحدّث كل ١٥ ثانية.</p>
         <button type="button" className="rounded-lg border px-3 py-2" disabled={busy} onClick={refresh}>تحديث</button>
       </div>
       {notice && <p role="status" className="rounded-lg bg-amber-50 p-3">{notice}</p>}
@@ -97,10 +118,12 @@ export default function OwnerCustody({property,employee=false}: {property: strin
           </div>
           <p>{r.account || "تحقق من ربط الصندوق"} {r.voucher && <bdi> · {r.voucher}</bdi>}</p>
           {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
+          <h3 className="font-semibold">العهدة النقدية</h3>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {([["المتوقع", r.expected], ["المعدود",r.closed ? r.counted : null], ["الفرق",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>
               <div key={key}><dt className="text-zinc-600">{key}</dt><dd dir="ltr" className="text-right font-semibold">{money(v)}</dd></div>)}
           </dl>
+          <WalletList items={r.transfers} />
           {["review","conflict"].includes(r.state) && <p>راجع الربط والعد وسندات الصندوق. التحويل متوقف لحين المطابقة.</p>}
           {r.requested && <p>طلب التسليم · <bdi>{r.requested}</bdi></p>}
           {r.received_at && <p>تاريخ الاستلام · <bdi>{r.received_at}</bdi></p>}
@@ -186,4 +209,35 @@ function PrintShift({data:d,property}:{data:Statement;property:string}) {
     {table("حركات أخرى تحتاج مراجعة",["النوع","المبلغ"],d.exceptions.map(t=>[t.kind,money(t.amount)]))}
     <p style={{marginTop:"10mm"}}>توقيع الموظف ......................................　　　　 توقيع المستلم ......................................</p>
   </section>,document.body)
+}
+
+const phases = {
+  pending:"بانتظار اعتماد فارس", approved:"معتمدة بانتظار الترحيل",
+  posted:"مرحّلة", rejected:"مرفوضة", review:"تحتاج مطابقة"
+}
+function WalletList({items}:{items?:WalletRow[]}) {
+  if (!items) return <p>بيانات الحوالات غير متاحة</p>
+  if (!items.length) return <p className="text-zinc-600">لا توجد حوالات مسجّلة لهذه الوردية</p>
+  const totals = new Map<string,number>()
+  for (const item of items) {
+    const key = phases[item.phase]+" · "+item.currency
+    totals.set(key,(totals.get(key) ?? 0)+Number(item.amount))
+  }
+  return <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-zinc-900">
+    <h3 className="font-semibold">حوالات الوردية ({items.length}) · خارج العهدة النقدية</h3>
+    <ul className="divide-y divide-sky-200">
+      {items.map(t=><li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+        <div className="min-w-0">
+          <strong>{t.room && <>غرفة <bdi>{t.room}</bdi> · </>}{modes[t.provider] || t.provider}</strong>
+          <div className="break-all text-xs text-zinc-600"><bdi>{t.source}</bdi></div>
+        </div>
+        <span className="break-all">المرجع <bdi>{t.reference}</bdi></span>
+        <strong className="ms-auto"><bdi>{money(Number(t.amount))} {t.currency}</bdi></strong>
+        <span className={t.phase==="posted"?"text-emerald-800":t.phase==="rejected"?"text-red-800":"text-amber-900"}>{phases[t.phase]}</span>
+      </li>)}
+    </ul>
+    <div className="flex flex-wrap gap-3 border-t border-sky-200 pt-2 text-xs">
+      {Array.from(totals,([label,total])=><span key={label}>إجمالي {label} <bdi className="font-bold">{money(total)}</bdi></span>)}
+    </div>
+  </section>
 }
