@@ -1,0 +1,77 @@
+{
+ "doctype": "DocType",
+ "module": "Kamra",
+ "name": "Kamra Custody Request",
+ "autoname": "field:shift",
+ "engine": "InnoDB",
+ "permissions": [],
+ "fields": [
+  {
+   "fieldname": "shift",
+   "label": "Shift",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "reqd": 1,
+   "options": "Cashier Session",
+   "unique": 1
+  },
+  {
+   "fieldname": "cashier",
+   "label": "Cashier",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "reqd": 1,
+   "options": "Cashier"
+  },
+  {
+   "fieldname": "requested_by",
+   "label": "Requested By",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "reqd": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "amount",
+   "label": "Amount",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "source_account",
+   "label": "Source Account",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "received_at",
+   "label": "Received At",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "reqd": 0
+  },
+  {
+   "fieldname": "voucher",
+   "label": "Voucher",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 0
+  }
+ ],
+ "field_order": [
+  "shift",
+  "cashier",
+  "requested_by",
+  "amount",
+  "source_account",
+  "received_at",
+  "voucher"
+ ],
+ "modified": "2026-12-27 18:00:00",
+ "creation": "2026-12-27 18:00:00",
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "track_changes": 1
+}

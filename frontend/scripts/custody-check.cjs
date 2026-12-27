@@ -19,6 +19,6 @@ field(0).onChange({target:{value:'26000'}});render();assert.ok(confirmation().di
 field(1).onChange({target:{checked:true}});field(0).onChange({target:{value:'25000'}});render();assert.ok(confirmation().disabled)
 field(0).onChange({target:{value:'٢٦٬٠٠٠'}});render();assert.equal(confirmation().disabled,false)
 assert.equal(calls.length,1)
-const send=confirmation().onClick;await Promise.all([send(),send()]);assert.equal(calls.length,2);assert.equal(calls[1][1].amount,'26000');assert.equal(calls[1][1].session,'S0')
+const send=confirmation().onClick;await Promise.all([send(),send()]);assert.equal(calls.length,3);assert.ok(calls[2][0].endsWith('statement'));assert.equal(calls[1][1].amount,'26000');assert.equal(calls[1][1].session,'S0')
 console.log('Mock UI: read only, locked states, amount, checkbox, Arabic digits, double click OK')
 })()

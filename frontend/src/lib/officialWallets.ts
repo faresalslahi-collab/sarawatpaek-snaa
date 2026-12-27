@@ -19,5 +19,5 @@ export function receptionOnly(roles: string[]) {
 export const limitedDesk = (roles: string[]) => officialSite && roles.includes("Sarawat Reception Limited")
 export function receptionPath(path: string) {
   return /^\/(?:apps|in-house|arrivals|departures|reservations|majlis-tickets|tape|room-board|guests|billing|calendar|grc|cancelled|banquet|banquet-month|venue-calendar)(?:\/|$)/.test(path)
-    || ["/", "/cashier", "/cashier/sessions", "/cashier/shift-report"].includes(path)
+    || ["/", "/cashier", "/cashier/custody", "/cashier/sessions", "/cashier/shift-report"].includes(path)
 }

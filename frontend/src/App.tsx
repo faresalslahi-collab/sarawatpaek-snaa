@@ -7,11 +7,11 @@ function OwnerAudit({ children }: { children: React.ReactElement }) {
 import { getCurrentProperty } from "./lib/api"
 function CustodyPage() {
   const { roles, can } = useAuth()
-  if (!officialSite || limitedDesk(roles) || !can?.["Sarawat Monitor"]?.includes("open"))
+  if (!officialSite || (limitedDesk(roles) ? !roles.includes("Front Desk") : !can?.["Sarawat Monitor"]?.includes("open")))
     return <Navigate to="/" replace />
   const property = getCurrentProperty()
   if (!property) return <p role="alert">اختر الفندق لعرض العهد.</p>
-  return <OwnerCustody key={property} property={property} />
+  return <OwnerCustody employee={limitedDesk(roles)} key={property} property={property} />
 }
 import { CounterSale } from "./components/CounterSale"
 import { lazy, Suspense, useEffect } from "react"

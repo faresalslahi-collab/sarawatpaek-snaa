@@ -4,17 +4,18 @@ import { frappeFetch } from "../lib/api"
 type Row = {
   session: string; cashier: string; day: string; account: string | null; closed: string
   expected: number; counted: number; variance: number; received: number; remaining: number | null
-  state: "open" | "review" | "conflict" | "pending" | "received" | "corrected"; voucher: string
+  requested?:string; received_at?:string; needs_request?:boolean
+  state: "empty" | "open" | "review" | "conflict" | "pending" | "received" | "corrected"; voucher: string
 }
 type Report = { rows: Row[]; main: string; pin: boolean }
-const labels = { corrected: "عُكس قبض غير مستلم · لا تسليم نقدي", open: "وردية مفتوحة", pending: "بانتظار التسليم", review: "تحتاج مطابقة", conflict: "راجع قيد التسليم", received: "تم الاستلام" }
-const money = (value: number | null) => value === null ? "—" : value.toLocaleString("en-US", {maximumFractionDigits: 2})
-async function live<T>(method: "overview" | "receive", data: Record<string,string>) {
+const labels = { empty: "لا توجد عهدة نقدية", corrected: "عُكس قبض غير مستلم · لا تسليم نقدي", open: "وردية مفتوحة", pending: "بانتظار التسليم", review: "تحتاج مطابقة", conflict: "راجع قيد التسليم", received: "تم الاستلام" }
+const money = (value: number | null) => value == null ? "—" : value.toLocaleString("en-US", {maximumFractionDigits: 2})
+async function live<T>(method: "overview" | "receive" | "mine" | "request_handover" | "statement", data: Record<string,string>) {
   const res = await frappeFetch<{message: T}>("/api/method/kamra.sarawat_custody." + method,
     {method: "POST", body: JSON.stringify(data)})
   return res.message
 }
-export default function OwnerCustody({property}: {property: string}) {
+export default function OwnerCustody({property,employee=false}: {property: string; employee?:boolean}) {
   const [report, setReport] = useState<Report>()
   const [selected, setSelected] = useState<Row>()
   const [value, setValue] = useState("")
@@ -33,23 +34,44 @@ export default function OwnerCustody({property}: {property: string}) {
   }
   useEffect(() => {
     let current = true
-    live<Report>("overview", {property}).then(v => { if (current) setReport(v) })
+    live<Report>(employee ? "mine" : "overview", {property}).then(v => { if (current) setReport(v) })
       .catch(() => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [property, version])
+  }, [property, employee, version])
   const digits = value.trim().replace(/[٠-٩]/g, x => String(x.charCodeAt(0)-1632)).replace("٫",".")
   const normalized = /^\d{1,3}([,٬]\d{3})+(\.\d{1,2})?$/.test(digits)
     ? digits.replace(/[,٬]/g, "") : digits
   const validAmount = selected && selected.remaining !== null && selected.remaining > 0 &&
     /^\d+(\.\d{1,2})?$/.test(normalized) && Number(normalized) === selected.remaining
   const ready = validAmount && selected?.account && checked && (!report?.pin || pin.trim().length > 0)
+  async function request(row:Row) {
+    if (!employee || lock.current || row.requested || row.state !== "pending") return
+    lock.current = true; setBusy(true)
+    try {
+      await live("request_handover", {property,session:row.session})
+      setNotice("أُرسل الطلب إلى فارس. يبقى النقد في عهدتك حتى تأكيد الاستلام.")
+    } catch {
+      setNotice("تعذّر تأكيد الطلب. راجع حالة الوردية ومطابقة السندات.")
+    } finally {
+      refresh(); lock.current = false; setBusy(false)
+    }
+  }
+  const [printData,setPrintData] = useState<Statement>()
+  async function printShift(session:string) {
+    try {
+      const data=await live<Statement>("statement",{property,session})
+      if (data?.name !== session) throw new Error()
+      setPrintData(data)
+    } catch { setNotice("تعذر تحميل تقرير الوردية للطباعة. حدّث الصفحة وحاول مجددًا.") }
+  }
   async function receive() {
-    if (!ready || !selected?.account || lock.current) return
+    if (employee || !ready || !selected?.account || lock.current) return
     lock.current = true; setBusy(true); setNotice("")
     try {
       const r = await live<{voucher:string}>("receive", {property, session:selected.session,
         account:selected.account, confirmed:"received:"+selected.session, amount:normalized, pin})
       setNotice("تم التحويل إلى الخزينة بالقيد " + r.voucher)
+      await printShift(selected.session)
     } catch {
       setNotice("لم يتأكد التحويل. راجع حالة الوردية والقيد قبل أي محاولة أخرى.")
     } finally {
@@ -57,6 +79,7 @@ export default function OwnerCustody({property}: {property: string}) {
     }
   }
   return <section dir="rtl" className="mx-auto max-w-5xl rounded-xl border bg-white p-5 text-sm">
+    {printData && <PrintShift data={printData} property={property} />}
     <h1 className="text-xl font-semibold">تسليم العهدة</h1>
     <div className="mt-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -65,12 +88,12 @@ export default function OwnerCustody({property}: {property: string}) {
       </div>
       {notice && <p role="status" className="rounded-lg bg-amber-50 p-3">{notice}</p>}
       {failed ? <p role="alert">تعذرت قراءة العهد. تحقق من الاتصال والصلاحية.</p> : !report ? <p>جارٍ التحقق…</p> : <>
-        <p>وجهة التحويل · {report.main}</p>
+        {employee ? <p>عهدتي · أرسل طلب التسليم بعد إغلاق ورديتك. يؤكد فارس استلام النقد بعد تسلّمه فعليًا.</p> : <p>وجهة التحويل · {report.main}</p>}
         {!report.rows.length && <p>لا توجد عهد نقدية.</p>}
         {report.rows.map(r => <article key={r.session} className="space-y-3 rounded-xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong>{r.cashier} · <bdi>{r.day}</bdi> · <bdi>{r.session}</bdi></strong>
-            <span className={r.state === "received" ? "text-emerald-800" : "text-amber-800"}>{labels[r.state]}</span>
+            <span className={r.state === "received" ? "text-emerald-800" : "text-amber-800"}>{r.state === "pending" && r.requested ? "بانتظار تأكيد فارس" : labels[r.state]}</span>
           </div>
           <p>{r.account || "تحقق من ربط الصندوق"} {r.voucher && <bdi> · {r.voucher}</bdi>}</p>
           {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
@@ -79,7 +102,13 @@ export default function OwnerCustody({property}: {property: string}) {
               <div key={key}><dt className="text-zinc-600">{key}</dt><dd dir="ltr" className="text-right font-semibold">{money(v)}</dd></div>)}
           </dl>
           {["review","conflict"].includes(r.state) && <p>راجع الربط والعد وسندات الصندوق. التحويل متوقف لحين المطابقة.</p>}
-          {r.state === "pending" && (selected?.session !== r.session ?
+          {r.requested && <p>طلب التسليم · <bdi>{r.requested}</bdi></p>}
+          {r.received_at && <p>تاريخ الاستلام · <bdi>{r.received_at}</bdi></p>}
+          {r.closed && <button type="button" disabled={busy} className="me-3 rounded-lg border px-4 py-2" onClick={()=>void printShift(r.session)}>طباعة تقرير الوردية</button>}
+          {employee && r.state === "pending" && !r.requested &&
+            <button type="button" disabled={busy} className="rounded-lg bg-emerald-900 px-4 py-2 text-white" onClick={()=>request(r)}>إرسال طلب التسليم إلى فارس</button>}
+          {!employee && r.state === "pending" && r.needs_request && !r.requested && <p>بانتظار طلب الموظف</p>}
+          {!employee && r.state === "pending" && (!r.needs_request || r.requested) && (selected?.session !== r.session ?
             <button type="button" disabled={busy} className="rounded-lg border px-4 py-2" onClick={()=>choose(r)}>مراجعة الاستلام</button> :
             <div className="space-y-3 rounded-lg bg-zinc-50 p-4">
               <p>سيُنقل {money(r.remaining)} من {r.account} إلى {report.main} بقيد داخلي واحد. لا تُعِد قبض المبلغ من النزيل.</p>
@@ -96,4 +125,65 @@ export default function OwnerCustody({property}: {property: string}) {
       </>}
     </div>
   </section>
+}
+
+import { createPortal } from "react-dom"
+import ShiftAttribution, { type Attribution } from "./ShiftAttribution"
+
+type Statement = {
+  name:string; day:string; cashier:string; opened:string; closed:string; opening:number
+  drops:number; paid_outs:number; petty_cash:number; expected:number; counted:number; variance:number
+  total:number; totals:Record<string,number>; custody:Row|null; attribution?:Attribution
+  activity:{action:string;stay:string;unit:string;at_time:string}[]
+  stays:{stay:string;unit:string;created_here:number;price:number;discount:number;due:number|null;expected_due?:number}[]
+  receipts:{id:string;source:string;mode:string;amount:number;voucher:string;state:string}[]
+  reviews:{source:string;provider:string;reference:string;amount:number;status:string;posting:string}[]
+  exceptions:{kind:string;amount:number}[]
+}
+const modes:Record<string,string>={Cash:"نقد",JIB:"جيب",KURAIMI:"الكريمي",ONE_CASH:"ون كاش",other:"أخرى"}
+function PrintShift({data:d,property}:{data:Statement;property:string}) {
+  useEffect(()=>{
+    const id=window.requestAnimationFrame(()=>window.print())
+    return ()=>window.cancelAnimationFrame(id)
+  },[d])
+  function table(title:string,cols:string[],rows:(string|number)[][]) {
+    return <><h3>{title}</h3>{rows.length ? <table>
+      <thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead>
+      <tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}><bdi>{v}</bdi></td>)}</tr>)}</tbody>
+    </table> : <p>لا توجد حركات</p>}</>
+  }
+  const r=d.custody
+  return createPortal(<section id="shift-print" dir="rtl" lang="ar">
+    <style>{`
+      #shift-print{display:none}
+      @media print {
+        @page {size:A4;margin:13mm}
+        body:has(#shift-print)>*:not(#shift-print){display:none!important}
+        html:has(#shift-print),body:has(#shift-print){overflow:visible!important;height:auto!important;background:white}
+        #shift-print{display:block!important;color:#172c26;font:10pt/1.65 Arial,sans-serif}
+        #shift-print h2{font-size:16pt;font-weight:bold}
+        #shift-print h3{break-after:avoid;margin-top:4mm;font-size:12pt;font-weight:bold}
+        #shift-print table{border-collapse:collapse;width:100%;font-size:9pt}
+        #shift-print tr{break-inside:avoid}
+        #shift-print td,#shift-print th{border:1px solid #bbb;padding:1mm;text-align:right;overflow-wrap:anywhere}
+        #shift-print th{background:#eef5ef}
+      }`}</style>
+    <h2>{property} · تقرير الوردية</h2>
+    <p>{d.cashier} · يوم العمل <bdi>{d.day}</bdi> · رقم الوردية <bdi>{d.name}</bdi> · ريال يمني</p>
+    <p>من <bdi>{d.opened}</bdi> إلى <bdi>{d.closed}</bdi></p>
+    <strong>{r?.state==="received" ? <>تم استلام النقد وتحويله للخزينة · قيد <bdi>{r.voucher}</bdi> · <bdi>{r.received_at}</bdi></> :
+      r?.state==="empty" ? "لا توجد عهدة نقدية" : <>لم يُؤكد استلام النقد · {r && labels[r.state]}</>}</strong>
+    {table("الصندوق",["الافتتاحي","الإيداعات","المدفوعات","النثرية","المتوقع","المعدود","الفرق","المسلّم","المتبقي"],
+      [[d.opening,d.drops,d.paid_outs,d.petty_cash,d.expected,d.counted,d.variance,r?.received??0,r?.remaining??null].map(v=>money(v??null))])}
+    {table("المقبوضات حسب طريقة الدفع", [...Object.values(modes),"الإجمالي"],
+      [[...Object.keys(modes).map(k=>money(d.totals[k]??0)),money(d.total)]])}
+    <ShiftAttribution data={d.attribution}/>
+    {table("التسكين والمغادرة",["الوقت","العملية","الوحدة","الحجز"],d.activity.map(a=>[a.at_time,a.action==="check_in"?"وصول":"مغادرة",a.unit||"—",a.stay]))}
+    {table("الحجوزات والأرصدة عند الطباعة",["الحجز","الوحدة","العلاقة بالوردية","السعر","خصم الاستقبال","المتبقي المثبت","المتبقي المتوقع"],
+      d.stays.map(s=>[s.stay,s.unit,s.created_here?"حجز جديد":"حركة مرتبطة",money(s.price??null),money(s.discount??0),money(s.due),money(s.expected_due??null)]))}
+    {table("تفصيل المقبوضات ومطابقة ERPNext",["الحركة","المصدر","الطريقة","المبلغ","السند","المطابقة"],d.receipts.map(t=>[t.id,t.source,modes[t.mode]||t.mode,money(t.amount),t.voucher,t.state]))}
+    {table("متابعة الحوالات دون جمعها مرة أخرى",["المصدر","المحفظة","المرجع","المبلغ","الحالة","الترحيل"],d.reviews.map(t=>[t.source,modes[t.provider]||t.provider,t.reference,money(t.amount),t.status,t.posting]))}
+    {table("حركات أخرى تحتاج مراجعة",["النوع","المبلغ"],d.exceptions.map(t=>[t.kind,money(t.amount)]))}
+    <p style={{marginTop:"10mm"}}>توقيع الموظف ......................................　　　　 توقيع المستلم ......................................</p>
+  </section>,document.body)
 }

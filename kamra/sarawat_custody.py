@@ -20,6 +20,10 @@ def _authorize(property):
             or getattr(frappe.flags, "kamra_agent_call", False)):
         frappe.throw("لصاحب الحساب فقط", frappe.PermissionError)
     _guard(property)
+    _company()
+
+
+def _company():
     from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
     if (frappe.conf.get("kamra_finance_company") != COMPANY
             or frappe.conf.get("kamra_finance_property") != PROPERTY
@@ -81,6 +85,9 @@ def _row(s, source):
         variance=float(_money(s.variance)), received=0, remaining=float(amount), state="review", voucher="")
     if s.status == "Open":
         return dict(row, state="open")
+    if s.status == "Closed" and not any(_money(v) for v in (
+            s.expected_cash, s.counted_cash, s.variance, s.opening_float, s.drops, s.paid_outs, s.petty_cash)):
+        return dict(row, state="empty")
     if s.status != "Closed" or not s.closed_at or not source or amount <= 0:
         return row
     record = frappe.db.get_value("Kamra Posting Record", {"source_key": _key(s.name)},
@@ -106,12 +113,11 @@ def _row(s, source):
     return dict(row, state="pending")
 
 
-def _snapshot():
+def _snapshot(scope=None):
     mapping = _mapping()
-    sessions = frappe.get_all("Cashier Session", filters={"property": PROPERTY,
+    sessions = frappe.get_all("Cashier Session", filters={**(scope or {}), "property": PROPERTY,
         "status": ["in", ["Closed", "Open"]]}, fields=FIELDS, order_by="opened_at desc", limit_page_length=0)
-    rows = [_row(s, mapping.get(s.cashier)) for s in sessions
-            if s.status == "Open" or s.expected_cash or s.counted_cash or s.variance]
+    rows = [_row(s, mapping.get(s.cashier)) for s in sessions]
     balances = {a: _money(v) for a, v in frappe.db.sql("""SELECT account,SUM(debit-credit)
         FROM `tabGL Entry` WHERE company=%s AND is_cancelled=0 AND account IN %s GROUP BY account""",
         (COMPANY, tuple(mapping.values()) or ("",)))}
@@ -122,6 +128,20 @@ def _snapshot():
         if (any(x["state"] in ("review", "conflict") for x in related)
                 or sum(_money(x["remaining"]) for x in related) != balances.get(r["account"])):
             r.update(state="review", remaining=None)
+    requests = {q.shift: q for q in frappe.get_all(REQUEST, filters={"shift": ["in", [r["session"] for r in rows]]},
+        fields=["shift", "creation", "received_at", "requested_by", "cashier", "amount", "source_account", "voucher"],
+        limit_page_length=0)} if rows else {}
+    for s in sessions:
+        q = requests.get(s.name)
+        if q and (q.requested_by != s.user or q.cashier != s.cashier):
+            frappe.throw("راجع صاحب طلب التسليم")
+    for r in rows:
+        q = requests.get(r["session"])
+        if q:
+            r.update(requested=str(q.creation), received_at=str(q.received_at or ""))
+            if (q.source_account != r["account"] or _money(q.amount) != _money(r["expected"])
+                    or (q.voucher and q.voucher != r["voucher"])):
+                r.update(state="conflict", remaining=None)
     return rows
 
 
@@ -129,7 +149,12 @@ def _snapshot():
 @require_perm("Cashier Session", "view_tills")
 def overview(property: str):
     _authorize(property)
-    return dict(main=MAIN, rows=_snapshot(), pin=bool(frappe.db.get_value("Property", PROPERTY, "require_cashier_pin")))
+    rows = _snapshot()
+    desk = _desk_cashiers()
+    for r in rows:
+        r["needs_request"] = r["cashier"] in desk
+    rows.sort(key=lambda r: not (r.get("requested") and r["state"] == "pending"))
+    return dict(main=MAIN, rows=rows, pin=bool(frappe.db.get_value("Property", PROPERTY, "require_cashier_pin")))
 
 
 def _check_receipts(s, source, amount):
@@ -172,6 +197,12 @@ def receive(property: str, session: str, amount: str, account: str, confirmed: s
     row = next((r for r in _snapshot() if r["session"] == session), None)
     if not row or row["state"] != "pending" or _money(row["remaining"]) != actual:
         frappe.throw("راجع رصيد العهدة وحالة التسليم قبل المتابعة")
+    request = frappe.db.get_value(REQUEST, {"shift": session},
+        ["name", "cashier", "requested_by", "source_account", "amount", "voucher"], as_dict=True, for_update=True)
+    if (not request and s.cashier in _desk_cashiers()) or (request and (
+            request.voucher or request.requested_by != s.user or request.cashier != s.cashier
+            or request.source_account != source or _money(request.amount) != actual)):
+        frappe.throw("يلزم طلب تسليم مطابق من صاحب الوردية")
     _check_receipts(s, source, actual)
     day = str(frappe.db.get_value("Property", PROPERTY, "business_date", for_update=True))
     if not str(s.business_date) <= day <= nowdate():
@@ -189,4 +220,89 @@ def receive(property: str, session: str, amount: str, account: str, confirmed: s
         frappe.get_doc(dict(doctype="Kamra Posting Record", source_key=key, company=COMPANY,
             source_property=PROPERTY, posting_date=day, journal_entry=journal.name, status="Posted",
             review_reason="Owner cash handover: " + session)).insert(ignore_permissions=True)
+    if request:
+        frappe.db.set_value(REQUEST, request.name, {"received_at": frappe.utils.now_datetime(), "voucher": journal.name})
     return dict(voucher=journal.name)
+
+
+REQUEST = "Kamra Custody Request"
+
+
+def _desk_cashiers():
+    return set(frappe.get_all("Cashier", filters=dict(property=PROPERTY, cashier_id=["in", ["AYMEN", "ABDO"]]), pluck="name"))
+
+
+def _scope(property):
+    from kamra.sarawat_reception import limited, scope, deny
+    if (property != PROPERTY or not limited() or "Front Desk" not in frappe.get_roles()
+            or is_agent_identity() or getattr(frappe.flags, "kamra_agent_call", False)):
+        deny()
+    filters = scope(property)
+    if filters.get("user") != frappe.session.user or filters.get("cashier") not in _desk_cashiers():
+        deny()
+    _company()
+    return filters
+
+
+def _closed(session, filters, lock=False):
+    if not isinstance(session, str) or not session:
+        frappe.throw("الوردية غير متاحة", frappe.PermissionError)
+    s = frappe.db.get_value("Cashier Session", dict(filters, name=session, property=PROPERTY, status="Closed"),
+                            FIELDS, as_dict=True, for_update=lock)
+    if not s or not s.closed_at:
+        frappe.throw("الوردية غير متاحة", frappe.PermissionError)
+    return s
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def mine(property: str):
+    return {"rows": _snapshot(_scope(property)), "employee": True}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "operate_till")
+def request_handover(property: str, session: str):
+    filters = _scope(property)
+    s = _closed(session, filters, lock=True)
+    row = next((r for r in _snapshot(filters) if r["session"] == session), None)
+    if not row or row["state"] != "pending" or not row["remaining"]:
+        frappe.throw("تحقق من مطابقة النقد وحالة الوردية")
+    if not row.get("requested"):
+        _check_receipts(s, row["account"], _money(row["remaining"]))
+        frappe.get_doc(dict(doctype=REQUEST, shift=s.name, cashier=s.cashier, requested_by=s.user,
+                            amount=row["remaining"], source_account=row["account"])).insert(ignore_permissions=True)
+    return {"requested": True}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def statement(property: str, session: str):
+    from kamra.sarawat_reception import limited
+    from kamra.sarawat_departures import _active_estimates
+    from kamra.sarawat_attribution import summaries
+    if limited():
+        filters = _scope(property)
+    else:
+        _authorize(property)
+        filters = {}
+    s = _closed(session, filters)
+    result = _detail(s, True)
+    result["activity"] = frappe.db.sql("""
+        SELECT l.action_type AS action, l.reference_name AS stay, l.executed_at AS at_time,
+               r.room_number AS unit
+        FROM `tabAgent Action Log` l
+        JOIN `tabReservation` v ON v.name=l.reference_name AND v.property=l.property
+        LEFT JOIN `tabRoom` r ON r.name=v.room AND r.property=l.property
+        WHERE l.property=%s AND l.actor=%s AND l.reference_doctype='Reservation'
+          AND l.action_type IN ('check_in','check_out')
+          AND l.executed_at BETWEEN %s AND %s ORDER BY l.executed_at
+    """, (PROPERTY, s.user, s.opened_at, s.closed_at), as_dict=True)
+    values = _active_estimates(r["stay"] for r in result["stays"])
+    for r in result["stays"]:
+        if r["stay"] in values:
+            r["expected_due"] = values[r["stay"]]["due"]
+    result["attribution"] = summaries(property, [s.name]).get(s.name)
+    result["custody"] = next((r for r in _snapshot(filters) if r["session"] == session), None)
+    result.update(drops=s.drops, paid_outs=s.paid_outs, petty_cash=s.petty_cash)
+    return result

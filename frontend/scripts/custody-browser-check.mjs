@@ -5,9 +5,11 @@ const browser = await chromium.launch({executablePath: process.env.KAMRA_TEST_CH
 const base="http://127.0.0.1:5959"
 const root="../kamra/public/frontend/"
 try {
- for (const owner of [true,false]) {
+ for (const actor of ["owner","ABDO","AYMEN"]) {
+  const owner=actor==="owner";let sent=false
   const page=await browser.newPage({serviceWorkers:"block",viewport:{width:1320,height:830}})
   await page.addInitScript(()=>{localStorage.setItem("kamra_property","fixture");localStorage.setItem("kamra-lang","ar")})
+  await page.addInitScript(()=>{window.print=()=>{window.didPrint=true}})
   const calls=[]
   page.on("pageerror",e=>console.error(e.message.slice(0,110)))
   page.on("console",msg=>{if(msg.type()==="error") console.log(msg.text().slice(0,130))})
@@ -23,7 +25,12 @@ try {
    if(path.startsWith("/api/method/")){
     const name=path.split("/").pop()
     calls.push(name)
+    const row={session:"s1",cashier:actor,day:"2026-12-27",closed:"13:00",expected:100,counted:100,received:0,variance:0,state:"pending",remaining:100,requested:sent?"13:02":undefined}
+    if(name==="kamra.sarawat_custody.request_handover")sent=true
     const message={
+     "kamra.sarawat_custody.mine":{rows:[row],employee:true},
+     "kamra.sarawat_custody.request_handover":{requested:true},
+     "kamra.sarawat_custody.statement":{...row,name:"s1",activity:[{action:"check_in",unit:"101",stay:"stay"}],totals:{Cash:100},stays:[],receipts:[],reviews:[],exceptions:[],custody:row},
      "kamra.api.front_desk_snapshot":null,
      "kamra.sarawat_departures.board":{rows:[],owner:false},
      "kamra.sarawat_daily.alerts":{holds:[],differences:0,pending:0},
@@ -47,12 +54,24 @@ try {
    assert.ok((await link.boundingBox()).x > 660)
    assert.ok(calls.includes("kamra.sarawat_custody.overview"))
   }else{
-   await page.waitForURL(url=>url.pathname==="/kamra"||url.pathname==="/kamra/",{timeout:60000})
-   assert.equal(await page.getByText("تسليم العهدة").count(),0)
+   await page.getByText("إرسال طلب التسليم إلى فارس").waitFor({timeout:60000})
+   const link=page.getByRole("link",{name:"تسليم العهدة"})
+   assert.equal(await link.count(),1)
+   assert.ok((await link.boundingBox()).x>660)
+   await page.getByText("إرسال طلب التسليم إلى فارس").click()
+   await page.getByText("بانتظار تأكيد فارس").waitFor()
+   assert.equal(await page.getByText("مراجعة الاستلام").count(),0)
+   assert.equal(await page.getByText("إرسال طلب التسليم إلى فارس").count(),0)
+   await page.getByText("طباعة تقرير الوردية").click()
+   await page.waitForFunction(()=>window.didPrint)
+   await page.emulateMedia({media:"print"})
+   const print=await page.locator("#shift-print").innerText()
+   assert.ok(print.includes(actor)&&print.includes("وصول")&&print.includes("لم يُؤكد استلام النقد"))
+   assert.equal(calls.filter(x=>x.endsWith("request_handover")).length,1)
    assert.ok(!calls.includes("kamra.sarawat_custody.overview"))
   }
   assert.ok(!calls.includes("kamra.sarawat_custody.receive"))
-  console.log(owner?"owner sidebar OK":"reception direct access denied OK")
+  console.log(owner?"owner sidebar OK":actor+" scoped request and print OK")
   await page.close()
  }
 }finally{await browser.close()}

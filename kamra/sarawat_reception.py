@@ -239,6 +239,9 @@ def permitted(path, verb, args):
 		return False
 	if path.startswith("/api/method/"):
 		method = path.removeprefix("/api/method/")
+		if method in ("kamra.sarawat_custody.mine", "kamra.sarawat_custody.request_handover",
+		              "kamra.sarawat_custody.statement"):
+			return verb == "POST" and args.get("property") == PROPERTY
 		if method == "kamra.api.set_housekeeping_status":
 			return verb == "POST" and _confirm_clean(args)
 		if method == "kamra.api.close_folio":

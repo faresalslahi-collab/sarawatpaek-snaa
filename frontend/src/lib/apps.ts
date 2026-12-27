@@ -524,7 +524,7 @@ export const appPerm = (id: string) => `app_${id.replace(/-/g, "_")}`
 export function itemVisible(item: AppNavItem, roles: string[], can: Can = null): boolean {
   if (limitedDesk(roles) && (!item.to || !receptionPath(item.to))) return false
   if (item.to === "/cashier/custody")
-    return officialSite && !limitedDesk(roles) && can?.["Sarawat Monitor"]?.includes("open") === true
+    return officialSite && (limitedDesk(roles) ? roles.includes("Front Desk") : can?.["Sarawat Monitor"]?.includes("open") === true)
   if (officialSite && (item.to === "/end-of-day" || item.to === "/night-audit" || item.to === "/assistant" || item.to === "/agents"))
     return can?.["Sarawat Monitor"]?.includes("open") === true
   if (item.perm) return hasPerm(can, roles, item.perm[0], item.perm[1], item.roles)
