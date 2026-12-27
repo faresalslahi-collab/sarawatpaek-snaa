@@ -14,6 +14,7 @@ export default function OwnerAuditAlert({property}: {property: string}) {
       busy = true
       try {
         const report = await call<{holds: string[]; differences:number; pending:number}>("kamra.sarawat_daily.alerts", {property})
+        if (!Array.isArray(report?.holds)) throw new Error("بيانات التدقيق غير مكتملة")
         if (live) {
           setIssues(report.holds)
           setAfter([report.differences ? "فروقات بعد التدقيق ("+report.differences+")" : "",report.pending ? "مقدمات معلقة ("+report.pending+")" : ""].filter(Boolean).join(" · "))

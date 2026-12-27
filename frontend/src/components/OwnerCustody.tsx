@@ -16,7 +16,6 @@ async function live<T>(method: "overview" | "receive", data: Record<string,strin
 }
 export default function OwnerCustody({property}: {property: string}) {
   const [report, setReport] = useState<Report>()
-  const [opened, setOpened] = useState(false)
   const [selected, setSelected] = useState<Row>()
   const [value, setValue] = useState("")
   const [pin, setPin] = useState("")
@@ -33,14 +32,17 @@ export default function OwnerCustody({property}: {property: string}) {
     choose(); setReport(undefined); setFailed(false); setVersion(v => v + 1)
   }
   useEffect(() => {
-    if (!opened) return
     let current = true
     live<Report>("overview", {property}).then(v => { if (current) setReport(v) })
       .catch(() => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [property, opened, version])
-  const normalized = value.trim().replace(/[٠-٩]/g, x => String(x.charCodeAt(0)-1632)).replace("٫",".")
-  const ready = selected && checked && /^\d+(\.\d{1,2})?$/.test(normalized) && Number(normalized) === selected.remaining
+  }, [property, version])
+  const digits = value.trim().replace(/[٠-٩]/g, x => String(x.charCodeAt(0)-1632)).replace("٫",".")
+  const normalized = /^\d{1,3}([,٬]\d{3})+(\.\d{1,2})?$/.test(digits)
+    ? digits.replace(/[,٬]/g, "") : digits
+  const validAmount = selected && selected.remaining !== null && selected.remaining > 0 &&
+    /^\d+(\.\d{1,2})?$/.test(normalized) && Number(normalized) === selected.remaining
+  const ready = validAmount && selected?.account && checked && (!report?.pin || pin.trim().length > 0)
   async function receive() {
     if (!ready || !selected?.account || lock.current) return
     lock.current = true; setBusy(true); setNotice("")
@@ -54,12 +56,9 @@ export default function OwnerCustody({property}: {property: string}) {
       refresh(); lock.current = false; setBusy(false)
     }
   }
-  return <section className="rounded-xl border bg-white p-5 text-sm">
-    <button type="button" className="flex w-full items-center justify-between text-base font-semibold" disabled={busy}
-      aria-expanded={opened} onClick={() => {refresh(); setOpened(!opened)}}>
-      استلام عهد الموظفين <span className="text-sm text-emerald-800">{opened ? "إخفاء" : "عرض العهد"}</span>
-    </button>
-    {opened && <div className="mt-4 space-y-3">
+  return <section dir="rtl" className="mx-auto max-w-5xl rounded-xl border bg-white p-5 text-sm">
+    <h1 className="text-xl font-semibold">تسليم العهدة</h1>
+    <div className="mt-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <p>النقد فقط · المبالغ بالريال اليمني · كل وردية تُسلّم كاملة بعد الإقفال</p>
         <button type="button" className="rounded-lg border px-3 py-2" disabled={busy} onClick={refresh}>تحديث</button>
@@ -87,6 +86,7 @@ export default function OwnerCustody({property}: {property: string}) {
               <label className="block">المبلغ المستلم فعليًا
                 <input disabled={busy} className="mt-1 block w-full rounded-lg border bg-white p-2" dir="ltr" inputMode="decimal" value={value} onChange={e=>setValue(e.target.value)} />
               </label>
+              {value.trim() && !validAmount && <p role="alert" className="text-red-700">اكتب المبلغ بالأرقام مطابقًا للمتبقي، مثل {money(r.remaining)}.</p>}
               {report.pin && <label>رمز الصندوق<input type="password" autoComplete="off" value={pin} onChange={e=>setPin(e.target.value)} /></label>}
               <label className="block"><input type="checkbox" disabled={busy} checked={checked} onChange={e=>setChecked(e.target.checked)} /> أؤكد أنني استلمت كامل النقد من {r.cashier} لهذه الوردية وأنه لم يُسلّم سابقًا.</label>
               <button type="button" className="rounded-lg bg-emerald-900 px-4 py-2 text-white disabled:opacity-40" disabled={!ready || busy} onClick={receive}>تأكيد الاستلام والتحويل للخزينة</button>
@@ -94,6 +94,6 @@ export default function OwnerCustody({property}: {property: string}) {
             </div>)}
         </article>)}
       </>}
-    </div>}
+    </div>
   </section>
 }

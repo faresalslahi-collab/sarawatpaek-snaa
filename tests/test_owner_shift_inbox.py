@@ -31,6 +31,12 @@ class Inbox(unittest.TestCase):
             self.mod = N(**runpy.run_path("kamra/sarawat_shift_reports.py"))
         self.mod._detail.__globals__["_ledger"] = lambda *a:[self.entry]
         self.txns=[self.tx]
+        self.pairs = Mock(return_value=[])
+        ctx = patch.dict("sys.modules", {
+            "kamra_erpnext_integration.receipt_correction": N(posted=self.pairs),
+        })
+        ctx.start()
+        self.addCleanup(ctx.stop)
 
     def sql(self, query, params, as_dict):
         self.assertTrue(query.strip().startswith("SELECT"))

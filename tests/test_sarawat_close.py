@@ -19,7 +19,8 @@ class Close(unittest.TestCase):
         self.f.db.sql.return_value = [(self.day,)]
         self.report = dict(day=self.day,auto=False,holds=[])
         self.daily = Mock(return_value=self.report)
-        modules = {'frappe': self.f,'kamra.sarawat_finance_scope': NS(OFFICIAL='live',PROPERTY='P'),
+        self.tills = Mock(return_value={'count':0})
+        modules = {'frappe': self.f, 'kamra.night_audit': NS(check_open_tills=self.tills),'kamra.sarawat_finance_scope': NS(OFFICIAL='live',PROPERTY='P'),
                    'kamra.sarawat_room_alerts':NS(is_monitor_owner=lambda u:u=='owner'),
                    'kamra.sarawat_daily':NS(daily=self.daily)}
         ctx = patch.dict('sys.modules',modules)
@@ -39,6 +40,12 @@ class Close(unittest.TestCase):
         for args in [('P',self.day,'scheduled'),('P','2026-12-20'),('Q',self.day)]:
             with self.assertRaises(PermissionError):
                 self.guard(*args)
+
+    def test_hidden_open_shifts_block_close(self):
+        self.tills.return_value = {'count':2}
+        with self.assertRaises(PermissionError):
+            self.authorize('P',self.day,self.day)
+        self.assertFalse(self.f.flags)
 
     def test_nonowner(self):
         for user in ('desk','Administrator','agent','فارس'):

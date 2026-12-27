@@ -10,7 +10,7 @@ class Majlis705(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / "kamra/sarawat_reception_discount.py"
         tree = ast.parse(source.read_text())
         tree.body = [n for n in tree.body if isinstance(n, ast.Assign) or
-                     getattr(n, "name", None) in ("validate_discount_amount", "_max_discount", "policy_options")]
+                     getattr(n, "name", None) in ("validate_discount_amount", "_special_double", "_max_discount", "policy_options")]
         def reject(message):
             raise ValueError(message)
         ns = dict(Decimal=Decimal, InvalidOperation=InvalidOperation, frappe=SimpleNamespace(throw=reject),

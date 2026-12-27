@@ -40,7 +40,13 @@ def _ledger(tx, params, accounts):
 
 	keys = []
 	if tx.folio:
-		keys.append(source_key(COMPANY, PROPERTY, "folio-receipt:" + tx.name))
+		original = source_key(COMPANY, PROPERTY, "folio-receipt:" + tx.name)
+		receipt = original
+		if tx.mode == "Bank Transfer":
+			from kamra_erpnext_integration.payment_reclass import proof
+			from kamra_erpnext_integration.tender_correction import receipt_proof_key
+			receipt = proof(COMPANY, PROPERTY, tx.name)
+		keys.append(receipt)
 		# Held payments are keyed by a child payment ID, not a cashier
 		# transaction ID. Recover candidates from this folio only. Do not
 		# depend on nullable cash references or select by amount alone.
@@ -48,7 +54,11 @@ def _ledger(tx, params, accounts):
 			SELECT name FROM `tabFolio Payment`
 			WHERE parenttype='Folio' AND parent=%s AND payment_kind IN ('Advance','Security Deposit')
 		""", (tx.folio,))
-		keys.extend(source_key(COMPANY, PROPERTY, "held-receipt:" + r[0]) for r in held)
+		for row in held:
+			held_key = source_key(COMPANY, PROPERTY, "held-receipt:" + row[0])
+			if tx.mode == "Bank Transfer":
+				held_key = receipt_proof_key(COMPANY, PROPERTY, row[0])
+			keys.append(held_key)
 	elif tx.pos_order:
 		keys.append(source_key(COMPANY, PROPERTY, tx.pos_order))
 	elif tx.event_id:
@@ -58,6 +68,8 @@ def _ledger(tx, params, accounts):
 	data = dict(params, keys=tuple(keys), mapped=tuple(accounts),
 		held_reason="Held receipt: " + tx.name, journal_note="Kamra held funds: " + tx.name,
 		folio_reason="Folio receipt: " + tx.name, folio=int(bool(tx.folio)))
+	if tx.folio and receipt != original:
+		data.update(keys=(receipt,), held_reason="Tender correction: " + tx.name)
 	result = []
 	for kind, field, table in (("Journal Entry","journal_entry","Journal Entry"),
 	                           ("Payment Entry","payment_entry","Payment Entry")):

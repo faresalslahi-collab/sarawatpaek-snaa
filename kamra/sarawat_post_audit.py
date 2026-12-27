@@ -5,7 +5,7 @@ from frappe.utils import getdate, now_datetime
 from kamra.sarawat_daily import COMPANY, CLOSED, _books, _money
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 
-CACHE = "sarawat_closed_day_review_v3"
+CACHE = "sarawat_closed_day_review_v4"
 
 
 def _night_checks(p):
@@ -29,7 +29,7 @@ def _night_checks(p):
 def _payments(p):
 	# Include advances received before arrival, as well as receipts of the closed day.
 	return frappe.db.sql("""
-		SELECT a.name, a.amount, a.posting_date, f.name AS folio, f.reservation AS stay,
+		SELECT a.name, a.amount, a.refund_of, a.posting_date, f.name AS folio, f.reservation AS stay,
 			s.status, r.room_number AS unit, f.balance
 		FROM `tabFolio Payment` a JOIN `tabFolio` f ON f.name=a.parent
 		LEFT JOIN `tabReservation` s ON s.name=f.reservation AND s.property=f.property
@@ -135,6 +135,33 @@ def _verify_split(p, payments, proofs, account, result, expected, voucher, sourc
 			result[a.name] = "matched"
 
 
+def _verified_voids(payments, proofs, result):
+	"""A cancelled advance has no sale to settle. Keep every unmatched leg visible."""
+	if not any(_money(a.amount) < 0 for a in payments):
+		return set()
+	from kamra_erpnext_integration.advance_void import posted
+	by_id = {a.name: a for a in payments}
+	if len(by_id) != len(payments):
+		return set()
+	pairs = posted(min(a.posting_date for a in payments), max(a.posting_date for a in payments), None)
+	seen = set()
+	for pair in pairs:
+		pay, rev = pair["payment"], pair["reversal"]
+		if not pair.get("advance_void") or not rev or pay not in by_id or rev not in by_id:
+			continue
+		a, b = by_id[pay], by_id[rev]
+		if (a.stay != pair["stay"] or a.stay != b.stay or a.folio != b.folio
+				or a.posting_date != b.posting_date or b.refund_of != pay or a.refund_of
+				or _money(a.amount) != _money(pair["amount"]) or _money(a.amount) != -_money(b.amount)
+				or result[pay] != "مقدم بلا تسوية بعد انتهاء الإقامة"
+				or proofs.get((rev, "receipt")) or proofs.get((rev, "apply"))):
+			continue
+		if seen.intersection((pay, rev, pair["journal"])):
+			return set()
+		seen.update((pay, rev, pair["journal"]))
+	return seen.intersection(by_id)
+
+
 def _proof(p, payments):
 	from kamra_erpnext_integration.pos_posting_review import source_key
 
@@ -205,6 +232,8 @@ def _proof(p, payments):
 		else:
 			result[a.name]="matched"
 	_manual_settlements(p, payments, proofs, account, result)
+	for payment in _verified_voids(payments, proofs, result):
+		result[payment] = "voided"
 	return result
 
 
@@ -231,8 +260,10 @@ def _check(day):
 	total = cleared = _money(0)
 	pending = []
 	for a in payments:
-		total += _money(a.amount)
 		flag = state[a.name]
+		if flag == "voided":
+			continue
+		total += _money(a.amount)
 		if flag=="matched":
 			cleared += _money(a.amount)
 		else:

@@ -80,7 +80,7 @@ const handled = (path) => {
   let took = false
   globalThis.fetch = async () => { throw net }
   globalThis.caches = { match: async () => ({}) }
-  handlers.fetch({ request: { method: "GET", mode: "navigate", url: "https://h.test" + path },
+  handlers.fetch({ request: { headers: new Headers(), method: "GET", mode: "navigate", url: "https://h.test" + path },
     respondWith: () => (took = true) })
   return took
 }

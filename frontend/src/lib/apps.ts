@@ -330,6 +330,7 @@ export const APPS: AppDef[] = [
     items: [
       // Cashier
       { to: "/cashier", label: "My Till", icon: Wallet, group: "Cashier" },
+      { to: "/cashier/custody", label: "تسليم العهدة", icon: Banknote, group: "Cashier" },
       { to: "/cashier/board", label: "All Tills", icon: Landmark, group: "Cashier" },
       { to: "/cashier/sessions", label: "Sessions", icon: Clock, group: "Cashier" },
       { to: "/cashier/petty-cash", label: "Petty Cash", icon: Banknote, group: "Cashier" },
@@ -522,6 +523,8 @@ export const appPerm = (id: string) => `app_${id.replace(/-/g, "_")}`
 /** Is this menu item for this user? Its permission, else its role list. */
 export function itemVisible(item: AppNavItem, roles: string[], can: Can = null): boolean {
   if (limitedDesk(roles) && (!item.to || !receptionPath(item.to))) return false
+  if (item.to === "/cashier/custody")
+    return officialSite && !limitedDesk(roles) && can?.["Sarawat Monitor"]?.includes("open") === true
   if (officialSite && (item.to === "/end-of-day" || item.to === "/night-audit" || item.to === "/assistant" || item.to === "/agents"))
     return can?.["Sarawat Monitor"]?.includes("open") === true
   if (item.perm) return hasPerm(can, roles, item.perm[0], item.perm[1], item.roles)

@@ -4,6 +4,15 @@ function OwnerAudit({ children }: { children: React.ReactElement }) {
   const { can } = useAuth()
   return officialSite && !can?.["Sarawat Monitor"]?.includes("open") ? <Navigate to="/" replace /> : children
 }
+import { getCurrentProperty } from "./lib/api"
+function CustodyPage() {
+  const { roles, can } = useAuth()
+  if (!officialSite || limitedDesk(roles) || !can?.["Sarawat Monitor"]?.includes("open"))
+    return <Navigate to="/" replace />
+  const property = getCurrentProperty()
+  if (!property) return <p role="alert">اختر الفندق لعرض العهد.</p>
+  return <OwnerCustody key={property} property={property} />
+}
 import { CounterSale } from "./components/CounterSale"
 import { lazy, Suspense, useEffect } from "react"
 import {
@@ -71,6 +80,7 @@ const RateCalendar = lazy(() => import("./screens/RateCalendar"))
 const RevenueReports = lazy(() => import("./screens/RevenueReports"))
 const OpsSLA = lazy(() => import("./screens/OpsSLA"))
 const Dashboard = lazy(() => import("./screens/Dashboard"))
+const OwnerCustody = lazy(() => import("./components/OwnerCustody"))
 const Owner = lazy(() => import("./screens/Owner"))
 const CRS = lazy(() => import("./screens/CRS"))
 const POS = lazy(() => import("./screens/POS"))
@@ -323,6 +333,7 @@ export default function App() {
           <Route path="cashier" element={<CashierTill />} />
           <Route path="cashier/sessions" element={<CashierSessions />} />
           <Route path="finish-setup" element={<FinishSetup />} />
+          <Route path="cashier/custody" element={<CustodyPage />} />
           <Route path="cashier/board" element={<CashierBoard />} />
           <Route path="cashier/petty-cash" element={<PettyCash />} />
           <Route path="cashier/shift-report" element={<CashierShiftReport />} />

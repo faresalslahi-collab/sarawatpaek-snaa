@@ -27,6 +27,7 @@ function load(file, imports = {}) {
   return api
 }
 const i18n = load("src/lib/i18n.ts", {
+  "./sarawatRetail": { retailLabel: () => undefined },
   react: require("react"),
   "./dir": { getLang: () => language },
   "./locales": { dictionaryFor: (key) => dictionaries[key] ?? {} },

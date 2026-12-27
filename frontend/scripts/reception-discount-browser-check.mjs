@@ -39,6 +39,9 @@ try {
         property: { country: "Yemen", checkin_time: "14:00", checkout_time: "12:00" },
       }
     }
+    if (method === "kamra.api.rooms_to_sell") {
+      message = Object.fromEntries(roomTypes.map(({name}) => [name, {free: data.ready_now && name === "dbl" ? 0 : 1, without_room: false}]))
+    }
     if (method === "kamra.api.available_rooms") {
       availability.push(data)
       message = data.ready_now && data.room_type === "dbl" ? [] : [

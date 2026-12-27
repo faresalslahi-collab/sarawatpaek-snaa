@@ -4,7 +4,7 @@ import { chromium } from "playwright"
 
 const origin = new URL(process.env.KAMRA_TEST_ORIGIN || "http://127.0.0.1:5182")
 assert(["127.0.0.1", "localhost"].includes(origin.hostname))
-const browser = await chromium.launch()
+const browser = await chromium.launch({executablePath: process.env.KAMRA_TEST_CHROMIUM})
 const property = "فندق ومنتجع السروات بارك"
 const folio = "CI-FOLIO-ALLOWANCE"
 let refunded = false

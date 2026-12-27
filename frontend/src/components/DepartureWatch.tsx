@@ -73,6 +73,7 @@ export default function DepartureWatch({property}:{property:string}){
       busy=true
       try{
         const b=await rpc<Board>("board",property)
+        if(!Array.isArray(b?.rows)) throw new Error("بيانات المغادرات غير مكتملة")
         if(live){setBoard(b);fail(false)}
       }catch{if(live){setBoard(undefined);fail(true)}}finally{busy=false}
     }
