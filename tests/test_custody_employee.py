@@ -27,7 +27,7 @@ class EmployeeCustody(unittest.TestCase):
         self.receipts = Mock()
         self.api = functions("sarawat_custody", ["_closed", "request_handover","mine"],
             frappe=self.f, PROPERTY="hotel", FIELDS=[], REQUEST="Request", _money=Decimal,
-            _scope=lambda p:self.scope, _check_receipts=self.receipts, _visible_rows=self.snapshot, _snapshot=self.snapshot)
+            _scope=lambda p:self.scope, _check_receipts=self.receipts, _collection_rows=self.snapshot, _snapshot=self.snapshot)
 
     def snapshot(self, filters):
         self.assertEqual(filters,self.scope)
@@ -111,3 +111,31 @@ class TransferVisibility(unittest.TestCase):
                 expected = {'pending':'pending','approved':'approved','reject':'rejected'} if card['session']=='A' else {'posted':'posted','cancel':'review'}
                 self.assertEqual({t['id']:t['phase'] for t in card['transfers']},expected)
                 self.assertTrue(all(t['room']=='101' for t in card['transfers']))
+
+
+class CollectionSummary(unittest.TestCase):
+    def test_reconciliation(self):
+        calc = functions("sarawat_custody", ["_collections"], Decimal=Decimal, _money=Decimal)._collections
+        def transfer(ref, phase, amount, provider="JIB"):
+            return dict(reference=ref,phase=phase,amount=amount,provider=provider,currency="YER")
+        def receipt(name,sid,amount,ref=None):
+            return Row(name=name,session=sid,amount=amount,mode="Bank Transfer" if ref else "Cash",reference=ref)
+        rows = [dict(session="A",state="open",remaining=100,transfers=[
+            transfer("r","posted",80),transfer("x","pending",55),transfer("y","approved",40),
+            transfer("z","rejected",100)]),dict(session="B",state="received",remaining=0,
+            transfers=[transfer("s","posted",90,"KURAIMI")])]
+        tx = [receipt("1","A",100),receipt("2","A",80,"r"),receipt("3","B",90,"s"),
+              receipt("4","B",200),receipt("5","B",500)]
+        a,b = calc(rows,tx,{"5"})
+        self.assertEqual(a["collection"],dict(cash=100,JIB=80,KURAIMI=0,ONE_CASH=0,total=180,
+                                              due=100,pending=55,approved=40,review=False))
+        self.assertEqual(b["collection"]["total"],290)
+        self.assertEqual(b["collection"]["due"],0)
+        for bad in [tx+[tx[1]], tx[:1]+tx[2:], tx+[receipt("6","B",80,"r")]]:
+            a,b = calc(rows,bad,{"5"})
+            self.assertTrue(a["collection"]["review"])
+            self.assertEqual(a["collection"]["total"],100)
+        rows[0]["state"]="conflict"
+        rows[0]["transfers"].append(transfer("r","posted",80))
+        self.assertIsNone(calc(rows,tx,{"5"})[0]["collection"]["due"])
+        self.assertEqual(rows[0]["collection"]["total"],100)

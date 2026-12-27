@@ -26,14 +26,15 @@ try {
     const name=path.split("/").pop()
     calls.push(name)
     const row={session:"s1",cashier:actor,day:"2026-12-27",closed:"13:00",expected:100,counted:100,received:0,variance:0,state:"pending",remaining:100,requested:sent?"13:02":undefined}
-    const active={...row,session:"open",state:"open",closed:"",transfers:
+    row.collection={cash:100,JIB:0,KURAIMI:0,ONE_CASH:0,total:100,due:100,pending:0,approved:0}
+    const active={...row,collection:{...row.collection,JIB:402,total:502,pending:400,approved:401},session:"open",state:"open",closed:"",transfers:
       ["pending","approved","posted","rejected"].map((phase,i)=>({phase,id:"w"+i,source:"stay",room:"101",
         reference:"sample-"+i,provider:"JIB",amount:400+i,currency:"YER"}))}
     if(name==="kamra.sarawat_custody.request_handover")sent=true
     const message={
      "kamra.sarawat_custody.mine":{rows:[active,row],employee:true},
      "kamra.sarawat_custody.request_handover":{requested:true},
-     "kamra.sarawat_custody.statement":{...row,name:"s1",activity:[{action:"check_in",unit:"101",stay:"stay"}],totals:{Cash:100},stays:[],receipts:[],reviews:[],exceptions:[],custody:row},
+     "kamra.sarawat_custody.statement":{...row,name:"s1",activity:[{action:"check_in",unit:"101",stay:"stay"}],totals:{Cash:100},stays:[],receipts:[],reviews:[],exceptions:[],custody:row,daily:[active,row]},
      "kamra.api.front_desk_snapshot":null,
      "kamra.sarawat_departures.board":{rows:[],owner:false},
      "kamra.sarawat_daily.alerts":{holds:[],differences:0,pending:0},
@@ -42,7 +43,7 @@ try {
      "kamra.api.property_locale":{currency:"YER",enabled_languages:["ar","en"],instant_payment_modes:[],payment_modes:[],outlet_payment_modes:[]},
      "kamra.api.cashier_pin_status":{required:false,has_pin:false},
      "kamra.public_api.site_info":{demo_mode:false},
-     "kamra.sarawat_custody.overview":{rows:[active],main:"test",pin:true}
+     "kamra.sarawat_custody.overview":{rows:[active,{...row,cashier:"SECOND"}],main:"test",pin:true}
     }[name]??(name==="kamra.api.front_desk_snapshot"?null:[])
     return route.fulfill({json:{message}})
    }
@@ -56,12 +57,20 @@ try {
   for(const label of ["بانتظار اعتماد فارس","معتمدة بانتظار الترحيل","مرحّلة","مرفوضة","101","جيب","403"])assert.ok(content.includes(label),label)
   assert.equal(await card.locator("button").count(),0)
   assert.ok(!(await card.locator("dl").innerText()).includes("403"))
+  const totals=await page.locator("tfoot").first().innerText()
+  for(const amount of ["602","200","400","401"])assert.ok(totals.includes(amount),totals)
+  assert.equal(totals.includes("الإجمالي العام"),owner)
   if(owner){
-   await page.getByText("العهدة النقدية",{exact:true}).waitFor({timeout:60000}).catch(async e=>{console.log(page.url(),calls.slice(-12),(await page.locator("body").innerText()).slice(0,350));throw e})
+   await page.getByText("العهدة النقدية",{exact:true}).first().waitFor({timeout:60000}).catch(async e=>{console.log(page.url(),calls.slice(-12),(await page.locator("body").innerText()).slice(0,350));throw e})
    const link=page.getByRole("link",{name:"تسليم العهدة"})
    assert.equal(await link.count(),1)
    assert.ok((await link.boundingBox()).x > 660)
    assert.ok(calls.includes("kamra.sarawat_custody.overview"))
+   await page.getByText("طباعة ملخص اليوم").click()
+   await page.waitForFunction(()=>window.didPrint)
+   await page.emulateMedia({media:"print"})
+   const print=await page.locator("#shift-print").innerText()
+   assert.ok(print.includes("SECOND")&&print.includes("602")&&print.includes("الإجمالي العام"))
   }else{
    await page.getByText("إرسال طلب التسليم إلى فارس").waitFor({timeout:60000})
    const link=page.getByRole("link",{name:"تسليم العهدة"})
@@ -75,6 +84,7 @@ try {
    await page.waitForFunction(()=>window.didPrint)
    await page.emulateMedia({media:"print"})
    const print=await page.locator("#shift-print").innerText()
+   assert.ok(print.includes("602")&&print.includes("إجمالي وردياتي")&&!print.includes("SECOND"))
    assert.ok(print.includes(actor)&&print.includes("وصول")&&print.includes("لم يُؤكد استلام النقد"))
    assert.equal(calls.filter(x=>x.endsWith("request_handover")).length,1)
    assert.ok(!calls.includes("kamra.sarawat_custody.overview"))

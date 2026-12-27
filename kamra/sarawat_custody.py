@@ -185,11 +185,69 @@ def _visible_rows(scope=None):
     return rows
 
 
+def _collections(rows, payments, excluded):
+    """One collection per receipt. Requests and cash handovers are not receipts."""
+    from collections import defaultdict
+    by_shift = {r["session"]: r for r in rows}
+    cash = defaultdict(Decimal)
+    bank = defaultdict(list)
+    for tx in payments:
+        if tx.name in excluded:
+            continue
+        if tx.mode == "Cash":
+            cash[tx.session] += _money(tx.amount)
+        else:
+            bank[tx.reference].append(tx)
+    from collections import Counter
+    counts = Counter(t["reference"] for row in rows for t in row["transfers"] if t["phase"] != "rejected")
+    for sid, row in by_shift.items():
+        totals = dict.fromkeys(("JIB", "KURAIMI", "ONE_CASH", "pending", "approved"), Decimal(0))
+        review = False
+        for item in row["transfers"]:
+            phase, ref = item["phase"], item["reference"]
+            if phase == "rejected":
+                continue
+            value = _money(item["amount"])
+            if (not ref or counts[ref] != 1 or item["currency"] != "YER" or value <= 0
+                    or item["provider"] not in ("JIB", "KURAIMI", "ONE_CASH")):
+                review = True
+                continue
+            if phase in ("approved", "pending"):
+                totals[phase] += value
+            elif (phase == "posted" and len(bank[ref]) == 1 and bank[ref][0].session == sid
+                  and _money(bank[ref][0].amount) == value):
+                totals[item["provider"]] += value
+            else:
+                review = True
+        total = cash[sid] + totals["JIB"] + totals["KURAIMI"] + totals["ONE_CASH"]
+        row["collection"] = dict(**{k:float(v) for k,v in totals.items()}, cash=float(cash[sid]),
+            total=float(total), due=row["remaining"] if row["state"] not in ("review","conflict") else None,
+            review=review)
+    return rows
+
+
+def _collection_rows(scope=None):
+    rows = _visible_rows(scope)
+    if not rows:
+        return rows
+    from kamra_erpnext_integration.receipt_correction import posted
+    payments = frappe.db.sql("""
+        SELECT name,session,mode,amount,reference FROM `tabCashier Transaction`
+        WHERE property=%s AND session IN %s AND kind='Payment' AND amount>0
+          AND mode IN ('Cash','Bank Transfer')
+    """, (PROPERTY, tuple(r["session"] for r in rows)), as_dict=True)
+    days = [r["day"] for r in rows]
+    from kamra_erpnext_integration.advance_void import posted as voids
+    corrections = posted(first=min(days), last=max(days)) + voids(min(days), max(days), None)
+    excluded = {p["tx"] for p in corrections}
+    return _collections(rows, payments, excluded)
+
+
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def overview(property: str):
     _authorize(property)
-    rows = _visible_rows()
+    rows = _collection_rows()
     desk = _desk_cashiers()
     for r in rows:
         r["needs_request"] = r["cashier"] in desk
@@ -297,7 +355,7 @@ def _closed(session, filters, lock=False):
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def mine(property: str):
-    return {"rows": _visible_rows(_scope(property)), "employee": True}
+    return {"rows": _collection_rows(_scope(property)), "employee": True}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -343,6 +401,9 @@ def statement(property: str, session: str):
         if r["stay"] in values:
             r["expected_due"] = values[r["stay"]]["due"]
     result["attribution"] = summaries(property, [s.name]).get(s.name)
-    result["custody"] = next((r for r in _snapshot(filters) if r["session"] == session), None)
+    rows = _collection_rows(filters)
+    result["custody"] = next((r for r in rows if r["session"] == session), None)
+    result["daily"] = [dict(day=r["day"], cashier=r["cashier"], collection=r["collection"])
+                       for r in rows if r["day"] == str(s.business_date)]
     result.update(drops=s.drops, paid_outs=s.paid_outs, petty_cash=s.petty_cash)
     return result
