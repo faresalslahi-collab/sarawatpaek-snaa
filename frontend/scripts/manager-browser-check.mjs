@@ -29,6 +29,7 @@ try {
     if(name==="kamra.sarawat_custody.request_handover")sent=true
     if(name==='kamra.sarawat_daily.daily')return route.fulfill({status:403,json:{}})
     const message={
+     "kamra.sarawat_advisor.inquiry":"تقرير تجريبي للمالك",
      "kamra.sarawat_monitor.overview":{date:"2026-12-27",counts:{open:0,variance:0,pending:0,approved:0,tickets:0}},
      "kamra.sarawat_manager.panel":{start:"2026-12-01",end:"2026-12-27",warnings:["لا يوجد جهاز بصمة مسجل"],monitor:{alerts:[],stamp:"2026-12-27T12:00:00+03:00"},devices:{online:0,total:0},hr:{active:1,linked:0,duplicates:0,unassigned:1,leave:0,advances:0,expiry:[],pay:{},attendance:0,rows:[{label:"Sample person",stats:null}]}},
      "kamra.sarawat_custody.mine":{rows:[row],employee:true},
@@ -54,11 +55,20 @@ try {
   if(owner){
     await page.getByText("Sample person").waitFor({timeout:15000})
     assert(await page.getByText("لا يوجد جهاز بصمة مسجل").isVisible())
+    await page.setViewportSize({width:390,height:844})
+    await page.getByRole("button",{name:"ملخص اليوم",exact:true}).click()
+    await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
+    await page.getByLabel("سؤال المدير المالي").fill("متبقي غرفة ١٢٣")
+    await page.getByRole("button",{name:"اسأل داخل كامرا"}).click()
+    await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
+    assert.equal(calls.filter(x=>x==="kamra.sarawat_advisor.inquiry").length,2)
+    assert(!calls.includes("kamra.sarawat_monitor.question"))
     await page.getByLabel("فترة الحضور").selectOption("1")
     await page.getByText("Sample person").waitFor({timeout:5000})
   }else{
     await page.waitForURL(base+"/kamra/",{timeout:7000}).catch(()=>{})
     assert(!calls.includes("kamra.sarawat_manager.panel"))
+    assert(!(await page.getByLabel("سؤال المدير المالي").count()))
     assert(!(await page.getByText("Sample person").count()))
   }
   console.log(actor,"manager visibility OK")

@@ -1,0 +1,102 @@
+import datetime
+import runpy
+import sys
+import unittest
+from types import SimpleNamespace as Obj
+from unittest.mock import Mock, patch
+
+
+class Advisor(unittest.TestCase):
+    def setUp(self):
+        self.day = "2026-01-02"
+        self.db = Mock()
+        self.db.get_value.return_value = self.day
+        self.db.sql.return_value = [("Expense", 50), ("Income", -900)]
+        self.guard = Mock()
+        self.auth = Mock(return_value=True)
+        self.sender = Mock()
+        self.provider = Mock(model="fixture")
+        self.provider.get_password.return_value = "fixture"
+        decorate = lambda *a, **kw: lambda f:f
+        self.flags = {}
+        self.period = Mock()
+        groups = {k:dict(state="equal") for k in ("rooms","tickets","majlis","hall")}
+        self.result = dict(current=self.day,books=dict(verified=True, groups=groups,
+            unknown=0,pending=0,other=0), payments=dict(groups),
+            activity=dict(revenue=900,receipts=dict(total=dict(Cash=600,JIB=200,KURAIMI=0,ONE_CASH=0,other=0,total=800))))
+        self.period.return_value=self.result
+        self.report = dict(day=self.day,holds=["وردية مفتوحة"],occupied=1,
+            rows=[dict(unit="123",stay="fixture-id",stay_status="Checked In",due=0,credit=0,
+                       discount=0,allowance=0,offered=0,folios=1,discrepancies=0)])
+        mods = {"frappe":Obj(whitelist=decorate,db=self.db,flags=self.flags,
+                              throw=Mock(side_effect=PermissionError),PermissionError=PermissionError),
+                "kamra.authz":Obj(require_perm=decorate,is_agent_identity=lambda:False),
+                "kamra.sarawat_daily":Obj(COMPANY="test",_report=lambda *a:self.report,period=self.period),
+                "kamra.sarawat_manager":Obj(_valid=self.auth,panel=lambda p:dict(hr=None)),
+                "kamra.sarawat_departures":Obj(_now=datetime.datetime.now,
+                    _active_estimates=lambda ids:{s:dict(due=753) for s in ids}),
+                "kamra.sarawat_monitor":Obj(_guard=self.guard,_provider=lambda p:self.provider),
+                "kamra.sarawat_custody":Obj(overview=lambda p:dict(rows=[])),
+                "requests":Obj(post=self.sender)}
+        patches=patch.dict(sys.modules,mods)
+        patches.start()
+        self.addCleanup(patches.stop)
+        self.api=runpy.run_path("kamra/sarawat_advisor.py")
+
+    def ask(self, text, smart=0):
+        return self.api["inquiry"]("fixture",text,smart)
+
+    def test_owner_before_reads(self):
+        self.guard.side_effect=PermissionError
+        with self.assertRaises(PermissionError):
+            self.ask("ملخص اليوم",1)
+        self.db.get_value.assert_not_called()
+        self.sender.assert_not_called()
+
+    def test_agent_blocked(self):
+        self.flags["kamra_agent_call"]=True
+        with self.assertRaises(PermissionError):
+            self.ask("التحصيل")
+
+    def test_summary(self):
+        result=self.ask("ملخص اليوم")
+        for item in ["800","900","850","753","وردية مفتوحة","تعذرت قراءة سجلات الموارد"]:
+            self.assertIn(item,result)
+        self.sender.assert_not_called()
+        for call in self.db.sql.call_args_list:
+            self.assertTrue(call.args[0].strip().startswith("SELECT"))
+
+    def test_ledger_not_equal_even_at_zero_delta(self):
+        self.result["payments"]["rooms"]=dict(state="review",amount=300,ledger=300)
+        self.assertIn("راجع السندات",self.ask("دقق"))
+        self.result["books"]["verified"]=False
+        self.assertIn("تعذر إثبات",self.ask("طابق"))
+
+    def test_due(self):
+        self.assertIn("753",self.ask("غرفة ١٢٣"))
+        self.assertNotIn("753",self.ask("غرفة ١٢٤"))
+        self.assertIn("للفترات",self.ask("كم حصلنا امس"))
+
+    def test_unavailable(self):
+        self.period.side_effect=RuntimeError("private")
+        answer=self.ask("كم حصلنا")
+        self.assertIn("تعذرت القراءة",answer)
+        self.assertNotIn("private",answer)
+
+    def test_model_cannot_emit_figures_or_commands(self):
+        self.sender.return_value.status_code=200
+        self.sender.return_value.json.return_value={"choices":[{"message":{"content":"money,DELETE,99999"}}]}
+        text=self.ask("كيف كان الأداء",1)
+        self.assertIn("800",text)
+        self.assertNotIn("99999",text)
+        self.assertNotIn("DELETE",text)
+        self.assertNotIn("fixture-id",str(self.sender.call_args))
+        self.assertNotIn("tools",self.sender.call_args.kwargs["json"])
+
+    def test_no_duplicate_collection(self):
+        t=dict(phase="approved",room="123",source="",amount=50,currency="YER",provider="JIB",reference="abc")
+        row=dict(day=self.day,session="x",cashier="desk",state="received",received=700,
+                 voucher="JV-x",transfers=[t,t],collection=dict(total=700,cash=700,due=0,review=True))
+        answer=" ".join(self.api["_shifts"]([row],self.day,""))
+        for item in ["مرجع متكرر","مطلوب تسليمه 0","JV-x","التحصيل 700"]:
+            self.assertIn(item,answer)
