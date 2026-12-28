@@ -11,6 +11,7 @@ type Staff = {
 type Result = {
   hr:Staff|null; start:string; end:string; warnings:string[]
   devices:null|{total:number; online:number; last:string|null; raw:string|null; punch:string|null}
+  morning?:string|null
   monitor:{stamp:string|null; alerts:string[]; last:null|{day:string;totals:Record<string,number>}}
 }
 const stamp=(v?:string|null)=>v?<bdi>{v.slice(0,19).replace("T"," ")}</bdi>:"غير متاح"
@@ -35,6 +36,8 @@ export default function ManagerDesk({property, updated}:{property:string;updated
     </nav>
     {failed?<p role="alert">تعذّرت قراءة لوحة المدير. راجع الاتصال وصلاحية المالك.</p>:!report?<p>جارٍ تحميل المتابعة…</p>:<>
       <div className="rounded-lg bg-zinc-50 p-3">آخر فحص تلقائي بتوقيت اليمن · {stamp(m?.stamp)}
+        {report.morning ? <p>آخر فحص لمهمة الإقفال الصباحي · {stamp(report.morning)}</p> :
+          <p role="alert">لم يصل فحص حديث لمهمة الإقفال الصباحي. راجع الجدولة.</p>}
         {m?.last&&<p>آخر يوم مقفل {m.last.day} · مقبوضات الإقامة {m.last.totals.received.toLocaleString("en-US")} ريال · المتبقي {m.last.totals.due.toLocaleString("en-US")} ريال عند الفحص</p>}
       </div>
       {warnings.length>0&&<ul role="alert" className="list-inside list-disc rounded-lg bg-amber-50 p-3 text-amber-950">{warnings.map(w=><li key={w}>{w}</li>)}</ul>}

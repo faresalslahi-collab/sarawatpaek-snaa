@@ -209,6 +209,13 @@ def tick():
     from kamra.sarawat_current_till import morning_notice
     notice = morning_notice(now, day)
     if notice:
+        result = frappe.db.get_value("Night Audit Log",
+            dict(property=PROPERTY, business_date=day, run_trigger="Scheduled"),
+            ["status", "message"], as_dict=True, order_by="started_at desc")
+        if result and result.status == "Held":
+            notice = f"توقف الإقفال التلقائي ليوم {day} · {result.message} راجع الموانع ثم اعتمد يدويًا."
+        elif result and result.status == "Failed":
+            notice = f"فشل الإقفال التلقائي ليوم {day}. راجع سجل التدقيق قبل أي إجراء."
         alerts = [notice, *alerts]
     checks = _safe(_receipt_alerts, day)
     alerts.extend(checks if checks is not None else ["تعذرت مطابقة الإيرادات والمقبوضات مع ERPNext"])
@@ -253,4 +260,5 @@ def panel(property: str, previous: int = 0):
     hr = _safe(_staff, first, last)
     devices = _safe(_devices)
     return dict(start=str(first), end=str(last), hr=hr, devices=devices, monitor=pulse(),
+        morning=frappe.cache.get_value("kamra:morning:alive"),
         warnings=_warnings(hr, devices))

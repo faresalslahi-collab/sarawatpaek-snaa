@@ -129,7 +129,7 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         </div>)}
       </section>
       {!day && !data.auto && <div className={data.holds.length ? "rounded-lg bg-amber-50 p-3" : "rounded-lg bg-green-50 p-3"}>
-        <strong>الإقفال التلقائي متوقف · الاعتماد من حساب فارس فقط</strong>
+        <strong>إقفال يوم أمس الساعة 11 صباحًا بتوقيت اليمن عند زوال الموانع · الاعتماد اليدوي لفارس فقط</strong>
         <div role="alert">{data.holds.length ? "الإقفال معلّق حتى معالجة ما يلي" : "لا توجد فروقات مالية مانعة في التقرير. أكمل قائمة التدقيق قبل الاعتماد."}</div>
         {data.holds.map(h=><div key={h}>• {h}</div>)}
         <Link className="underline" to={`/end-of-day/${encodeURIComponent(property)}`}>مراجعة التدقيق الليلي</Link>

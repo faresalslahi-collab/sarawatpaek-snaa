@@ -1,7 +1,18 @@
-"""Official site only. One interactive approval per business day."""
+"""Official site only. Interactive owner approval or a scoped scheduler attempt."""
+from contextvars import ContextVar
+
 import frappe
 
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
+
+
+_morning_day = ContextVar("sarawat_morning_day", default=None)
+
+
+def morning_active(prop, day):
+	return bool(day and prop == PROPERTY and _morning_day.get() == day and protected()
+		and frappe.session.user == "Administrator" and not getattr(frappe.local, "request", None)
+		and not frappe.flags.get("kamra_agent_call"))
 
 
 def protected():
@@ -55,6 +66,10 @@ def authorize(prop, day, confirmation):
 
 def require_approval(prop, day, mode="manual"):
 	if protected():
+		if mode in ("scheduled", "advance") and morning_active(prop, day):
+			return
+		if mode == "advance":
+			mode = "manual"
 		owner_only()
 		if (mode != "manual" or prop != PROPERTY or not day or
 				frappe.flags.get("sarawat_approval") != (frappe.session.user, PROPERTY, day)):

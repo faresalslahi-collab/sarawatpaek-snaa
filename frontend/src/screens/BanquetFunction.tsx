@@ -46,6 +46,7 @@ import { useAuth } from "../lib/auth"
 import { officialHallVenue, sarawatHallRental } from "../lib/sarawatRetail"
 import HallBookingEdit from "./banquet/HallBookingEdit"
 import "./banquet/hallRentalPrint.css"
+import { HallBrand, SarawatReceipt, publicField } from "./banquet/SarawatReceipt"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Sheet } from "../components/ui/sheet"
@@ -438,10 +439,11 @@ function HallRentalDetail({ name }: { name: string }) {
   const receiptsTitle = label("Payment receipts", "سندات القبض")
   return (
     <main className="mx-auto max-w-5xl space-y-5" data-hall-print={receipt ? undefined : "summary"}>
+      {officialHallVenue && <div className="hidden print:block"><HallBrand /></div>}
       <Link to="/banquet" className="text-sm text-brand-700 hover:underline print:hidden">{label("Hall bookings", "حجوزات القاعة")}</Link>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="hidden text-sm print:block">{fn.property}</p>
+          {!officialHallVenue && <p className="hidden text-sm print:block">{fn.property}</p>}
           <h1 className="text-xl font-semibold">{label("Hall booking", "حجز القاعة")}</h1>
           <p className="mt-1 text-sm text-zinc-500">{fn.event_name || hallName} · <bdi>{fn.name}</bdi></p>
         </div>
@@ -471,7 +473,7 @@ function HallRentalDetail({ name }: { name: string }) {
       <dl className="grid gap-x-6 gap-y-4 rounded-xl border border-zinc-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-3">
         {fields.map(([term, value]) => <div key={term}>
           <dt className="text-xs text-zinc-500">{term}</dt>
-          <dd className="mt-1 text-sm font-medium"><bdi>{value}</bdi></dd>
+          <dd className="mt-1 text-sm font-medium"><bdi>{officialHallVenue ? publicField(value) : value}</bdi></dd>
         </div>)}
       </dl>
       <dl className="grid gap-3 sm:grid-cols-3">
@@ -508,7 +510,7 @@ function HallRentalDetail({ name }: { name: string }) {
                 <td className="px-2 py-2">{translate(r.kind)}
                   <bdi className="block break-all text-xs text-zinc-500">{r.name}</bdi></td>
                 <td className="px-2 py-2">{receiptMode(r.mode, r.reference)}</td>
-                <td className="px-2 py-2"><bdi>{r.reference || "—"}</bdi></td>
+                <td className="px-2 py-2"><bdi className={officialHallVenue ? "sp-internal" : ""}>{r.reference || "—"}</bdi></td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums"><bdi>{money(r.kind === "Refund" ? -r.amount : r.amount)}</bdi></td>
                 {canBill && <td className="px-2 py-2"><Button variant="outline" onClick={() => setReceipt(r.name)}>
                   <Printer className="size-4" />{label("Print receipt", "طباعة الإيصال")}</Button></td>}
@@ -517,7 +519,7 @@ function HallRentalDetail({ name }: { name: string }) {
         </CardContent>
       </Card>
       {reviewError && <ErrorNote error={reviewError} />}
-      {review?.enabled && (review.can_collect || review.can_review) && <Card>
+      {review?.enabled && (review.can_collect || review.can_review) && <Card className={officialHallVenue ? "sp-internal" : ""}>
         <CardHeader>
           <CardTitle>{label("Hall transfer review", "مراجعة حوالات القاعة")}</CardTitle>
           <Button variant="outline" disabled={busy} onClick={() => { void loadReview() }}>{label("Refresh", "تحديث")}</Button>
@@ -2942,6 +2944,10 @@ function ReceiptPrint({
       <ErrorNote error={error} />
       {!doc ? (
         <Empty>{translate("Loading…")}</Empty>
+      ) : hallRental && officialHallVenue ? (
+        <SarawatReceipt doc={doc} method={paymentLabel?.(doc.receipt.mode, doc.receipt.reference) ?? translate(doc.receipt.mode)}
+          money={value => hallMoney(value, true)} kind={translate(doc.receipt.kind)}
+          slot={translate(String(doc.event.session || ""))} />
       ) : (
         <article data-hall-print={hallRental ? "receipt" : undefined} className="mx-auto max-w-xl rounded-xl border border-zinc-200 px-8 py-6 text-sm print:border-0">
           <header className="border-b border-zinc-200 pb-3 text-center">

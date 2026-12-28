@@ -2233,6 +2233,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 		acks = [drafted[c["key"]] for c in blockers if c["key"] in drafted] + \
 			na.acknowledgement_rows(fresh, keys, (note or "").strip())
 	elif mode == "scheduled" and blockers:
+		from kamra.sarawat_close import morning_active
+		if morning_active(property, business_date):
+			frappe.throw("ظهرت موانع أثناء الفحص. تم إيقاف الإقفال التلقائي.")
 		from kamra.settings import get_setting
 		if get_setting(property, "na_auto_audit_with_blockers") == na.HOLD_AND_ALERT:
 			out = na.hold_and_alert(property, business_date, blockers)

@@ -100,7 +100,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
       <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
-        <p className="text-sm text-zinc-600">التقارير للقراءة فقط. اكتب «أقفل يوم {info.date}» للمعاينة. التنفيذ يتطلب تأكيد فارس داخل هذه الصفحة.</p>
+        <p className="text-sm text-zinc-600">التقارير للقراءة فقط. اكتب «أقفل يوم {info.date}» للمعاينة. الإقفال اليدوي يتطلب تأكيد فارس. يراجع المدير إقفال يوم أمس الساعة 11 صباحًا بتوقيت اليمن.</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
           {["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
