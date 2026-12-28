@@ -16,6 +16,7 @@ from kamra.business_date import ensure_business_date, get_business_date
 from kamra.business_date import report_range_end as _range_end
 from kamra.settings import get_setting
 from kamra import sarawat_reception as reception
+from kamra import sarawat_current_till as shift_day
 
 CASH_MODES = ("Cash",)
 CARD_MODES = ("Card",)
@@ -157,11 +158,21 @@ def till_state(property: str) -> dict[str, Any]:
 	else:
 		session = None if bypass else _pick_session(
 			_open_session_names(property, frappe.session.user))
+	previous_dates = []
+	if shift_day.enabled(property):
+		older = frappe.get_all("Cashier Session", filters={
+			"property": property, "user": frappe.session.user, "status": "Open",
+			"business_date": ["<", business_date], **reception.scope(property),
+		}, fields=["name", "business_date"], limit_page_length=0)
+		previous_dates = sorted({str(row["business_date"]) for row in older})
+		if any(row["name"] == session for row in older):
+			session = None
 	is_open = bool(session) or bypass or not required
 	return {
 		"property": property,
 		"required": required,
 		"open": is_open,
+		"previous_dates": previous_dates,
 		"session": session,
 		"can_open": can_open,
 		"named_terminal_required": named_required,
@@ -197,6 +208,16 @@ def _require_outlet_session(property: str, outlet: str, session: str | None = No
 
 
 def require_open_session(property: str, outlet: str | None = None,
+                         till_only: bool = False, session: str | None = None) -> str | None:
+	if session and not till_only:
+		shift_day.current(property, session)
+	selected = _resolve_open_session(property, outlet, till_only, session)
+	if selected and not session and not till_only:
+		shift_day.current(property, selected)
+	return selected
+
+
+def _resolve_open_session(property: str, outlet: str | None = None,
                          till_only: bool = False, session: str | None = None) -> str | None:
 	"""Return open session name, or None when agents bypass. Throws otherwise.
 
@@ -358,6 +379,8 @@ def record_cashier_txn(
 			else:
 				raise
 	if not sess:
+		if kind == "Payment" and shift_day.enabled(property):
+			frappe.throw("افتح وردية يوم العمل الحالي قبل التحصيل.")
 		return None
 	bd = get_business_date(property)
 	from kamra.card_network import clean as clean_card
@@ -471,7 +494,7 @@ def _open_session(property: str, opening_float, terminal, cashier_terminal):
 		taken = taken_rows[0] if taken_rows else None
 		if taken:
 			if taken.user == user:
-				return session_as_dict(taken.name)
+				return session_as_dict(shift_day.current(property, taken.name))
 			frappe.throw(f"{term.terminal_name} is already open under {taken.user}. "
 			             "Ask them (or a manager) to close it first.")
 	else:
@@ -484,7 +507,7 @@ def _open_session(property: str, opening_float, terminal, cashier_terminal):
 			   FOR UPDATE""",
 			(property, user), as_dict=True)
 		if existing_rows:
-			return session_as_dict(existing_rows[0].name)
+			return session_as_dict(shift_day.current(property, existing_rows[0].name))
 	cashier = ensure_cashier(property, user)
 	bd = get_business_date(property)
 	opening = float(opening_float) if opening_float not in (None, "") else \

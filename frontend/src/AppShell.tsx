@@ -1,3 +1,4 @@
+import PreviousTillAlert from "./components/PreviousTillAlert"
 import DepartureWatch from "./components/DepartureWatch"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import {
@@ -830,6 +831,7 @@ export default function AppShell() {
           }
         >
           <ErrorBoundary>
+          {officialSite && property && user && can?.["Cashier Session"]?.includes("view_tills") && <PreviousTillAlert key={user+property} property={property} />}
           <Outlet
             context={
               {

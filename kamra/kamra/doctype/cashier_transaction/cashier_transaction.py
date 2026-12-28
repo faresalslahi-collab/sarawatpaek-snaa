@@ -13,6 +13,9 @@ class CashierTransaction(Document):
 
 	def validate(self):
 		self.guard_client_edit()
+		if self.is_new() and self.kind == "Payment":
+			from kamra.sarawat_current_till import current
+			current(self.property, self.session, payment=self)
 
 	def on_trash(self):
 		self.guard_client_edit()

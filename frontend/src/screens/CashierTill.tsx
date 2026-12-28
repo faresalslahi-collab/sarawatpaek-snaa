@@ -200,6 +200,7 @@ export default function CashierTill() {
           } : {}),
           pin,
         })
+        window.dispatchEvent(new Event("kamra-till-changed"))
         setNotes({})
       })
     })

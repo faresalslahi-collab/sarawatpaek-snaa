@@ -20,6 +20,7 @@ export interface TillState {
   opening_terminals?: { name: string; terminal_name: string }[]
   who_can_open: string[]
   business_date: string
+  previous_dates?: string[]
 }
 
 /** Load the caller's till; `refresh` after opening it. */
@@ -90,6 +91,7 @@ export default function TillCard(props: {
         <Wallet className="size-4 text-amber-700" aria-hidden />
         {t("Your till is closed")}
       </h3>
+      {!!till.previous_dates?.length && <p role="alert" dir="rtl">التحصيل ممنوع على الوردية السابقة. طابق العهدة وأقفلها من شاشة الصندوق ثم افتح وردية يوم العمل {till.business_date}.</p>}
       {till.can_open ? (
         <>
           <p className="mt-1 text-amber-900">

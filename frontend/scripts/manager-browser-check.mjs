@@ -46,6 +46,7 @@ try {
      "kamra.sarawat_departures.board":{rows:[],owner:false},
      "kamra.sarawat_daily.alerts":{holds:[],differences:0,pending:0},
      "kamra.api.whoami":{user:"test@example.invalid",roles:owner?["Finance","Hotel Admin"]:["Front Desk","Sarawat Reception Limited"],can:{Property:["app_finance","app_front_desk"],"Sarawat Monitor":owner?["open"]:[],"Cashier Session":["view_tills"]}},
+     "kamra.cashier.my_till":{property:"fixture",business_date:"2026-12-28",previous_dates:owner?[]:["2026-12-27"]},
      "kamra.api.my_properties":[{name:"fixture",property_name:"fixture"}],
      "kamra.api.property_locale":{currency:"YER",enabled_languages:["ar","en"],instant_payment_modes:[],payment_modes:[],outlet_payment_modes:[]},
      "kamra.api.cashier_pin_status":{required:false,has_pin:false},
@@ -96,6 +97,8 @@ try {
     await page.getByText("Sample person").waitFor({timeout:5000})
   }else{
     await page.waitForURL(base+"/kamra/",{timeout:7000}).catch(()=>{})
+    await page.getByText(/التحصيل ممنوع على وردياتك السابقة/).waitFor({timeout:5000})
+    assert.equal(await page.getByRole("link",{name:"مراجعة ورديتي"}).getAttribute("href"),"/kamra/cashier")
     assert(!calls.includes("kamra.sarawat_manager.panel"))
     assert(!(await page.getByRole("region",{name:"الورديات المرحلة"}).count()))
     assert(!(await page.getByLabel("سؤال المدير المالي").count()))

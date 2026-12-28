@@ -2135,7 +2135,8 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		}, pluck="name", limit_page_length=2)
 		if len(tills) != 1:
 			frappe.throw(_("Open exactly one front desk till before recording a linked room payment."))
-		sess = tills[0]
+		from kamra.sarawat_current_till import current
+		sess = current(doc.property, tills[0])
 		if native_individual_stay:
 			cashier = frappe.db.get_value("Cashier Session", sess, "cashier")
 			mapped = (frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("cashiers") or {}

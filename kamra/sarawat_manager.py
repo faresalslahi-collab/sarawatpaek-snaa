@@ -206,6 +206,10 @@ def tick():
     hr = _safe(_staff, today.replace(day=1), today)
     devices = _safe(_devices)
     alerts = _warnings(hr, devices)
+    from kamra.sarawat_current_till import morning_notice
+    notice = morning_notice(now, day)
+    if notice:
+        alerts = [notice, *alerts]
     checks = _safe(_receipt_alerts, day)
     alerts.extend(checks if checks is not None else ["تعذرت مطابقة الإيرادات والمقبوضات مع ERPNext"])
     from kamra.sarawat_shift_guard import outstanding
