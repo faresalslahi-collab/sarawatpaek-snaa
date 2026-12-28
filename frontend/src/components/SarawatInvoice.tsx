@@ -11,7 +11,8 @@ import "./sarawatInvoice.css"
 type Pair = [string, unknown]
 type Item = {name:string; controls?:ReactNode; date?:string; qty:number; rate:number; total:number}
 type Payment = {serial?:string; date:string; mode:string; amount:number; action?:ReactNode}
-type Sheet = {
+type Collection = {collectButton?:ReactNode; collection?:ReactNode}
+type Sheet = Collection & {
   title:string; number:string; date:string; facts:Pair[]; items:Item[]; payments:Payment[]
   total:number; discount:number; paid?:number; balance?:number; words?:string
   movePanel?:ReactNode; notes?:Pair[]; provisional?:boolean; footer?:string|null
@@ -24,7 +25,7 @@ function details(pairs:Pair[]) {
     <div key={i}><dt>{k}</dt><dd><bdi>{digits(v)}</bdi></dd></div>)
 }
 
-export function InvoiceSheet({title,number,date,facts,items,payments,total,discount,paid,balance,words,notes,provisional,footer,movePanel}:Sheet) {
+export function InvoiceSheet({title,number,date,facts,items,payments,total,discount,paid,balance,words,notes,provisional,footer,movePanel,collectButton,collection}:Sheet) {
   const status=provisional?"أولية":balance==null?"":balance<0?"رصيد دائن":balance>0?"مستحق":total>0?"مسدد بالكامل":"لا يوجد رصيد"
   const metrics:[string, number|undefined][]=[["صافي الفاتورة",total],["الخصم",discount],["صافي المدفوع",paid],
     [balance!=null&&balance<0?"لصالح العميل":"المتبقي",balance==null?undefined:Math.abs(balance)]]
@@ -33,7 +34,8 @@ export function InvoiceSheet({title,number,date,facts,items,payments,total,disco
     <div className="sv-head"><h1>{title}</h1><bdi dir="ltr">{digits(number).split("-").map((part,i)=><span key={i}>{i>0&&"-"}<bdi>{part}</bdi></span>)}</bdi><bdi>{digits(date)}</bdi>
       {status && <strong className={balance===0&&!provisional?"sv-clear":""}>{status}</strong>}</div>
     <dl className="sv-facts">{details(facts)}</dl>
-    <div className="sv-metrics">{metrics.map(([k,v])=>v!=null&&<div key={k}>{k}<strong>{amount(v)} <small>ريال</small></strong></div>)}</div>
+    <div className="sv-metrics">{metrics.map(([k,v],i)=>v!=null&&<div key={k}>{k}<strong>{amount(v)} <small>ريال</small></strong>{i===3&&collectButton}</div>)}</div>
+    {collection}
     {!!notes?.length && <dl className="sv-notes">{details(notes)}</dl>}
     <h2>تفاصيل الخدمات <small>بالريال اليمني</small></h2>
     {movePanel}
@@ -49,7 +51,7 @@ export function InvoiceSheet({title,number,date,facts,items,payments,total,disco
   </article>
 }
 
-export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,managing}:{
+export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,managing,collectButton,collection}:Collection & {
   data:InvoiceData;discount:number;before:number;extra:number
   actionsFor?:(id:string)=>ReactNode;movePanel?:ReactNode;managing?:boolean
 }) {
@@ -77,7 +79,7 @@ export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,mana
     number={f.invoice_number||f.name} date={d?.date} words={d?.amount_in_words} footer={d?.invoice_footer}
     facts={[["العميل",who],[unit,room],["الحجز",s?.reservation],["الدخول",(s?.arrival||s?.check_in)?.slice(0,16).replace("T"," ")],
       ["الخروج",(s?.departure||s?.check_out)?.slice(0,16).replace("T"," ")],["الليالي",s?.nights],["الضيوف",s?.pax],["الرقم الضريبي",data.bill_to?.gstin]]}
-    movePanel={movePanel} notes={notes} items={items} payments={payments} total={f.grand_total} paid={f.payments_total} balance={f.balance} discount={discount+extra}/>
+    movePanel={movePanel} collectButton={collectButton} collection={collection} notes={notes} items={items} payments={payments} total={f.grand_total} paid={f.payments_total} balance={f.balance} discount={discount+extra}/>
 }
 
 type OrderView={title:string;source:string;number:string;day:string;amount:number;method:string;

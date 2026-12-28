@@ -13,11 +13,11 @@ try {
   page.on('pageerror',e=>errors.push(e.message))
   const name='TEST-ONLY'
   const message={
-   'kamra.api.whoami':{user:'manager@example.invalid',roles:['System Manager']},
+   'kamra.api.whoami':{user:'manager@example.invalid',roles:open?['Front Desk','Sarawat Reception Limited']:['System Manager']},
    'kamra.api.my_properties':[{name:property}],
    'kamra.api.csrf_token':'test',
    'kamra.api.cashier_pin_status':{required:false},
-   'kamra.cashier.my_till':{required:false,open:true,who_can_open:[]},
+   'kamra.cashier.my_till':{required:true,property,open:false,session:null,previous_dates:['2026-12-27'],business_date:'2026-12-28',who_can_open:[]},
    'kamra.api.linked_records':{folios:[],reservations:[]},
    'kamra.api.allowance_requests':{requests:[],can_decide:false},
    'kamra.api.correct_charged_nights':{nights:[]},
@@ -32,6 +32,14 @@ try {
        payments:[{amount:10500,posting_date:'2026-12-27',mode:'Cash',serial_no:'202600011',reference:'TESTREF'}],
        grand_total:10500,charges_total:10500,tax_total:0,payments_total:10500,balance:0}
    }
+  }
+  const invoice=message['kamra.api.folio_invoice']
+  const till=message['kamra.cashier.my_till']
+  if(open){
+   invoice.departureEstimate={gross:10500,paid:10000,due:500,credit:0}
+   invoice.folio.payments[0].amount=10000
+   invoice.folio.payments_total=10000
+   invoice.folio.balance=500
   }
   await page.route('**/*',async r=>{
    const url=new URL(r.request().url()),p=url.pathname
@@ -49,6 +57,53 @@ try {
    await page.goto(origin+'/kamra/billing/'+name)
    const sheet=page.locator('.sv-sheet'),more=page.locator('.sv-bar button').last()
    await sheet.waitFor()
+   if(open){
+    const collect=sheet.getByRole('button',{name:'تحصيل',exact:true})
+    const alert=page.getByText(/طابق العهدة وأقفل ورديتك السابقة/)
+    await alert.waitFor()
+    assert.equal(await alert.count(),1)
+    assert(await collect.isDisabled())
+    assert.equal(await page.getByText('طلب خصم الإقامة',{exact:true}).isVisible(),false)
+    assert.equal(await page.locator('.sv-estimate,.sv-collection').count(),0)
+    const refresh=()=>page.evaluate(()=>window.dispatchEvent(new Event('kamra-till-changed')))
+    till.previous_dates=[]
+    await refresh()
+    await page.getByText(/افتح وردية الاستقبال ليوم العمل/).waitFor()
+    assert(await collect.isDisabled())
+    till.open=true
+    till.session='desk-current'
+    await refresh()
+    await collect.click()
+    const record=sheet.getByRole('button',{name:'تسجيل الدفعة',exact:true})
+    assert(await record.isEnabled())
+    for(const width of [360,1280]){
+      await page.setViewportSize({width,height:850})
+      assert(await sheet.evaluate(n=>n.scrollWidth<=n.clientWidth))
+    }
+    await page.emulateMedia({media:'print'})
+    assert.doesNotMatch(await page.locator('body').innerText(),/تسجيل الدفعة|إخفاء التحصيل/)
+    await page.emulateMedia({media:'screen'})
+    // Change the business date after opening the form, before the final preflight.
+    till.open=false
+    till.session=null
+    till.previous_dates=['2026-12-28']
+    till.business_date='2026-12-29'
+    await record.click()
+    await alert.waitFor()
+    assert(await collect.isDisabled())
+    assert.equal(await record.count(),0)
+    message['kamra.cashier.my_till']={}
+    await refresh()
+    await page.getByText(/تعذّر التحقق من الوردية/).waitFor()
+    assert(await collect.isDisabled())
+    message['kamra.cashier.my_till']=till
+    await refresh()
+    await alert.waitFor()
+    invoice.departureEstimate.due=750
+    await page.reload()
+    await sheet.locator('.sv-estimate').waitFor()
+    assert.match(await sheet.locator('.sv-estimate').innerText(),/750/)
+   }
    for(const expanded of [false,true,false]){
     if((await more.getAttribute('aria-expanded'))!==String(expanded))await more.click()
     assert.equal(await sheet.count(),1)
@@ -58,6 +113,7 @@ try {
     if(expanded){
      assert.equal(await sheet.locator('.sv-actions button').count(),open?3:0)
      if(open){
+      await page.getByText('طلب خصم الإقامة',{exact:true}).waitFor()
       await sheet.getByRole('checkbox').first().check()
       await sheet.locator('input:not([type=checkbox])').first().waitFor()
      }
@@ -68,7 +124,7 @@ try {
     }
    }
    assert.deepEqual(errors,[])
-   assert.deepEqual(methods.filter(m=>/void_folio|move_folio|split_folio|post_allowance|record_folio|post_payment|close_folio/.test(m)),[])
+   assert.deepEqual(methods.filter(m=>/void_folio|move_folio|split_folio|post_allowance|record_folio|post_payment|add_folio_payment|live_room_transfer|close_folio/.test(m)),[])
    console.log(open?'Open OK':'Closed OK')
   }catch(e){console.error(errors,(await page.locator('body').innerText()).slice(-300));throw e}
   await page.close()

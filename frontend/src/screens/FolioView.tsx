@@ -1,3 +1,4 @@
+import { useCollectionTill } from "../lib/useCollectionTill"
 import { FolioSheet } from "../components/SarawatInvoice"
 import { SlipButton, receiptMoney } from "../components/SarawatPaymentSlip"
 import { officialSite, walletNames } from "../lib/officialWallets"
@@ -477,6 +478,14 @@ export default function FolioView() {
     })
   }
 
+  const [collecting,setCollecting] = useState("")
+  const guarded = officialSite && data?.folio.status === "Open"
+  const gate = useCollectionTill(data?.folio.property || "", guarded ? data.folio.name : "")
+  const blocked = guarded && !!gate.reason
+  const sessionKey = gate.till?.session && !blocked
+    ? JSON.stringify([name,gate.till.session,gate.till.business_date]) : ""
+  useEffect(() => { setCollecting("") }, [sessionKey])
+
   if (!data)
     return <p className="py-10 text-center text-sm text-zinc-400">{t("Loading…")}</p>
 
@@ -534,7 +543,7 @@ export default function FolioView() {
   // accounting tools available to users who also hold an elevated role.
   const walletReview = officialSite && data.independent_finance && !!payment.provider && payment.mode === "Bank Transfer"
   const reviewKey = JSON.stringify([folio.name, payment.reference.trim().toUpperCase()])
-  const simple = !!data.departureEstimate && !expanded
+  const simple = !branded && !!data.departureEstimate && !expanded
   const compactReceptionFolio = sarawatFolioPresentation && folio.folio_type === "Guest"
     && roles.includes("Front Desk") && !isAdministrator
     && !roles.some((role) => ["Finance", "Hotel Admin", "System Manager", "Administrator", "Revenue Manager"].includes(role))
@@ -873,36 +882,442 @@ export default function FolioView() {
   const managing = toolsFor === folio.name
   const chargeById = new Map(folio.charges.map(c => [c.name, c]))
 
+  const extraCharges = open && (
+    <Card className={simple?"hidden":""}>
+      <CardHeader>
+        <CardTitle>{t("Post a charge")}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-end gap-2">
+        <select
+          className={inputCls}
+          value={charge.charge_type}
+          onChange={(e) =>
+            setCharge({ ...charge, charge_type: e.target.value })
+          }
+        >
+          {CHARGE_TYPES.filter((ct) => !data.booking_discount_only || ct !== "Discount").map((ct) => (
+            <option key={ct} value={ct}>{t(ct)}</option>
+          ))}
+        </select>
+        <input
+          className={`${inputCls} flex-1`}
+          placeholder={t("Description")}
+          value={charge.description}
+          onChange={(e) =>
+            setCharge({ ...charge, description: e.target.value })
+          }
+        />
+        <input
+          className={`${inputCls} w-24`}
+          type="number"
+          placeholder={translate(`${cur()}`)}
+          value={charge.amount}
+          onChange={(e) => setCharge({ ...charge, amount: e.target.value })}
+        />
+        {noTax ? null : fixedRate !== null ? (
+          /* the server taxes food & beverage at the pack's F&B rate
+             whatever is picked (_resolve_charge_gst) - show that rate
+             rather than offer a choice that would be ignored */
+          <span
+            className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-sm text-zinc-600"
+            title={t("Food & beverage is taxed at the property's F&B rate.")}
+          >
+            {t("{tax} {rate}%", { tax: taxLabel(), rate: fixedRate })}
+            <span className="ml-1 text-xs text-zinc-400">{t("(F&B rate)")}</span>
+          </span>
+        ) : (
+          <select
+            className={inputCls}
+            aria-label={t("{tax} rate", { tax: taxLabel() })}
+            value={shownRate}
+            onChange={(e) =>
+              setCharge({ ...charge, gst_rate: e.target.value })
+            }
+          >
+            {shownRate === "" && (
+              <option value="" disabled>{t("Pick {tax} rate", { tax: taxLabel() })}</option>
+            )}
+            {rates.map((n) => String(n)).map((r) => (
+              <option key={r} value={r}>
+                {t("{tax} {rate}%", { tax: taxLabel(), rate: r })}
+              </option>
+            ))}
+          </select>
+        )}
+        {!data.independent_finance && sellsAlcohol() && (
+        <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+          <input
+            type="checkbox"
+            className="size-4 accent-brand-600"
+            checked={charge.is_alcohol}
+            onChange={(e) =>
+              setCharge({ ...charge, is_alcohol: e.target.checked })
+            }
+          />
+          {t("Alcohol")}
+        </label>)}
+        {data.levy && charge.charge_type !== "Stolen / Damaged Items" && (
+        <label className="flex items-center gap-1.5 text-sm text-zinc-600">
+          <input
+            type="checkbox"
+            className="size-4 accent-brand-600"
+            checked={charge.levy}
+            onChange={(e) =>
+              setCharge({ ...charge, levy: e.target.checked })
+            }
+          />
+          {t("Add {levy}", { levy: data.levy })}
+        </label>)}
+        <Button
+          disabled={busy || !charge.amount || (fixedRate === null && shownRate === "")}
+          onClick={() =>
+            act(() =>
+              call("kamra.api.add_folio_charge", {
+                folio: folio.name,
+                ...charge,
+                amount: Number(charge.amount),
+                // a food rate that is not in the list is the server's to set
+                gst_rate: noTax ? 0 : fixedRate !== null && rates.includes(fixedRate)
+                  ? fixedRate
+                  : Number(shownRate || (rates[0] ?? 0)),
+                is_alcohol: !data.independent_finance && charge.is_alcohol ? 1 : 0,
+                levy: charge.levy ? 1 : 0,
+              }),
+            )
+          }
+        >
+          {t("Post")}
+        </Button>
+        {!data.booking_discount_only && <FolioDiscount folio={folio.name} adjustCodes={adjustCodes} act={act}
+          onPosted={(pending) => {
+            setAllowanceNote(pending
+              ? t("Sent to a manager. It goes on the bill once approved.")
+              : null)
+            setAllowanceKey((k) => k + 1)
+          }} />}
+        <div hidden={officialSite && compactReceptionFolio} className="mt-1 w-full border-t border-zinc-100 pt-3">
+          <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
+            {t(data.booking_discount_only ? "Request a billing adjustment" : "Pass an allowance")}
+            <span className="ml-1.5 normal-case tracking-normal">
+              {t(data.booking_discount_only ? "A manager reviews the reason and amount." : "- write off part of the bill, with a reason")}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <input
+              className={`${inputCls} w-24`}
+              type="number"
+              placeholder={translate(`${cur()}`)}
+              value={allowance.amount}
+              onChange={(e) =>
+                setAllowance({ ...allowance, amount: e.target.value })
+              }
+            />
+            {!noTax && (
+            <select
+              className={inputCls}
+              value={allowance.gst_rate}
+              onChange={(e) =>
+                setAllowance({ ...allowance, gst_rate: e.target.value })
+              }
+            >
+              {rates.map((n) => String(n)).map((r) => (
+                <option key={r} value={r}>
+                  {t("{tax} {rate}%", { tax: taxLabel(), rate: r })}
+                </option>
+              ))}
+            </select>
+            )}
+            {adjustCodes.length > 0 && (
+              <select
+                className={inputCls}
+                aria-label={t("Allowance reason")}
+                value={allowance.reason_code}
+                onChange={(e) => setAllowance({ ...allowance, reason_code: e.target.value })}
+              >
+                <option value="">{t("Reason…")}</option>
+                {adjustCodes.map((c) => (
+                  <option key={c.name} value={c.name}>{translate(c.description)}</option>
+                ))}
+              </select>
+            )}
+            <input
+              className={`${inputCls} min-w-40 flex-1`}
+              placeholder={allowance.reason_code ? t("Details (optional)") : t("Reason (required)")}
+              value={allowance.reason}
+              onChange={(e) =>
+                setAllowance({ ...allowance, reason: e.target.value })
+              }
+            />
+            {allowancePin !== null && (
+              <input
+                className={`${inputCls} w-24`}
+                type="password" inputMode="numeric" autoComplete="off" autoFocus
+                value={allowancePin}
+                onChange={(e) => setAllowancePin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                placeholder={t("Your PIN")} aria-label={t("Your PIN")}
+              />
+            )}
+            <Button
+              variant="outline"
+              disabled={busy || !allowance.amount || !(allowance.reason.trim() || allowance.reason_code)
+                || allowancePin === ""}
+              onClick={() =>
+                act(async () => {
+                  const r = await call<{ pending?: boolean }>("kamra.api.post_allowance", withPin({
+                    folio: folio.name,
+                    amount: Number(allowance.amount),
+                    reason: allowance.reason.trim(),
+                    gst_rate: Number(allowance.gst_rate),
+                    reason_code: allowance.reason_code || undefined,
+                    pin: allowancePin || undefined,
+                  })).catch((e) => {
+                    // A cached "unlocked" banner can outlast the server session.
+                    // The server rejects missing PIN before posting; ask for it
+                    // in this form, then let the user explicitly submit again.
+                    if (/\b(?:SUPERVISOR_)?PIN_REQUIRED:/.test(serverError(e))) {
+                      setAllowancePin("")
+                      return null
+                    }
+                    throw e
+                  })
+                  if (!r) return
+                  setAllowancePin(null)
+                  setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+                  setAllowanceNote(r?.pending
+                    ? t("Sent to a manager. It goes on the bill once approved.")
+                    : null)
+                  setAllowanceKey((k) => k + 1)
+                })
+              }
+            >
+              {t(data.booking_discount_only ? "Send for approval" : "Allow")}
+            </Button>
+          </div>
+          {allowancePin !== null && (
+            <p className="mt-2 text-xs text-zinc-600">{t("Enter your PIN to continue.")}</p>
+          )}
+          {allowanceNote && <p className="mt-2 text-xs text-amber-700">{allowanceNote}</p>}
+          <div className="mt-2">
+            <AllowanceRequests property={folio.property ?? getCurrentProperty()} folio={folio.name}
+              refreshKey={allowanceKey} onChanged={load} />
+          </div>
+        </div>
+        {toCorrect.length > 0 && folio.status !== "Closed" && (
+          <div className="mt-1 w-full border-t border-zinc-100 pt-3">
+            <div className="mb-1 text-xs font-medium uppercase tracking-wider text-zinc-400">
+              {t("Correct charged nights")}
+            </div>
+            <p className="mb-2 text-xs text-zinc-500">
+              {t("Each night is reversed and posted again at the current rate, dated today.")}
+            </p>
+            <ul className="mb-2 space-y-0.5 text-xs text-zinc-600">
+              {toCorrect.map((n) => (
+                <li key={n.date}>
+                  {t("Night of {date}: {from} to {to}", {
+                    date: n.date, from: inr(n.charged), to: inr(n.new),
+                  })}
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-end gap-2">
+              <input
+                className={`${inputCls} min-w-40 flex-1`}
+                placeholder={t("Reason (required)")}
+                value={correction.reason}
+                onChange={(e) => setCorrection({ ...correction, reason: e.target.value })}
+              />
+              <input
+                className={`${inputCls} w-28`}
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder={t("Your PIN")}
+                value={correction.pin}
+                onChange={(e) => setCorrection({ ...correction, pin: e.target.value })}
+              />
+              <Button
+                variant="outline"
+                disabled={busy || !correction.reason.trim() || !correction.pin.trim()}
+                onClick={() =>
+                  act(async () => {
+                    await call("kamra.api.correct_charged_nights", {
+                      reservation: stay.reservation,
+                      reason: correction.reason.trim(),
+                      pin: correction.pin.trim(),
+                    })
+                    setCorrection({ reason: "", pin: "" })
+                  })
+                }
+              >
+                {t("Correct")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+  const paymentFields = (
+    <fieldset disabled={blocked || busy} className="flex min-w-0 flex-wrap items-end gap-2">
+      <select
+        className={inputCls}
+        value={payment.kind}
+        title={data.security_collection_disabled ? "اختر دفعة على الفاتورة أو عربونًا" : t("What this money is: against the bill, an advance, or a refundable deposit")}
+        onChange={(e) => setPayment({ ...payment, kind: e.target.value })}
+      >
+        {["Payment", "Advance", ...(fxRate || data?.security_collection_disabled ? [] : ["Security Deposit"])].map((k) => (
+          <option key={k} value={k}>{t(k)}</option>
+        ))}
+      </select>
+      <select
+        className={inputCls}
+        value={data.independent_finance ? payment.provider || "Cash" : payment.mode}
+        onChange={(e) => {
+          const choice = e.target.value
+          setPayment({ ...payment, mode: data.independent_finance && choice !== "Cash" ? "Bank Transfer" : choice,
+            provider: data.independent_finance && choice !== "Cash" ? choice : "", reference: "" })
+        }}
+      >
+        {data.independent_finance ? <>
+          <option value="Cash">نقدًا</option>
+          {[["KURAIMI", "الكريمي"], ["ONE_CASH", "ون كاش"], ["JIB", "جيب"]].map(([key, label]) =>
+            <option key={key} value={key} disabled={!data.independent_transfer_providers?.includes(key)}>{label}{!data.independent_transfer_providers?.includes(key) ? " — غير مفعل" : ""}</option>)}
+        </> : payModes.map((m) => (
+          <option key={m} value={m}>{t(m)}</option>
+        ))}
+      </select>
+      {isCard(payment.mode) && (
+        <div className="basis-full">
+          <CardNetworkPicker network={payment.network} last4={payment.last4} onChange={(patch) => setPayment({ ...payment, ...patch })} />
+        </div>
+      )}
+      {!data.independent_finance && fxRates.length > 0 && (
+        <select
+          className={inputCls}
+          value={payment.currency}
+          title={t("Currency the guest pays in")}
+          onChange={(e) => {
+            const currency = e.target.value
+            // foreign money is notes or a wire; a card terminal charges home currency
+            const mode = currency && !["Cash", "Bank Transfer"].includes(payment.mode) ? "Cash" : payment.mode
+            setPayment({ ...payment, currency, mode, amount: "",
+              kind: currency && payment.kind === "Security Deposit" ? "Payment" : payment.kind })
+          }}
+        >
+          <option value="">{locale().currency}</option>
+          {fxRates.map((r) => <option key={r.currency}>{r.currency}</option>)}
+        </select>
+      )}
+      <input
+        className={`${inputCls} w-28`}
+        type="number"
+        min="0"
+        step="any"
+        placeholder={fxRate ? payment.currency : translate(`${cur()}`)}
+        value={payment.amount}
+        onChange={(e) =>
+          setPayment({ ...payment, amount: e.target.value })
+        }
+      />
+      <input
+        className={`${inputCls} flex-1`}
+        placeholder={walletReview ? "رقم العملية كما يظهر في المحفظة" : payment.provider ? "مرجع التحويل المعتمد (إلزامي)" : t("Reference (optional)")}
+        value={payment.reference}
+        onChange={(e) =>
+          setPayment({ ...payment, reference: e.target.value })
+        }
+      />
+      {walletReview ? <div dir="rtl" className="w-full" role="status">
+        {requested === reviewKey ? <p>أُرسل طلب المطابقة فقط. تابع الاعتماد من جرس الحوالات ولا تكرر التحصيل.</p>
+          : checkRef.state === "clear" ? <p>اعتماد موجود. تابع السداد المعتمد من جرس الحوالات.</p>
+          : checkRef.state !== "approval_required" ? checkRef.feedback
+          : payment.kind !== "Payment" || payment.currency || !stay.reservation || folio.folio_type !== "Guest"
+            ? <p>اختر سداد فاتورة حساب النزيل بالريال اليمني.</p>
+            : <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" disabled={blocked || busy || !validReceiptAmount || !Number.isSafeInteger(receivedAmount)
+                || !data.independent_transfer_providers?.includes(payment.provider)
+                || (data.departureEstimate?.due != null && receivedAmount > data.departureEstimate.due)}
+                onClick={() => act(async () => {
+                  await gate.verify()
+                  const reply = await frappeFetch<{message:{status:string}}>("/api/method/kamra_erpnext_integration.live_room_transfer.request", {
+                    method: "POST", body: JSON.stringify({reservation: stay.reservation, payment_kind:"Payment",
+                      provider:payment.provider, reference:payment.reference.trim(), amount:receivedAmount})
+                  })
+                  if (reply.message?.status !== "Pending") throw new Error("راجع حالة الحوالة قبل أي إجراء آخر.")
+                  setRequested(reviewKey)
+                })}>إرسال للاعتماد</Button>
+              <span className="text-sm">{walletNames[payment.provider]} · طلب مطابقة فقط دون تحصيل أو قيد.</span>
+              {data.departureEstimate?.due != null && receivedAmount > data.departureEstimate.due &&
+                <span>المبلغ يتجاوز المتبقي المتوقع.</span>}
+            </div>}
+      </div> : checkRef.feedback}
+      {fxRate && Number(payment.amount) > 0 && (
+        <span className="text-xs text-zinc-500">
+          {t("About {cur}{amount} at {rate}", {
+            cur: cur(), amount: inr(Number(payment.amount) * fxRate), rate: fxRate,
+          })}
+        </span>
+      )}
+      {!walletReview && <Button
+        disabled={blocked || busy || checkRef.blocked || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
+          || (data.independent_finance && (payment.mode !== "Cash" && !payment.provider || !!payment.provider && (!data.independent_transfer_providers?.includes(payment.provider) || !payment.reference.trim())))}
+        onClick={() =>
+          act(async () => {
+            await gate.verify()
+            await call("kamra.api.add_folio_payment", withPin({
+              folio: folio.name,
+              mode: payment.mode,
+              kind: payment.kind,
+              amount: Number(payment.amount),
+              reference: payment.reference || undefined,
+              transfer_provider: payment.provider || undefined,
+              currency: payment.currency || undefined,
+              ...cardArgs(payment.mode, payment.network, payment.last4),
+              idempotency_key: paymentKey,
+            }))
+            // the card details belong to that payment: the next one starts blank
+            setPayment((p) => ({ ...p, network: "", last4: "", reference: "" }))
+            setPaymentKey(newIdempotencyKey())
+            setCollecting("")
+          })
+        }
+      >
+        {branded ? "تسجيل الدفعة" : t("Record")}
+      </Button>}
+    </fieldset>
+  )
+  const paymentVisible = !!sessionKey && collecting === sessionKey
+  const estimate = data.departureEstimate
+  const delta = estimate && [
+    ["الإجمالي المتوقع",estimate.gross,folio.grand_total],
+    ["صافي المقبوض",estimate.paid,folio.payments_total],
+    ["المتبقي المتوقع",estimate.due,Math.max(0,folio.balance)],
+    ["رصيد دائن",estimate.credit,Math.max(0,-folio.balance)],
+  ].filter(([,value,posted]) => value!=null && value!==posted)
+  const collection = branded && open ? <>
+    {estimate && (estimate.due==null || !!delta?.length || !folio.charges.length) &&
+      <div className="sv-estimate print:hidden">
+        {estimate.due==null ? "تعذّر تقدير المتبقي حتى المغادرة. راجع الرسوم قبل التحصيل." :
+          !!delta?.length && <div>تقدير حتى المغادرة، لا يُضاف إلى الفاتورة · {delta.map(([label,v])=>
+            <span key={label}>{label} <bdi>{receiptMoney(Number(v))}</bdi> </span>)}</div>}
+        {!folio.charges.length && <div>لم يُسجّل رسم الإقامة بعد. لا يعني ذلك سداد الإقامة.</div>}
+      </div>}
+    {paymentVisible && <section className="sv-collection print:hidden" aria-label="تسجيل دفعة">
+      <div className="flex items-center justify-between mb-2">
+        <strong>تسجيل دفعة</strong>
+        <button type="button" onClick={()=>setCollecting("")}>إلغاء</button>
+      </div>
+      {paymentFields}
+    </section>}
+  </> : null
   return (
     <div>
-      {officialSite && compactReceptionFolio && open && stay?.reservation && (
-        <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
-          <h2 className="font-semibold">طلب خصم الإقامة</h2>
-          <p className="my-2 text-sm">يراجع المالك الطلب. لا تغيّر المبلغ المقبوض ولا تسجّل الفرق كدفعة.</p>
-          <div className="flex flex-wrap gap-2">
-            <input className={inputCls} type="number" min="1" placeholder="مبلغ الخصم بالريال" value={allowance.amount}
-              onChange={e=>setAllowance({...allowance,amount:e.target.value})}/>
-            <input className={inputCls} placeholder="سبب الخصم" maxLength={180} value={allowance.reason}
-              onChange={e=>setAllowance({...allowance,reason:e.target.value})}/>
-            <Button disabled={busy || !(Number(allowance.amount)>0) || !allowance.reason.trim() || !!pendingAllowance}
-              onClick={()=>act(async()=>{
-                setAllowanceNote(null)
-                const result=await call<{pending:boolean;request:string}>("kamra.api.post_allowance",withPin({
-                  folio:folio.name,amount:Number(allowance.amount),reason:allowance.reason.trim(),gst_rate:0
-                }))
-                if(result.pending && result.request){
-                  setPendingAllowance(Number(allowance.amount))
-                  setAllowanceNote("بانتظار اعتماد المالك · رقم الطلب "+result.request)
-                  setAllowance({amount:"",reason:"",gst_rate:"0",reason_code:""})
-                  setAllowanceKey(k=>k+1)
-                }
-              })}>إرسال للاعتماد</Button>
-          </div>
-          {allowanceNote && <p role="status" className="mt-2 text-sm text-brand-800">{allowanceNote}</p>}
-          {!!pendingAllowance && <p>خصم معلّق {inr(pendingAllowance)} ريال</p>}
-        </section>
-      )}
-      {data.departureEstimate && <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
+      {blocked && <div role="alert" dir="rtl" className="mx-auto mb-3 max-w-[1020px] rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 print:hidden">
+        {gate.reason}{" "}
+        {gate.till===null ? <button className="underline" type="button" onClick={()=>void gate.check()}>إعادة التحقق</button>
+          : gate.till && <Link className="font-bold underline" to="/cashier">مراجعة ورديتي</Link>}
+      </div>}
+      {!branded && data.departureEstimate && <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
         <h2 className="font-semibold">حساب الإقامة · {stay.room?.split("-").pop()} · {stay.reservation}</h2>
         <p className="my-2 text-xs">تقدير حتى المغادرة بعد الخصم، يشمل الخدمات. لا يُضاف إلى الفاتورة مرة أخرى.</p>
         {data.departureEstimate.due==null ? <p>تعذّر حساب المتبقي. راجع تفاصيل الحساب قبل التحصيل.</p> :
@@ -1237,7 +1652,37 @@ export default function FolioView() {
             refreshKey={allowanceKey} onChanged={load} status="" />
         </section>
       )}
-
+      {officialSite && compactReceptionFolio && open && stay?.reservation && (
+        <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
+          <h2 className="font-semibold">طلب خصم الإقامة</h2>
+          <p className="my-2 text-sm">يراجع المالك الطلب. لا تغيّر المبلغ المقبوض ولا تسجّل الفرق كدفعة.</p>
+          <div className="flex flex-wrap gap-2">
+            <input className={inputCls} type="number" min="1" placeholder="مبلغ الخصم بالريال" value={allowance.amount}
+              onChange={e=>setAllowance({...allowance,amount:e.target.value})}/>
+            <input className={inputCls} placeholder="سبب الخصم" maxLength={180} value={allowance.reason}
+              onChange={e=>setAllowance({...allowance,reason:e.target.value})}/>
+            <Button disabled={busy || !(Number(allowance.amount)>0) || !allowance.reason.trim() || !!pendingAllowance}
+              onClick={()=>act(async()=>{
+                setAllowanceNote(null)
+                const result=await call<{pending:boolean;request:string}>("kamra.api.post_allowance",withPin({
+                  folio:folio.name,amount:Number(allowance.amount),reason:allowance.reason.trim(),gst_rate:0
+                }))
+                if(result.pending && result.request){
+                  setPendingAllowance(Number(allowance.amount))
+                  setAllowanceNote("بانتظار اعتماد المالك · رقم الطلب "+result.request)
+                  setAllowance({amount:"",reason:"",gst_rate:"0",reason_code:""})
+                  setAllowanceKey(k=>k+1)
+                }
+              })}>إرسال للاعتماد</Button>
+          </div>
+          {allowanceNote && <p role="status" className="mt-2 text-sm text-brand-800">{allowanceNote}</p>}
+        </section>
+      )}
+      {branded && open && managing && (
+        <div dir="rtl" className="mb-3">
+          {extraCharges}
+        </div>
+      )}
         {branded && managing && (
           <div dir="rtl" className="grid gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-4">
@@ -1285,7 +1730,7 @@ export default function FolioView() {
         </div>
       )}
 
-      {stay.reservation && (
+      {stay.reservation && (!branded || managing) && (
         <div className="mb-4 print:hidden">
           <LinkedRecords doctype="Reservation" name={stay.reservation} />
         </div>
@@ -1382,7 +1827,13 @@ export default function FolioView() {
 
       {branded ? (
         <FolioSheet data={data} discount={receptionDiscount} before={roomAfterDiscount+receptionDiscount}
-          extra={postedDiscount} managing={managing} movePanel={managing && open && movePanel}
+          extra={postedDiscount} managing={managing}
+          collection={collection}
+          collectButton={open && <button type="button" className="sv-collect print:hidden"
+            disabled={blocked || busy} aria-expanded={paymentVisible}
+            onClick={()=>setCollecting(paymentVisible?"":sessionKey)}>
+            {paymentVisible?"إخفاء التحصيل":"تحصيل"}
+          </button>} movePanel={managing && open && movePanel}
           actionsFor={(id) => {
             const row = chargeById.get(id)
             if (!row) return null
@@ -1824,410 +2275,12 @@ export default function FolioView() {
       </Card>
       )}
 
-      {open && (
+      {!branded && open && (
         <div className="mt-4 grid gap-4 md:grid-cols-2 print:hidden">
-          <Card className={simple?"hidden":""}>
-            <CardHeader>
-              <CardTitle>{t("Post a charge")}</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-end gap-2">
-              <select
-                className={inputCls}
-                value={charge.charge_type}
-                onChange={(e) =>
-                  setCharge({ ...charge, charge_type: e.target.value })
-                }
-              >
-                {CHARGE_TYPES.filter((ct) => !data.booking_discount_only || ct !== "Discount").map((ct) => (
-                  <option key={ct} value={ct}>{t(ct)}</option>
-                ))}
-              </select>
-              <input
-                className={`${inputCls} flex-1`}
-                placeholder={t("Description")}
-                value={charge.description}
-                onChange={(e) =>
-                  setCharge({ ...charge, description: e.target.value })
-                }
-              />
-              <input
-                className={`${inputCls} w-24`}
-                type="number"
-                placeholder={translate(`${cur()}`)}
-                value={charge.amount}
-                onChange={(e) => setCharge({ ...charge, amount: e.target.value })}
-              />
-              {noTax ? null : fixedRate !== null ? (
-                /* the server taxes food & beverage at the pack's F&B rate
-                   whatever is picked (_resolve_charge_gst) - show that rate
-                   rather than offer a choice that would be ignored */
-                <span
-                  className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-sm text-zinc-600"
-                  title={t("Food & beverage is taxed at the property's F&B rate.")}
-                >
-                  {t("{tax} {rate}%", { tax: taxLabel(), rate: fixedRate })}
-                  <span className="ml-1 text-xs text-zinc-400">{t("(F&B rate)")}</span>
-                </span>
-              ) : (
-                <select
-                  className={inputCls}
-                  aria-label={t("{tax} rate", { tax: taxLabel() })}
-                  value={shownRate}
-                  onChange={(e) =>
-                    setCharge({ ...charge, gst_rate: e.target.value })
-                  }
-                >
-                  {shownRate === "" && (
-                    <option value="" disabled>{t("Pick {tax} rate", { tax: taxLabel() })}</option>
-                  )}
-                  {rates.map((n) => String(n)).map((r) => (
-                    <option key={r} value={r}>
-                      {t("{tax} {rate}%", { tax: taxLabel(), rate: r })}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {!data.independent_finance && sellsAlcohol() && (
-              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-brand-600"
-                  checked={charge.is_alcohol}
-                  onChange={(e) =>
-                    setCharge({ ...charge, is_alcohol: e.target.checked })
-                  }
-                />
-                {t("Alcohol")}
-              </label>)}
-              {data.levy && charge.charge_type !== "Stolen / Damaged Items" && (
-              <label className="flex items-center gap-1.5 text-sm text-zinc-600">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-brand-600"
-                  checked={charge.levy}
-                  onChange={(e) =>
-                    setCharge({ ...charge, levy: e.target.checked })
-                  }
-                />
-                {t("Add {levy}", { levy: data.levy })}
-              </label>)}
-              <Button
-                disabled={busy || !charge.amount || (fixedRate === null && shownRate === "")}
-                onClick={() =>
-                  act(() =>
-                    call("kamra.api.add_folio_charge", {
-                      folio: folio.name,
-                      ...charge,
-                      amount: Number(charge.amount),
-                      // a food rate that is not in the list is the server's to set
-                      gst_rate: noTax ? 0 : fixedRate !== null && rates.includes(fixedRate)
-                        ? fixedRate
-                        : Number(shownRate || (rates[0] ?? 0)),
-                      is_alcohol: !data.independent_finance && charge.is_alcohol ? 1 : 0,
-                      levy: charge.levy ? 1 : 0,
-                    }),
-                  )
-                }
-              >
-                {t("Post")}
-              </Button>
-              {!data.booking_discount_only && <FolioDiscount folio={folio.name} adjustCodes={adjustCodes} act={act}
-                onPosted={(pending) => {
-                  setAllowanceNote(pending
-                    ? t("Sent to a manager. It goes on the bill once approved.")
-                    : null)
-                  setAllowanceKey((k) => k + 1)
-                }} />}
-              <div hidden={officialSite && compactReceptionFolio} className="mt-1 w-full border-t border-zinc-100 pt-3">
-                <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                  {t(data.booking_discount_only ? "Request a billing adjustment" : "Pass an allowance")}
-                  <span className="ml-1.5 normal-case tracking-normal">
-                    {t(data.booking_discount_only ? "A manager reviews the reason and amount." : "- write off part of the bill, with a reason")}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <input
-                    className={`${inputCls} w-24`}
-                    type="number"
-                    placeholder={translate(`${cur()}`)}
-                    value={allowance.amount}
-                    onChange={(e) =>
-                      setAllowance({ ...allowance, amount: e.target.value })
-                    }
-                  />
-                  {!noTax && (
-                  <select
-                    className={inputCls}
-                    value={allowance.gst_rate}
-                    onChange={(e) =>
-                      setAllowance({ ...allowance, gst_rate: e.target.value })
-                    }
-                  >
-                    {rates.map((n) => String(n)).map((r) => (
-                      <option key={r} value={r}>
-                        {t("{tax} {rate}%", { tax: taxLabel(), rate: r })}
-                      </option>
-                    ))}
-                  </select>
-                  )}
-                  {adjustCodes.length > 0 && (
-                    <select
-                      className={inputCls}
-                      aria-label={t("Allowance reason")}
-                      value={allowance.reason_code}
-                      onChange={(e) => setAllowance({ ...allowance, reason_code: e.target.value })}
-                    >
-                      <option value="">{t("Reason…")}</option>
-                      {adjustCodes.map((c) => (
-                        <option key={c.name} value={c.name}>{translate(c.description)}</option>
-                      ))}
-                    </select>
-                  )}
-                  <input
-                    className={`${inputCls} min-w-40 flex-1`}
-                    placeholder={allowance.reason_code ? t("Details (optional)") : t("Reason (required)")}
-                    value={allowance.reason}
-                    onChange={(e) =>
-                      setAllowance({ ...allowance, reason: e.target.value })
-                    }
-                  />
-                  {allowancePin !== null && (
-                    <input
-                      className={`${inputCls} w-24`}
-                      type="password" inputMode="numeric" autoComplete="off" autoFocus
-                      value={allowancePin}
-                      onChange={(e) => setAllowancePin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-                      placeholder={t("Your PIN")} aria-label={t("Your PIN")}
-                    />
-                  )}
-                  <Button
-                    variant="outline"
-                    disabled={busy || !allowance.amount || !(allowance.reason.trim() || allowance.reason_code)
-                      || allowancePin === ""}
-                    onClick={() =>
-                      act(async () => {
-                        const r = await call<{ pending?: boolean }>("kamra.api.post_allowance", withPin({
-                          folio: folio.name,
-                          amount: Number(allowance.amount),
-                          reason: allowance.reason.trim(),
-                          gst_rate: Number(allowance.gst_rate),
-                          reason_code: allowance.reason_code || undefined,
-                          pin: allowancePin || undefined,
-                        })).catch((e) => {
-                          // A cached "unlocked" banner can outlast the server session.
-                          // The server rejects missing PIN before posting; ask for it
-                          // in this form, then let the user explicitly submit again.
-                          if (/\b(?:SUPERVISOR_)?PIN_REQUIRED:/.test(serverError(e))) {
-                            setAllowancePin("")
-                            return null
-                          }
-                          throw e
-                        })
-                        if (!r) return
-                        setAllowancePin(null)
-                        setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
-                        setAllowanceNote(r?.pending
-                          ? t("Sent to a manager. It goes on the bill once approved.")
-                          : null)
-                        setAllowanceKey((k) => k + 1)
-                      })
-                    }
-                  >
-                    {t(data.booking_discount_only ? "Send for approval" : "Allow")}
-                  </Button>
-                </div>
-                {allowancePin !== null && (
-                  <p className="mt-2 text-xs text-zinc-600">{t("Enter your PIN to continue.")}</p>
-                )}
-                {allowanceNote && <p className="mt-2 text-xs text-amber-700">{allowanceNote}</p>}
-                <div className="mt-2">
-                  <AllowanceRequests property={folio.property ?? getCurrentProperty()} folio={folio.name}
-                    refreshKey={allowanceKey} onChanged={load} />
-                </div>
-              </div>
-              {toCorrect.length > 0 && folio.status !== "Closed" && (
-                <div className="mt-1 w-full border-t border-zinc-100 pt-3">
-                  <div className="mb-1 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                    {t("Correct charged nights")}
-                  </div>
-                  <p className="mb-2 text-xs text-zinc-500">
-                    {t("Each night is reversed and posted again at the current rate, dated today.")}
-                  </p>
-                  <ul className="mb-2 space-y-0.5 text-xs text-zinc-600">
-                    {toCorrect.map((n) => (
-                      <li key={n.date}>
-                        {t("Night of {date}: {from} to {to}", {
-                          date: n.date, from: inr(n.charged), to: inr(n.new),
-                        })}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <input
-                      className={`${inputCls} min-w-40 flex-1`}
-                      placeholder={t("Reason (required)")}
-                      value={correction.reason}
-                      onChange={(e) => setCorrection({ ...correction, reason: e.target.value })}
-                    />
-                    <input
-                      className={`${inputCls} w-28`}
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      placeholder={t("Your PIN")}
-                      value={correction.pin}
-                      onChange={(e) => setCorrection({ ...correction, pin: e.target.value })}
-                    />
-                    <Button
-                      variant="outline"
-                      disabled={busy || !correction.reason.trim() || !correction.pin.trim()}
-                      onClick={() =>
-                        act(async () => {
-                          await call("kamra.api.correct_charged_nights", {
-                            reservation: stay.reservation,
-                            reason: correction.reason.trim(),
-                            pin: correction.pin.trim(),
-                          })
-                          setCorrection({ reason: "", pin: "" })
-                        })
-                      }
-                    >
-                      {t("Correct")}
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
+          {extraCharges}
           <Card className={simple?"md:col-span-2":""}>
-            <CardHeader>
-              <CardTitle>{t("Record a payment")}</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-end gap-2">
-              <select
-                className={inputCls}
-                value={payment.kind}
-                title={data.security_collection_disabled ? "اختر دفعة على الفاتورة أو عربونًا" : t("What this money is: against the bill, an advance, or a refundable deposit")}
-                onChange={(e) => setPayment({ ...payment, kind: e.target.value })}
-              >
-                {["Payment", "Advance", ...(fxRate || data?.security_collection_disabled ? [] : ["Security Deposit"])].map((k) => (
-                  <option key={k} value={k}>{t(k)}</option>
-                ))}
-              </select>
-              <select
-                className={inputCls}
-                value={data.independent_finance ? payment.provider || "Cash" : payment.mode}
-                onChange={(e) => {
-                  const choice = e.target.value
-                  setPayment({ ...payment, mode: data.independent_finance && choice !== "Cash" ? "Bank Transfer" : choice,
-                    provider: data.independent_finance && choice !== "Cash" ? choice : "", reference: "" })
-                }}
-              >
-                {data.independent_finance ? <>
-                  <option value="Cash">نقدًا</option>
-                  {[["KURAIMI", "الكريمي"], ["ONE_CASH", "ون كاش"], ["JIB", "جيب"]].map(([key, label]) =>
-                    <option key={key} value={key} disabled={!data.independent_transfer_providers?.includes(key)}>{label}{!data.independent_transfer_providers?.includes(key) ? " — غير مفعل" : ""}</option>)}
-                </> : payModes.map((m) => (
-                  <option key={m} value={m}>{t(m)}</option>
-                ))}
-              </select>
-              {isCard(payment.mode) && (
-                <div className="basis-full">
-                  <CardNetworkPicker network={payment.network} last4={payment.last4} onChange={(patch) => setPayment({ ...payment, ...patch })} />
-                </div>
-              )}
-              {!data.independent_finance && fxRates.length > 0 && (
-                <select
-                  className={inputCls}
-                  value={payment.currency}
-                  title={t("Currency the guest pays in")}
-                  onChange={(e) => {
-                    const currency = e.target.value
-                    // foreign money is notes or a wire; a card terminal charges home currency
-                    const mode = currency && !["Cash", "Bank Transfer"].includes(payment.mode) ? "Cash" : payment.mode
-                    setPayment({ ...payment, currency, mode, amount: "",
-                      kind: currency && payment.kind === "Security Deposit" ? "Payment" : payment.kind })
-                  }}
-                >
-                  <option value="">{locale().currency}</option>
-                  {fxRates.map((r) => <option key={r.currency}>{r.currency}</option>)}
-                </select>
-              )}
-              <input
-                className={`${inputCls} w-28`}
-                type="number"
-                min="0"
-                step="any"
-                placeholder={fxRate ? payment.currency : translate(`${cur()}`)}
-                value={payment.amount}
-                onChange={(e) =>
-                  setPayment({ ...payment, amount: e.target.value })
-                }
-              />
-              <input
-                className={`${inputCls} flex-1`}
-                placeholder={walletReview ? "رقم العملية كما يظهر في المحفظة" : payment.provider ? "مرجع التحويل المعتمد (إلزامي)" : t("Reference (optional)")}
-                value={payment.reference}
-                onChange={(e) =>
-                  setPayment({ ...payment, reference: e.target.value })
-                }
-              />
-              {walletReview ? <div dir="rtl" className="w-full" role="status">
-                {requested === reviewKey ? <p>أُرسل طلب المطابقة فقط. تابع الاعتماد من جرس الحوالات ولا تكرر التحصيل.</p>
-                  : checkRef.state === "clear" ? <p>اعتماد موجود. تابع السداد المعتمد من جرس الحوالات.</p>
-                  : checkRef.state !== "approval_required" ? checkRef.feedback
-                  : payment.kind !== "Payment" || payment.currency || !stay.reservation || folio.folio_type !== "Guest"
-                    ? <p>اختر سداد فاتورة حساب النزيل بالريال اليمني.</p>
-                    : <div className="flex flex-wrap items-center gap-2">
-                      <Button type="button" disabled={busy || !validReceiptAmount || !Number.isSafeInteger(receivedAmount)
-                        || !data.independent_transfer_providers?.includes(payment.provider)
-                        || (data.departureEstimate?.due != null && receivedAmount > data.departureEstimate.due)}
-                        onClick={() => act(async () => {
-                          const reply = await frappeFetch<{message:{status:string}}>("/api/method/kamra_erpnext_integration.live_room_transfer.request", {
-                            method: "POST", body: JSON.stringify({reservation: stay.reservation, payment_kind:"Payment",
-                              provider:payment.provider, reference:payment.reference.trim(), amount:receivedAmount})
-                          })
-                          if (reply.message?.status !== "Pending") throw new Error("راجع حالة الحوالة قبل أي إجراء آخر.")
-                          setRequested(reviewKey)
-                        })}>إرسال للاعتماد</Button>
-                      <span className="text-sm">{walletNames[payment.provider]} · طلب مطابقة فقط دون تحصيل أو قيد.</span>
-                      {data.departureEstimate?.due != null && receivedAmount > data.departureEstimate.due &&
-                        <span>المبلغ يتجاوز المتبقي المتوقع.</span>}
-                    </div>}
-              </div> : checkRef.feedback}
-              {fxRate && Number(payment.amount) > 0 && (
-                <span className="text-xs text-zinc-500">
-                  {t("About {cur}{amount} at {rate}", {
-                    cur: cur(), amount: inr(Number(payment.amount) * fxRate), rate: fxRate,
-                  })}
-                </span>
-              )}
-              {!walletReview && <Button
-                disabled={busy || checkRef.blocked || !validReceiptAmount || !!cardProblem(payment.mode, payment.network, payment.last4)
-                  || (data.independent_finance && (payment.mode !== "Cash" && !payment.provider || !!payment.provider && (!data.independent_transfer_providers?.includes(payment.provider) || !payment.reference.trim())))}
-                onClick={() =>
-                  act(async () => {
-                    await call("kamra.api.add_folio_payment", withPin({
-                      folio: folio.name,
-                      mode: payment.mode,
-                      kind: payment.kind,
-                      amount: Number(payment.amount),
-                      reference: payment.reference || undefined,
-                      transfer_provider: payment.provider || undefined,
-                      currency: payment.currency || undefined,
-                      ...cardArgs(payment.mode, payment.network, payment.last4),
-                      idempotency_key: paymentKey,
-                    }))
-                    // the card details belong to that payment: the next one starts blank
-                    setPayment((p) => ({ ...p, network: "", last4: "", reference: "" }))
-                    setPaymentKey(newIdempotencyKey())
-                  })
-                }
-              >
-                {t("Record")}
-              </Button>}
-            </CardContent>
+            <CardHeader><CardTitle>{t("Record a payment")}</CardTitle></CardHeader>
+            <CardContent>{paymentFields}</CardContent>
           </Card>
         </div>
       )}
