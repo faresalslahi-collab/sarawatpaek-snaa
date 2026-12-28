@@ -56,12 +56,15 @@ try {
     await page.getByText("Sample person").waitFor({timeout:15000})
     assert(await page.getByText("لا يوجد جهاز بصمة مسجل").isVisible())
     await page.setViewportSize({width:390,height:844})
-    await page.getByRole("button",{name:"ملخص اليوم",exact:true}).click()
+    for(const name of ["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم"]){
+      await page.getByRole("button",{name,exact:true}).click()
+      await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
+    }
     await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
     await page.getByLabel("سؤال المدير المالي").fill("متبقي غرفة ١٢٣")
     await page.getByRole("button",{name:"اسأل داخل كامرا"}).click()
     await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
-    assert.equal(calls.filter(x=>x==="kamra.sarawat_advisor.inquiry").length,2)
+    assert.equal(calls.filter(x=>x==="kamra.sarawat_advisor.inquiry").length,4)
     assert(!calls.includes("kamra.sarawat_monitor.question"))
     await page.getByLabel("فترة الحضور").selectOption("1")
     await page.getByText("Sample person").waitFor({timeout:5000})

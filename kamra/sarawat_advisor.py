@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import frappe
 
+from kamra.sarawat_insights import ledger_alerts, room_summary, shift_priorities, variance
 from kamra.authz import is_agent_identity, require_perm
 from kamra.sarawat_daily import COMPANY, _report, period
 from kamra.sarawat_departures import _active_estimates, _now
@@ -17,8 +18,8 @@ STATES = {"open": "مفتوحة والتسليم تقديري", "received": "ت�
 PHASES = {"posted": "مرحّلة", "pending": "بانتظار الاعتماد", "approved": "بانتظار الترحيل",
           "rejected": "مرفوضة", "review": "تحتاج مطابقة"}
 TOPICS = {
-    "money": "تحصيل|حصل|ايراد|كم معنا|كم جبنا|مقبوض|دخل|مصروف|مصاريف|صرف|ربح|ارباح|خسار|مبيعات|جمعنا",
-    "audit": "مشاكل|اخطاء|مشكله|تدقيق|دقق|اغلق|اقفل|موانع|راجع|مطابق|طابق|فرق|فروق|ترحيل|اقفال|اغلاق|معلق|تكرار|مكرر|تلاعب|erp",
+    "money": "تحصيل|حصل|مقدم|دفعه|دفعات|ايراد|كم معنا|كم جبنا|مقبوض|دخل|مصروف|مصاريف|صرف|ربح|ارباح|خسار|مبيعات|جمعنا",
+    "audit": "خطر|مخاطر|ملاحظات|مخالفات|سرقه|خلل|عجز|ناقص|نصيحه|توصي|مشاكل|اخطاء|مشكله|تدقيق|دقق|اغلق|اقفل|موانع|راجع|مطابق|طابق|فرق|فروق|ترحيل|اقفال|اغلاق|معلق|تكرار|مكرر|تلاعب|erp",
     "custody": "عهد|وردي|قبض|متسلم|صندوق|استلم|تسليم|ايمن|عبد ?الواحد|حوال|تحويل|جيب|كريمي|كاش|نقد|abdo|aymen|قيد",
     "rooms": "غرف|سكن|اشغال|نزلاء|نزيل|خصم|خصومات|حجز|حجوز|اقام|متبقي|باقي|رصيد|ارصد|ديون|مديون",
     "hr": "حضور|غياب|دوام|بصم|حضر|تاخير|موظف|موارد|اجازات",
@@ -37,7 +38,7 @@ def _normalize(message):
 
 
 def _topics(text):
-    if re.search("ملخص|تقرير شامل|وضع الفندق|ما المتبقي|ايش باقي|ماذا بقي", text) and not re.search(r"\d", text):
+    if re.search("ملخص|تقرير شامل|كل شي|كيف الوضع|حلل|تحليل|تنبيهات|اولويات|ماذا افعل|ماذا اراجع|ايش اعمل|بماذا تنصح|وش باقي|ايش المطلوب|وضع الفندق|ما المتبقي|ايش باقي|ماذا بقي", text) and not re.search(r"\d", text):
         return set(TOPICS)
     return {key for key, pattern in TOPICS.items() if re.search(pattern, text)}
 
@@ -139,6 +140,7 @@ def _rooms(report, text):
     rows = [r for r in report["rows"] if not units or str(r["unit"]) in units]
     estimates = _active_estimates(r["stay"] for r in rows if r["stay_status"] == "Checked In")
     lines = [f"الغرف المشغولة بحسب التقرير اليومي {report['occupied']}"]
+    lines.extend(room_summary(rows, estimates))
     for r in rows:
         expected = estimates.get(r["stay"], {}).get("due")
         line = f"غرفة {r['unit']} · {r['stay']} · متبقٍ مسجل {_number(r['due'])} · دائن {_number(r['credit'])}"
@@ -195,6 +197,9 @@ def inquiry(property: str, message: str, smart: int = 0):
     if not day:
         frappe.throw("تعذر تحديد يوم العمل")
     day = str(day)
+    brief = bool(re.search("اولويات|ماذا افعل|ماذا اراجع|ايش اعمل|بماذا تنصح|ايش المطلوب", text))
+    explain = bool(re.search("فرق|فسر|ليش|لماذا|مقدم|دفعات", text) and "money" in topics)
+    critical, followup, details = [], [], []
     lines.append(f"يوم العمل {day} · {_now():%H:%M} بتوقيت اليمن · ريال يمني · قراءة فقط")
 
     def section(label, read):
@@ -203,34 +208,60 @@ def inquiry(property: str, message: str, smart: int = 0):
         except frappe.PermissionError:
             raise
         except Exception:
-            lines.append(label + " · تعذرت القراءة. راجع التقرير قبل الاعتماد.")
+            critical.append(label + " · تعذرت القراءة. راجع التقرير قبل الاعتماد.")
         else:
-            lines.extend(values)
+            if values:
+                details.append([label, *values])
 
-    if "audit" in topics:
+    if "audit" in topics and not explain:
         topics.add("custody")
     if topics & {"money", "audit"}:
         def accounts():
             p = period(property, day, day)
             if p["current"] != day:
                 raise ValueError("day changed")
-            return _finance(p) + _audit(p)
-        section("التحصيل والمطابقة", accounts)
+            critical.extend(ledger_alerts(p["books"], p["payments"]))
+            if p["activity"]["receipts"]["total"]["other"]:
+                critical.append("توجد مقبوضات بطريقة أخرى. طابق طريقة الدفع مع السند.")
+            return _finance(p) + variance(p, SECTORS) + _audit(p)
+        section("التحصيل والإيراد", accounts)
         section("دفتر الأستاذ", lambda: _ledger(day))
-    if "audit" in topics:
-        def blockers():
+    if "custody" in topics:
+        from kamra.sarawat_custody import overview
+        def shifts():
+            rows = overview(property)["rows"]
+            if not re.search("ايمن|aymen|عبد ?الواحد|abdo", text):
+                urgent, later = shift_priorities(rows, day)
+                critical.extend(urgent)
+                followup.extend(later)
+            return [] if brief else _shifts(rows, day, text)
+        section("العهد والحوالات", shifts)
+    if "rooms" in topics or ("audit" in topics and not explain):
+        def stays():
             report = _report(property, None, False)
             if report["day"] != day:
                 raise ValueError("day changed")
-            return ["موانع الإقفال · " + ("، ".join(report["holds"]) or "لم تظهر موانع في فحص اليوم الأولي")]
-        section("موانع الإقفال", blockers)
-    if "custody" in topics:
-        from kamra.sarawat_custody import overview
-        section("العهد", lambda: _shifts(overview(property)["rows"], day, text))
-    if "rooms" in topics:
-        section("الإقامات", lambda: _rooms(_report(property, None, False), text))
+            if "audit" in topics:
+                if report["holds"]:
+                    critical.append("موانع الإقفال · " + "، ".join(report["holds"]))
+                elif not brief:
+                    followup.append("لم تظهر موانع في فحص الإقفال الأولي. لم يُقفل اليوم.")
+            if "rooms" not in topics:
+                return []
+            result = _rooms(report, text)
+            if brief:
+                return [line for line in result if not line.startswith("غرفة ")]
+            return result
+        section("الإقامات والإقفال", stays)
     if "hr" in topics:
         section("الحضور", lambda: _staff(panel(property)))
     if str(frappe.db.get_value("Property", property, "business_date")) != day:
         return "تغير يوم العمل. أعد السؤال."
-    return "\n".join(lines)
+    parts = [lines]
+    if critical or followup:
+        parts.append(["أولويات المراجعة", *dict.fromkeys(critical + followup)])
+    if brief:
+        details = [d for d in details if d[0] in ("الإقامات والإقفال", "الحضور")]
+        if not critical and not followup:
+            parts.append(["لم يظهر تنبيه مالي ضمن الفحوص المتاحة. راجع ملخص اليوم للتفاصيل."])
+    return "\n\n".join("\n".join(part) for part in parts + details)

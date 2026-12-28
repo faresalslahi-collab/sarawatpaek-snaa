@@ -78,6 +78,7 @@ class Activity(unittest.TestCase):
         INSERT INTO `tabKamra Transfer Review` VALUES ('hotel','Approved','KURAIMI','p','g','y',200,'YER',NULL,'a',NULL),
         ('hotel','Approved','ONE_CASH',NULL,NULL,'z',300,'YER','o','a',NULL);
         """)
+        self.assertEqual(self.report('19')['advances'],100)
         r=self.report('19')['receipts']
         self.assertEqual((r['rooms']['Cash'],r['majlis']['KURAIMI'],r['tickets']['ONE_CASH'],r['total']['total']),(100,200,300,50600))
         self.db.execute("UPDATE `tabKamra Transfer Review` SET status='Pending'")

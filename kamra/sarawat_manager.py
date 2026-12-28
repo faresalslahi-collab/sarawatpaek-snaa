@@ -181,6 +181,19 @@ def _finance(day):
         for g in books["groups"].values()), pending=books["pending"], verified=books["verified"])
 
 
+def _receipt_alerts(day):
+    from kamra.sarawat_activity import activity
+    from kamra.sarawat_receipt_check import reconcile
+    from kamra.sarawat_insights import ledger_alerts
+    params = dict(prop=PROPERTY, day=getdate(day), last=getdate(day),
+                  company=COMPANY, rooms=tuple(sorted(ROOM_CODES)))
+    events, receipts = [], []
+    books = _books(params, events)
+    summary = activity(params, books, events, receipts)
+    checks = reconcile(params, receipts, summary, books)
+    return ledger_alerts(books, checks)
+
+
 def tick():
     """Site scheduler only. Store summaries in site-scoped cache, never trigger a close."""
     if not _valid():
@@ -193,9 +206,8 @@ def tick():
     hr = _safe(_staff, today.replace(day=1), today)
     devices = _safe(_devices)
     alerts = _warnings(hr, devices)
-    finance = _safe(_finance, day)
-    if not finance or not finance["verified"] or finance["review"] or finance["pending"]:
-        alerts.append("راجع مطابقة الحسابات مع ERPNext")
+    checks = _safe(_receipt_alerts, day)
+    alerts.extend(checks if checks is not None else ["تعذرت مطابقة الإيرادات والمقبوضات مع ERPNext"])
     from kamra.sarawat_shift_guard import outstanding
     outstanding_rows = _safe(outstanding, COMPANY)
     if outstanding_rows is None or outstanding_rows:

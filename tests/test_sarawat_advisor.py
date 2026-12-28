@@ -100,3 +100,48 @@ class Advisor(unittest.TestCase):
         answer=" ".join(self.api["_shifts"]([row],self.day,""))
         for item in ["مرجع متكرر","مطلوب تسليمه 0","JV-x","التحصيل 700"]:
             self.assertIn(item,answer)
+
+    def test_explanation_does_not_assume_advances(self):
+        self.result["activity"].update(advances=350)
+        self.result["books"]["groups"]["rooms"]["amount"]=900
+        self.result["activity"]["receipts"]["rooms"]=dict(total=800)
+        msg=self.ask("فسّر فرق التحصيل والإيراد")
+        self.assertIn("أقل من إيراد الأنشطة بمبلغ 100",msg)
+        self.assertIn("الفرق -100",msg)
+        self.assertIn("350",msg)
+        self.assertIn("لا يثبت",msg)
+
+    def test_priorities_are_short(self):
+        answer=self.ask("أولويات اليوم")
+        self.assertIn("أولويات المراجعة",answer)
+        self.assertIn("وردية مفتوحة",answer)
+        self.assertNotIn("fixture-id",answer)
+        self.assertIn("753",answer)
+
+    def test_missing_room_estimate_never_becomes_zero(self):
+        from kamra.sarawat_insights import room_summary
+        rows=[dict(unit=i,stay=i,stay_status="Checked In",credit=50) for i in range(3)]
+        estimates={0:dict(due=50),1:dict(due=300)}
+        lines=room_summary(rows, estimates)
+        self.assertIn("غير مكتمل",lines[0])
+        self.assertNotIn("350",str(lines))
+        estimates[2]=dict(due=-10)
+        lines=room_summary(rows,estimates)
+        self.assertIn("350",lines[0])
+        self.assertLess(lines[1].index("300"),lines[1].index("50"))
+
+    def test_shift_risk_order_and_closed_zero(self):
+        from kamra.sarawat_insights import shift_priorities
+        row=dict(day=self.day,transfers=[],cashier="desk",state="open",collection=dict(due=600,review=False))
+        late=dict(row,state="pending",day="2026-01-01",requested=True)
+        paid=dict(row,state="received",cashier="paid",collection=dict(due=0,review=False))
+        urgent,later=shift_priorities([row,paid,late],self.day)
+        self.assertIn("طابق النقد فعليًا",urgent[0])
+        self.assertIn("تقديريًا",later[0])
+        self.assertNotIn("paid",str(urgent+later))
+
+    def test_unverified_gl_or_missing_sector(self):
+        from kamra.sarawat_insights import ledger_alerts
+        self.assertTrue(ledger_alerts(dict(verified=False),{}))
+        self.assertTrue(ledger_alerts(self.result["books"],{}))
+        self.assertFalse(ledger_alerts(self.result["books"],self.result["payments"]))

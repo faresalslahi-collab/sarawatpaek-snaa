@@ -18,6 +18,7 @@ def _summary(day, groups, rows, last=None):
 	by_activity = {k: dict.fromkeys(MODES, Decimal(0)) for k in groups}
 	seen = set()
 	hall = []
+	advances = Decimal(0)
 	for row in rows:
 		identity = (row.activity, row.receipt)
 		if identity in seen:
@@ -27,6 +28,8 @@ def _summary(day, groups, rows, last=None):
 		mode = _tender(row)
 		if str(day) <= str(row.collected) <= str(last or day):
 			by_activity[row.activity][mode] += amount
+			if row.activity in ("rooms", "majlis") and getattr(row, "payment_kind", None) == "Advance":
+				advances += amount
 		if row.activity == "hall":
 			hall.append(dict(event=row.booking, collected=str(row.collected), earned=row.earned,
 				mode=mode, amount=float(amount)))
@@ -34,7 +37,7 @@ def _summary(day, groups, rows, last=None):
 	receipts = {k: dict({m: float(a) for m, a in item.items()}, total=float(sum(item.values())))
 		for k, item in by_activity.items()}
 	revenue = sum(Decimal(str(g["amount"])) for g in groups.values())
-	return dict(receipts=receipts, revenue=float(revenue), hall=hall)
+	return dict(receipts=receipts, advances=float(advances), revenue=float(revenue), hall=hall)
 
 
 def activity(params, books, events, collected=None):

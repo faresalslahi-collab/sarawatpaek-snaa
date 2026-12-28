@@ -80,17 +80,26 @@ export default function SarawatMonitor({ property }: { property: string }) {
         <h2 className="font-semibold">اسأل المدير المالي</h2>
         <p className="text-sm text-zinc-600">قراءة مباشرة ليوم العمل الجاري · لا يُنفّذ تحصيلًا أو ترحيلًا أو إقفالًا.</p>
         <div className="flex flex-wrap gap-2">
-          {["ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
+          {["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
             <button key={q} disabled={busy} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
         </div>
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
-          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="كم حصّلنا؟ ما المتبقي على غرفة ٥١٢؟" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
+          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="ماذا أراجع الآن؟ لماذا التحصيل أعلى من الإيراد؟" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
           {info.configured && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={smart} disabled={busy} onChange={e=>setSmart(e.target.checked)}/>
             استخدام OpenAI لاختيار التقرير عند إرسال سؤالي. يُرسل نص السؤال فقط وقد تُحتسب تكلفة. تجنّب البيانات الشخصية والأسرار.
           </label>}
           <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && info.configured?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
-          <div aria-live="polite">{answer && <p className="whitespace-pre-wrap break-words rounded-lg bg-zinc-50 p-3 leading-7">{answer}</p>}</div>
+          <div aria-live="polite" className="space-y-3">
+            {answer && answer.split("\n\n").map((part,i)=>{
+              const [title,...body]=part.split("\n")
+              const priority=title==="أولويات المراجعة"
+              return <section key={i} className={"min-w-0 break-words rounded-xl p-3 text-sm leading-7 tabular-nums "+(priority?"bg-amber-50 text-amber-950":"bg-zinc-50")}>
+                <h3 className="font-semibold">{title}</h3>
+                {body.map((line,j)=><p className="mt-1 border-t border-black/5 pt-1" key={j}>{line}</p>)}
+              </section>
+            })}
+          </div>
         </form>
       </section>
       <section className="rounded-xl border bg-white p-5">
