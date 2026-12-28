@@ -16,7 +16,7 @@ class Morning(TestCase):
         self.f.db.sql.return_value = []
         self.f.db.exists.return_value = False
         self.run = Mock(side_effect=self.perform)
-        self.checks = [dict(key='open_tills', count=0)]
+        self.checks = [dict(key='open_tills', count=0, severity='block', items=[])]
         self.ledger = Mock(return_value=[])
         self.modules = {
             'frappe':self.f, 'frappe.utils':NS(getdate=lambda d:d),
@@ -38,11 +38,12 @@ class Morning(TestCase):
         self.guard = env['require_approval']
         self.active = env['morning_active']
         self.holds = Mock(return_value=[])
-        context = patch.dict('sys.modules',{'kamra.sarawat_close':NS(_morning_day=env['_morning_day'],holds=self.holds)})
+        context = patch.dict('sys.modules',{'kamra.sarawat_close':NS(_morning_day=env['_morning_day'],holds=self.holds,morning_active=self.active)})
         context.start()
         self.addCleanup(context.stop)
         env = {}
         exec(Path('kamra/sarawat_morning.py').read_text(),env)
+        self.env = env
         self.tick = env['tick']
 
     def record(self,p,trigger,fn):
@@ -97,7 +98,7 @@ class Morning(TestCase):
             self.assertTrue(self.tick()['held'])
             check.return_value=[]
         self.log=None
-        self.checks.append(dict(title='departures'))
+        self.checks.append(dict(title='departures',key='departures',count=1,severity='block'))
         self.assertTrue(self.tick()['held'])
         self.log=None
         self.f.db.exists.return_value=True
@@ -108,3 +109,105 @@ class Morning(TestCase):
         self.run.side_effect=RuntimeError
         self.assertRaises(RuntimeError,self.tick)
         self.assertFalse(self.active('P',self.day))
+
+    def setup_carry(self):
+        self.rows = [dict(session="new",business_date=self.day,user="desk",cashier_id="A",
+                          cash_taken=10000,opening_float=1,transactions=1),
+                     dict(session="previous",business_date="2026-12-27",user="desk2",cashier_id="B",
+                          cash_taken=0,opening_float=0,transactions=0)]
+        self.checks[0].update(count=2,items=self.rows)
+        self.modules["kamra.sarawat_monitor"]._summary=lambda p:dict(date=self.day,counts=dict(open=1))
+        self.modules["kamra.night_audit"].open_blockers=lambda checks:checks
+        self.modules["kamra.night_audit"].acknowledgement_rows=lambda c,k,n,**kw:[(k,n,kw)]
+        self.sessions={r["session"]:NS(status="Open",property="P",closed_at=None,user=r["user"],
+            cashier=r["cashier_id"],business_date=r["business_date"],variance=0,counted_cash=None,
+            expected_cash=r["cash_taken"]+r["opening_float"],opening_float=r["opening_float"],
+            modified="v1") for r in self.rows}
+        self.f.get_doc=lambda dt,name,for_update:self.sessions[name]
+        self.tx="tx1"
+        def query(sql,args):
+            self.assertIn("FOR UPDATE",sql)
+            if "tabCashier Session" in sql:
+                return [(n,) for n in self.sessions]
+            return [(self.tx,"v1",self.day,"P","Payment","Cash",10000)] if args[0]=="new" else []
+        self.f.db.sql.side_effect=query
+        def calc(name,persist=True):
+            self.assertFalse(persist)
+            return dict(expected_cash=10001,cash=10000,opening_float=1) if name=="new" else dict(
+                expected_cash=0,cash=0,opening_float=0)
+        ctx=patch.dict("sys.modules",{"kamra.cashier":NS(_recompute_session_totals=calc)})
+        ctx.start()
+        self.addCleanup(ctx.stop)
+
+    def test_multi_day_carry_no_change_or_repeat(self):
+        self.setup_carry()
+        before=repr(self.sessions)
+        def audit(prop,day,mode):
+            self.perform(prop,day,mode)
+            keys,note,kwargs=self.env["acknowledgements"](day,self.checks)[0]
+            self.assertEqual(keys,["open_tills"])
+            self.assertTrue(kwargs["auto"])
+            self.assertIn("10001",note)
+            self.assertIn("previous",note)
+            self.env["validate_carry"](day,self.checks)
+            return {"audit":"ok"}
+        self.run.side_effect=audit
+        self.assertEqual(self.tick(),{"audit":"ok"})
+        self.tick()
+        self.run.assert_called_once()
+        self.assertEqual(before,repr(self.sessions))
+        self.assertIsNone(self.env["_carry"].get())
+
+    def test_open_with_other_blocker(self):
+        self.setup_carry()
+        self.checks.append(dict(key="open_pos",count=1,title="POS",severity="block"))
+        self.assertTrue(self.tick()["held"])
+        self.run.assert_not_called()
+
+    def test_mismatch_held(self):
+        self.setup_carry()
+        self.sessions["new"].expected_cash=10000
+        self.assertTrue(self.tick()["held"])
+        self.run.assert_not_called()
+
+    def test_same_price_replaced_movement_aborts(self):
+        self.setup_carry()
+        def audit(prop,day,mode):
+            self.tx="replacement"
+            self.env["validate_carry"](day,self.checks)
+        self.run.side_effect=audit
+        self.assertRaises(PermissionError,self.tick)
+        self.assertFalse(self.active("P",self.day))
+
+    def test_no_ledger_override(self):
+        self.setup_carry()
+        self.ledger.return_value=["unmatched receipt"]
+        self.assertTrue(self.tick()["held"])
+        self.run.assert_not_called()
+
+    def test_truncated(self):
+        self.setup_carry()
+        self.checks[0]["truncated"]=True
+        self.assertTrue(self.tick()["held"])
+        self.run.assert_not_called()
+
+    def test_single_yesterday_with_float_and_one_payment(self):
+        self.setup_carry()
+        del self.sessions["previous"]
+        self.rows.pop()
+        self.checks[0]["count"]=1
+        def audit(prop,day,mode):
+            self.perform(prop,day,mode)
+            rows=self.env["validate_carry"](day,self.checks)
+            self.assertEqual(len(rows),1)
+            self.assertEqual(rows[0][5],dict(expected_cash=10001,cash=10000,opening_float=1))
+            self.assertEqual(len(rows[0][6]),1)
+            self.assertEqual(rows[0][1],self.day)
+            return {"audit":"once"}
+        self.run.side_effect=audit
+        self.assertEqual(self.tick(),{"audit":"once"})
+        self.tick()
+        self.run.assert_called_once()
+        self.assertEqual(self.sessions["new"].status,"Open")
+        self.assertIsNone(self.sessions["new"].counted_cash)
+        self.assertEqual(self.sessions["new"].business_date,self.day)

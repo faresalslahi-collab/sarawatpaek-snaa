@@ -2232,19 +2232,21 @@ def run_night_audit(property: str, business_date: str | None = None,
 			                      "checks."))
 		acks = [drafted[c["key"]] for c in blockers if c["key"] in drafted] + \
 			na.acknowledgement_rows(fresh, keys, (note or "").strip())
-	elif mode == "scheduled" and blockers:
+	elif mode == "scheduled":
 		from kamra.sarawat_close import morning_active
 		if morning_active(property, business_date):
-			frappe.throw("ظهرت موانع أثناء الفحص. تم إيقاف الإقفال التلقائي.")
-		from kamra.settings import get_setting
-		if get_setting(property, "na_auto_audit_with_blockers") == na.HOLD_AND_ALERT:
-			out = na.hold_and_alert(property, business_date, blockers)
-			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- scheduler job persists the hold alert per property; reviewed as intentional
-			return out
-		acks = na.acknowledgement_rows(
-			blockers, [c["key"] for c in blockers],
-			"Scheduled audit: run and reported as exceptions", by="Administrator",
-			auto=True)
+			from kamra.sarawat_morning import acknowledgements
+			acks = acknowledgements(business_date, checks)
+		elif blockers:
+			from kamra.settings import get_setting
+			if get_setting(property, "na_auto_audit_with_blockers") == na.HOLD_AND_ALERT:
+				out = na.hold_and_alert(property, business_date, blockers)
+				frappe.db.commit()  # nosemgrep: frappe-manual-commit -- scheduler job persists the hold alert per property; reviewed as intentional
+				return out
+			acks = na.acknowledgement_rows(
+				blockers, [c["key"] for c in blockers],
+				"Scheduled audit: run and reported as exceptions", by="Administrator",
+				auto=True)
 
 	log_lines = []
 	folios_opened = charges_posted = no_shows = 0
@@ -2443,6 +2445,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 			channel="MCP" if frappe.flags.get("kamra_agent_call") else "Desk",
 			after_snapshot=acks,
 		)
+	if mode == "scheduled" and morning_active(property, business_date):
+		from kamra.sarawat_morning import validate_carry
+		validate_carry(business_date, checks)
 	from kamra.webhooks import emit_night_audit_closed
 	emit_night_audit_closed(property, {
 		"audit": audit.name, "status": audit.status,

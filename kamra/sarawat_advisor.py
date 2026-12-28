@@ -242,8 +242,11 @@ def inquiry(property: str, message: str, smart: int = 0):
             if report["day"] != day:
                 raise ValueError("day changed")
             if "audit" in topics:
-                if report["holds"]:
-                    critical.append("موانع الإقفال · " + "، ".join(report["holds"]))
+                stops = [h for h in report["holds"] if not re.fullmatch(r"ورديات مفتوحة [(][0-9]+[)]", h)]
+                if len(stops) < len(report["holds"]) and not report.get("auto"):
+                    followup.append("تُرحّل الورديات المفتوحة عند مطابقتها الساعة 11 صباحًا دون تغيير العهدة.")
+                if stops:
+                    critical.append("موانع الإقفال · " + "، ".join(stops))
                 elif not brief:
                     followup.append("لم تظهر موانع في فحص الإقفال الأولي. لم يُقفل اليوم.")
             if "rooms" not in topics:

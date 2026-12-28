@@ -227,6 +227,11 @@ def tick():
         business_date=["<", day]), pluck="business_date", order_by="business_date desc", limit_page_length=1)
     last = None
     if closed:
+        if str(closed[0]) == str(today - timedelta(days=1)):
+            run = frappe.db.get_value("Night Audit Run", dict(property=PROPERTY, business_date=closed[0],
+                run_trigger="Scheduled", status=["in", CLOSED]), "name")
+            if run:
+                alerts.append(f"تم الإقفال التلقائي ليوم {closed[0]} · {run} · راجع الورديات المرحلة قبل التحصيل.")
         key = KEY+"closed:"+str(closed[0])
         last = frappe.cache.get_value(key)
         if not last:
