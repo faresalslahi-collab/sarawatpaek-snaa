@@ -49,6 +49,12 @@ def _availability(res) -> dict:
 		        "blocker": _("No {0} room is free for these dates.").format(
 			        frappe.db.get_value("Room Type", res.room_type,
 			                            "room_type_name") or res.room_type)}
+	from kamra.sarawat_campaign_capacity import is_campaign_record, is_capacity_majlis, eligible_units
+	if is_campaign_record(res) and is_capacity_majlis(res.property,res.room_type):
+		fits=eligible_units(res.property,res.room_type,ci,co,int(res.get("adults") or 0),res.get("group_booking"))
+		free=min(free,len(fits))
+		if not free:
+			return {"rooms_free":0,"can_accept":False,"blocker":_("No Majlis with sufficient capacity is free.")}
 	return {"rooms_free": free, "can_accept": True, "blocker": None}
 
 
@@ -65,7 +71,7 @@ def booking_requests(property: str):
 		        "check_in_date",
 		        "check_out_date", "nights", "adults", "children", "source",
 		        "channel", "ota_ref", "amount_after_tax", "special_requests",
-		        "group_booking", "creation"],
+		        "group_booking", "creation", "idempotency_key"],
 		order_by="creation asc",
 	)
 	rt_names = {}
@@ -82,6 +88,7 @@ def booking_requests(property: str):
 		r["check_out_date"] = str(r.check_out_date)
 		r["creation"] = str(r.creation)
 		r.update(_availability(r))
+		r.pop("idempotency_key",None)
 	return {"holds_inventory": False, "count": len(rows), "requests": rows}
 
 
@@ -130,7 +137,13 @@ def accept_booking_request(reservation: str, room: str | None = None):
 			title=_("No inventory left"), exc=InventoryRefused)
 
 	room = room or res.room
-	if not room and not uses_member_rooms(res.property, res.room_type):
+	from kamra.sarawat_campaign_capacity import is_campaign_record, is_capacity_majlis, eligible_units
+	if is_campaign_record(res) and is_capacity_majlis(res.property,res.room_type):
+		fits=eligible_units(res.property,res.room_type,ci,co,int(res.adults or 0),res.get("group_booking"))
+		if not fits or (room and room not in {row["name"] for row in fits}):
+			frappe.throw(_("No suitable Majlis is free for this guest count."),title=_("No inventory left"),exc=InventoryRefused)
+		room=room or fits[0]["name"]
+	elif not room and not uses_member_rooms(res.property, res.room_type):
 		free = available_rooms(res.property, res.room_type, ci, co,
 		                       group_booking=res.get("group_booking"))
 		if not free:
