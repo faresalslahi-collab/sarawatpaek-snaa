@@ -423,7 +423,9 @@ class Reservation(Document):
 		self.validate_minimum_nights()
 		self.validate_status_transition()
 		self.validate_blacklist()
-		self.validate_occupancy()
+		from kamra.sarawat_campaign_capacity import guard_document
+		if not guard_document(self):
+			self.validate_occupancy()
 		self.validate_room_belongs_to_type()
 		self.validate_no_overlap()
 		self.validate_itinerary_leg()
