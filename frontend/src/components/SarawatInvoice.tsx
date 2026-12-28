@@ -9,12 +9,12 @@ import { t } from "../lib/i18n"
 import "./sarawatInvoice.css"
 
 type Pair = [string, unknown]
-type Item = {name:string; date?:string; qty:number; rate:number; total:number}
+type Item = {name:string; controls?:ReactNode; date?:string; qty:number; rate:number; total:number}
 type Payment = {serial?:string; date:string; mode:string; amount:number; action?:ReactNode}
 type Sheet = {
   title:string; number:string; date:string; facts:Pair[]; items:Item[]; payments:Payment[]
   total:number; discount:number; paid?:number; balance?:number; words?:string
-  notes?:Pair[]; provisional?:boolean; footer?:string|null
+  movePanel?:ReactNode; notes?:Pair[]; provisional?:boolean; footer?:string|null
 }
 const digits=(v:unknown)=>safe(v).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))
 const amount=(v:number)=><bdi dir="ltr">{Number(v).toLocaleString("en-US",{maximumFractionDigits:2})}</bdi>
@@ -24,7 +24,7 @@ function details(pairs:Pair[]) {
     <div key={i}><dt>{k}</dt><dd><bdi>{digits(v)}</bdi></dd></div>)
 }
 
-export function InvoiceSheet({title,number,date,facts,items,payments,total,discount,paid,balance,words,notes,provisional,footer}:Sheet) {
+export function InvoiceSheet({title,number,date,facts,items,payments,total,discount,paid,balance,words,notes,provisional,footer,movePanel}:Sheet) {
   const status=provisional?"أولية":balance==null?"":balance<0?"رصيد دائن":balance>0?"مستحق":total>0?"مسدد بالكامل":"لا يوجد رصيد"
   const metrics:[string, number|undefined][]=[["صافي الفاتورة",total],["الخصم",discount],["صافي المدفوع",paid],
     [balance!=null&&balance<0?"لصالح العميل":"المتبقي",balance==null?undefined:Math.abs(balance)]]
@@ -36,8 +36,9 @@ export function InvoiceSheet({title,number,date,facts,items,payments,total,disco
     <div className="sv-metrics">{metrics.map(([k,v])=>v!=null&&<div key={k}>{k}<strong>{amount(v)} <small>ريال</small></strong></div>)}</div>
     {!!notes?.length && <dl className="sv-notes">{details(notes)}</dl>}
     <h2>تفاصيل الخدمات <small>بالريال اليمني</small></h2>
+    {movePanel}
     {items.length?<table><thead><tr><th>البند</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead>
-      <tbody>{items.map((v,i)=><tr key={i}><td>{digits(v.name)}{v.date&&<small><bdi>{digits(v.date)}</bdi></small>}</td>
+      <tbody>{items.map((v,i)=><tr key={i}><td>{digits(v.name)}{v.date&&<small><bdi>{digits(v.date)}</bdi></small>}{v.controls}</td>
       <td>{amount(v.qty)}</td><td>{amount(v.rate)}</td><td>{amount(v.total)}</td></tr>)}</tbody></table>:<p>لم تُسجّل رسوم بعد.</p>}
     <h2>المدفوعات <small>بالريال اليمني</small></h2>
     {payments.length?<table><thead><tr><th>رقم السند</th><th>التاريخ</th><th>طريقة الدفع</th><th>المبلغ</th></tr></thead>
@@ -48,20 +49,26 @@ export function InvoiceSheet({title,number,date,facts,items,payments,total,disco
   </article>
 }
 
-export function FolioSheet({data,discount,before,extra}:{data:InvoiceData;discount:number;before:number;extra:number}) {
+export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,managing}:{
+  data:InvoiceData;discount:number;before:number;extra:number
+  actionsFor?:(id:string)=>ReactNode;movePanel?:ReactNode;managing?:boolean
+}) {
   const {folio:f,stay:s,document:d}=data
   const room=s?.room?.split("-").pop()?.trim()
   const majlis=f.payments.some(p=>p.receipt_activity==="إيجار مجلس")||/(PMJ|VMJ)-/.test(s?.room_type||"")
   const unit=majlis?"المجلس":"الغرفة"
   const who=data.bill_to?.name||data.guest?.name||f.guest_name
-  const items=(data.lines??f.charges.map(c=>({...c,qty:1,rate:c.amount}))).map(c=>({
+  const items=(data.lines??f.charges.map(c=>({...c,row:c.name,qty:1,rate:c.amount}))).map(c=>({
     name:c.charge_type==="Room"&&room?(majlis?"إيجار مجلس ":"إقامة • غرفة ")+room:
       [c.charge_type==="Allowance"?"خصم":t(c.charge_type),c.description && !c.description.includes("@")?c.description:null].filter(Boolean).join(" · "),
-    date:c.posting_date,qty:c.qty,rate:c.rate,total:c.total}))
+    controls:actionsFor?.(c.row),date:c.posting_date,qty:c.qty,rate:c.rate,total:c.total}))
   const payments=f.payments.map(p=>({serial:p.serial_no,date:p.posting_date,amount:p.amount,
     mode:method(p.mode)+(p.payment_kind==="Advance"?" · مقدّم":p.payment_kind==="Security Deposit"?" · تأمين":p.amount<0?" · استرداد":""),
-    action:p.serial_no&&<SlipButton slip={{number:p.serial_no,day:p.posting_date,amount:p.amount,who:data.guest?.name||f.guest_name,
-      method:p.mode,words:p.receipt_words,kind:p.payment_kind||"",title:p.receipt_activity||"إقامة",source:s?.reservation||f.name,unit:p.receipt_unit}}/>}))
+    action:<>{p.serial_no&&<SlipButton slip={{number:p.serial_no,day:p.posting_date,amount:p.amount,who:data.guest?.name||f.guest_name,
+      method:p.mode,words:p.receipt_words,kind:p.payment_kind||"",title:p.receipt_activity||"إقامة",source:s?.reservation||f.name,unit:p.receipt_unit}}/>}
+      {managing && p.reference && !/[@＠]/.test(p.reference) && <small className="sv-private">مرجع · <bdi>{p.reference}</bdi></small>}
+      {managing && !!p.fx_amount && <small className="sv-private"><bdi>{p.currency} {p.fx_amount} × {p.exchange_rate}</bdi></small>}
+    </>}))
   const notes:Pair[]=[]
   if(discount) notes.push(["الإيجار قبل خصم الاستقبال",receiptMoney(before)],["خصم الاستقبال",receiptMoney(discount)])
   if(extra) notes.push(["خصم إضافي",receiptMoney(extra)])
@@ -70,7 +77,7 @@ export function FolioSheet({data,discount,before,extra}:{data:InvoiceData;discou
     number={f.invoice_number||f.name} date={d?.date} words={d?.amount_in_words} footer={d?.invoice_footer}
     facts={[["العميل",who],[unit,room],["الحجز",s?.reservation],["الدخول",(s?.arrival||s?.check_in)?.slice(0,16).replace("T"," ")],
       ["الخروج",(s?.departure||s?.check_out)?.slice(0,16).replace("T"," ")],["الليالي",s?.nights],["الضيوف",s?.pax],["الرقم الضريبي",data.bill_to?.gstin]]}
-    notes={notes} items={items} payments={payments} total={f.grand_total} paid={f.payments_total} balance={f.balance} discount={discount+extra}/>
+    movePanel={movePanel} notes={notes} items={items} payments={payments} total={f.grand_total} paid={f.payments_total} balance={f.balance} discount={discount+extra}/>
 }
 
 type OrderView={title:string;source:string;number:string;day:string;amount:number;method:string;

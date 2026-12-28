@@ -539,6 +539,340 @@ export default function FolioView() {
     && roles.includes("Front Desk") && !isAdministrator
     && !roles.some((role) => ["Finance", "Hotel Admin", "System Manager", "Administrator", "Revenue Manager"].includes(role))
 
+  // Both layouts share a single set of guarded actions. Only one layout mounts.
+  type Charge = InvoiceData["folio"]["charges"][number]
+  const reversed = new Set(folio.charges.map(row => row.reversal_of).filter(Boolean))
+  const isVoided = (c: Charge) => !!c.reversal_of || reversed.has(c.name)
+  const selectCharge = (c: Charge, voided: boolean) => <>
+    {!voided && <input
+      type="checkbox"
+      className="size-3.5 accent-brand-600"
+      aria-label={t("Select charge")}
+      checked={selected.has(c.name)}
+      onChange={(e) =>
+        setSelected((prev) => {
+          const next = new Set(prev)
+          if (e.target.checked) next.add(c.name)
+          else next.delete(c.name)
+          return next
+        })
+      }
+    />}
+  </>
+  const chargeActions = (c: Charge, voided: boolean) => <>
+    {c.charge_type !== "Allowance" && !voided &&
+      !(data.booking_discount_only && c.charge_type === "Room" && c.auto_posted) &&
+      (voidFor === c.name ? (
+        <span className="mr-1.5 inline-flex flex-wrap items-center gap-1">
+          <input
+            className={`${inputCls} w-52`}
+            placeholder={t("Reason (required - goes on the record)")}
+            value={voidReason}
+            onChange={(e) => setVoidReason(e.target.value)}
+          />
+          <button
+            className="rounded-md border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+            disabled={busy || !voidReason.trim()}
+            onClick={() =>
+              act(async () => {
+                await call("kamra.api.void_folio_charge",
+                  withPin({
+                    folio: folio.name,
+                    charge_row: c.name,
+                    reason: voidReason.trim(),
+                  }))
+                setVoidFor(null)
+                setVoidReason("")
+              })
+            }
+          >
+            {t("Confirm void")}
+          </button>
+          <button
+            className="text-xs text-zinc-400 hover:text-zinc-700"
+            onClick={() => {
+              setVoidFor(null)
+              setVoidReason("")
+            }}
+          >
+            {t("Cancel")}
+          </button>
+        </span>
+      ) : (
+        <button
+          aria-label={t("Void this charge")}
+          className="mr-1.5 inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-500 hover:border-rose-400 hover:text-rose-700"
+          onClick={() => {
+            setVoidFor(c.name)
+            setVoidReason("")
+          }}
+        >
+          <Trash2 className="size-3" aria-hidden />
+          {t("Void")}
+        </button>
+      ))}
+    {open && !voided && !selected.has(c.name) && (
+      <button
+        aria-label={t("Move or split this charge")}
+        className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-500 hover:border-brand-400 hover:text-zinc-800"
+        onClick={() =>
+          setSelected((prev) => new Set(prev).add(c.name))
+        }
+      >
+        <ArrowRightLeft className="size-3" aria-hidden />
+        {t("Move")}
+      </button>
+    )}
+  </>
+  const chargeLabels = (c: Charge, voided: boolean) => <>
+    {voided && (
+      <span className="ml-1 rounded bg-zinc-100 px-1 text-xs text-zinc-500">{t("Voided")}</span>
+    )}
+    {c.allowance_serial && (
+      <Link to={`/allowance-voucher/${encodeURIComponent(c.allowance_serial)}`}
+        className="ml-1 font-mono text-xs text-brand-700 hover:underline print:text-zinc-500 print:no-underline"
+        title={t("Print voucher")}>
+        {c.allowance_serial}
+      </Link>
+    )}
+  </>
+  const targets = siblings.filter(
+    (s) => s.status === "Open" && s.name !== folio.name,
+  )
+  const movePanel = <>
+    {open && selected.size > 0 && (() => {
+      const sel = folio.charges.filter((c) => selected.has(c.name))
+      const selTotal = sel.reduce((s, c) => s + (c.total || 0), 0)
+      const one = sel.length === 1 ? sel[0] : null
+      // an extra and its levy move and split together, so what
+      // goes includes the lines that share a ticked line's key
+      const links = new Set(sel.map((c) => c.levy_link).filter(Boolean))
+      const goingTotal = folio.charges
+        .filter((c) => selected.has(c.name) || (
+          !!c.levy_link && links.has(c.levy_link) && c.amount > 0 && !c.reversal_of
+          && !folio.charges.some((r) => r.reversal_of === c.name)))
+        .reduce((s, c) => s + (c.total || 0), 0)
+      const v = partVal.trim()
+      const isPct = v.endsWith("%")
+      const num = Number(v.replace("%", ""))
+      const partOk =
+        !!one && !!v && num > 0 &&
+        (isPct ? num < 100 : num < (one.amount || 0))
+      const partBad = !!one && !!v && !partOk
+      const movedTotal = !one || !partOk
+        ? goingTotal
+        : (isPct
+          ? ((one.total || 0) * num) / 100
+          : num * (1 + (one.gst_rate || 0) / 100))
+          + (goingTotal - (one.total || 0)) * (isPct ? num / 100 : num / one.amount)
+      const moveTo = (to: string) =>
+        act(async () => {
+          if (one && partOk) {
+            await call("kamra.api.split_folio_charge", {
+              from_folio: folio.name,
+              charge_row: one.name,
+              to_folio: to,
+              percent: isPct ? num : null,
+              amount: isPct ? null : num,
+            })
+          } else {
+            await call("kamra.api.transfer_folio_charges", {
+              from_folio: folio.name,
+              charge_rows: [...selected],
+              to_folio: to,
+            })
+          }
+          setSelected(new Set())
+          setPartVal("")
+        })
+      const moveToNew = (type: "Extra" | "Company") =>
+        act(async () => {
+          const r = await call<{ folio: string }>(
+            "kamra.api.split_folio",
+            { reservation: data.stay.reservation, folio_type: type },
+          )
+          if (one && partOk) {
+            await call("kamra.api.split_folio_charge", {
+              from_folio: folio.name,
+              charge_row: one.name,
+              to_folio: r.folio,
+              percent: isPct ? num : null,
+              amount: isPct ? null : num,
+            })
+          } else {
+            await call("kamra.api.transfer_folio_charges", {
+              from_folio: folio.name,
+              charge_rows: [...selected],
+              to_folio: r.folio,
+            })
+          }
+          setSelected(new Set())
+          setPartVal("")
+        })
+      return (
+        <div className="mb-3 rounded-xl border border-brand-200 bg-brand-50/40 p-3 text-sm print:hidden">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">
+              {tn(sel.length, "{n} line · {cur}{amount} selected", "{n} lines · {cur}{amount} selected", {
+                cur: cur(),
+                amount: inr(selTotal),
+              })}
+            </span>
+            {one && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-zinc-600">
+                <span>· {t("move only")}</span>
+                <input
+                  className="w-24 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs"
+                  aria-label={t("Part to move (percent, or {cur} before {tax})", { cur: cur(), tax: taxLabel() })}
+                  placeholder={t("30% or 1500")}
+                  value={partVal}
+                  onChange={(e) => setPartVal(e.target.value)}
+                />
+                <span className="text-zinc-400">
+                  ({cur()} = {t("before {tax}", { tax: taxLabel() })})
+                </span>
+              </span>
+            )}
+            <button
+              className="ml-auto text-xs text-zinc-400 hover:text-zinc-700"
+              onClick={() => {
+                setSelected(new Set())
+                setPartVal("")
+              }}
+            >
+              {t("Clear")}
+            </button>
+          </div>
+          {partBad && (
+            <p className="mt-1.5 text-xs text-rose-600">
+              {t("Enter 1-99%, or a {cur} amount under the line's {cur}{amount} (before {tax}).", {
+                cur: cur(),
+                amount: inr(one!.amount),
+                tax: taxLabel(),
+              })}
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-zinc-500">
+              {t("Send {cur}{amount} to", { cur: cur(), amount: inr(movedTotal) })}
+            </span>
+            {targets.map((s) => (
+              <button
+                key={s.name}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs hover:border-brand-400 disabled:opacity-50"
+                disabled={busy || partBad}
+                onClick={() => moveTo(s.name)}
+              >
+                <span className="font-medium">
+                  {folioLabel(siblings, s, t)}
+                </span>
+                <span
+                  className={
+                    s.balance > 0
+                      ? "ml-1.5 text-amber-600"
+                      : "ml-1.5 text-zinc-400"
+                  }
+                >
+                  {t("owes {cur}{amount}", { cur: cur(), amount: inr(s.balance) })}
+                </span>
+              </button>
+            ))}
+            <button
+              className="rounded-lg border border-dashed border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-600 hover:border-brand-400 disabled:opacity-50"
+              disabled={busy || partBad}
+              onClick={() => moveToNew("Company")}
+            >
+              {t("+ New Company folio")}
+            </button>
+            <button
+              className="rounded-lg border border-dashed border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-600 hover:border-brand-400 disabled:opacity-50"
+              disabled={busy || partBad}
+              onClick={() => moveToNew("Extra")}
+            >
+              {t("+ New Extra folio")}
+            </button>
+          </div>
+        </div>
+      )
+    })()}
+  </>
+  const creditActions = <>
+    {linkedCredit ? (
+      canRecordLinkedCredit ? (
+        <SarawatAllowanceRefund key={folio.name} folio={folio.name} onChanged={load} />
+      ) : <p className="mt-2 text-xs text-amber-800 print:hidden">يتطلب رد رصيد الخصم مراجعة المستخدم المخوّل.</p>
+    ) : refund ? (
+      <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2">
+        <input className={`${inputCls} w-24`} type="number" placeholder={translate(cur())}
+          value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value })} />
+        <select className={inputCls} value={refund.mode}
+          onChange={(e) => setRefund({ ...refund, mode: e.target.value })}>
+          {PAY_MODES.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+        </select>
+        <input className={`${inputCls} flex-1`} placeholder={t("Reason (required - e.g. deposit returned)")}
+          value={refund.reason} onChange={(e) => setRefund({ ...refund, reason: e.target.value })} />
+        <Button variant="outline" className="text-rose-600" disabled={busy || !refund.amount || !refund.reason.trim()}
+          onClick={() => act(async () => {
+            await call("kamra.api.refund_folio_payment", withPin({
+              folio: folio.name, amount: Number(refund.amount),
+              mode: refund.mode, reason: refund.reason,
+            }))
+            setRefund(null)
+          })}>
+          {t("Refund")}
+        </Button>
+        <Button variant="ghost" onClick={() => setRefund(null)}>✕</Button>
+      </div>
+    ) : folio.balance < 0 && (
+      /* only money the guest is owed goes back; a guest who still
+         owes settles first (the server refuses it too) */
+      <button className="mt-1 text-xs font-medium text-rose-600 hover:underline"
+        onClick={() => setRefund({ amount: String(-folio.balance), mode: "Cash", reason: "" })}>
+        {data.security_collection_disabled ? "رد مبلغ زائد" : t("Refund money (deposit return / over-collection)")}
+      </button>
+    )}
+  </>
+  const guestTools = <>
+    {data.guest?.guest_id && (
+      <Fact label={t("Nationality")}>
+        <EditableNationality
+          guestId={data.guest.guest_id}
+          value={data.guest.nationality}
+          onSaved={(nationality) =>
+            setData((d) =>
+              d
+                ? {
+                    ...d,
+                    guest: { ...d.guest, nationality },
+                  }
+                : d,
+            )
+          }
+        />
+      </Fact>
+    )}
+    {fxRates.length > 0 && (
+      <label className="flex items-center justify-end gap-2 text-xs text-zinc-500 print:hidden">
+        {t("Show in")}
+        <select className="rounded border border-zinc-200 px-1.5 py-0.5"
+          value={showIn} onChange={(e) => setShowIn(e.target.value)}>
+          <option value="">{t("Hotel currency only")}</option>
+          {fxRates.map((r) => <option key={r.currency}>{r.currency}</option>)}
+        </select>
+      </label>
+    )}
+    {shown && (
+      <p className="text-xs text-zinc-600">
+        {t("Approx. {cur} {total} (balance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}.", {
+          cur: shown.currency, total: inr(shown.grand_total), balance: inr(shown.balance),
+          rate: shown.rate, date: shown.rate_date, home: shown.home_currency,
+        })}
+      </p>
+    )}
+  </>
+  const managing = toolsFor === folio.name
+  const chargeById = new Map(folio.charges.map(c => [c.name, c]))
+
   return (
     <div>
       {officialSite && compactReceptionFolio && open && stay?.reservation && (
@@ -587,14 +921,21 @@ export default function FolioView() {
           <button type="button" title="اختر حفظ بتنسيق PDF في نافذة الطباعة" onClick={printCopy}>حفظ PDF</button>
           <button type="button" aria-expanded={toolsFor===folio.name} onClick={()=>{
             if(simple) expand(true)
+            if(managing) {
+              setSelected(new Set())
+              setPartVal("")
+              setVoidFor(null)
+              setVoidReason("")
+              setRefund(null)
+              setShowCancel(false)
+            }
             setToolsFor(toolsFor===folio.name?"":folio.name)
           }}>المزيد {toolsFor===folio.name?"−":"+"}</button>
         </div>
-        <FolioSheet data={data} discount={receptionDiscount} before={roomAfterDiscount+receptionDiscount} extra={postedDiscount}/>
       </>}
       {branded && !!pendingAllowance && pendingAllowance>0 && <p className="mx-auto max-w-[1020px] p-2 text-amber-900 print:hidden">خصومات بانتظار الاعتماد · {receiptMoney(pendingAllowance)} خارج الصافي</p>}
       {branded && unallocatedAdvance && <p className="mx-auto max-w-[1020px] p-2 text-amber-900 print:hidden">دفعة مقدمة غير مخصصة. لم تُثبّت رسوم الإقامة بعد.</p>}
-      {sarawatFolioPresentation && !simple && (!branded || toolsFor===folio.name) && (
+      {!branded && sarawatFolioPresentation && !simple && (
         <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
           <h2 className="mb-3 text-sm font-semibold">{open ? "ملخص الحساب قبل الإغلاق" : "ملخص الفاتورة الأصلية"}</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -644,15 +985,17 @@ export default function FolioView() {
           </p>
         </section>
       )}
-      <div hidden={branded&&toolsFor!==folio.name} className={branded?"print:hidden mx-auto max-w-[1020px] rounded-xl border bg-white p-3 mb-3":""}>
+      <div hidden={branded&&!managing} className={branded?"print:hidden mx-auto max-w-[1020px] rounded-xl border bg-white p-3 mb-3":""}>
       <div className={simple?"hidden":"mb-4 flex flex-wrap gap-2 items-center justify-between print:hidden"}>
-        <Link
-          to="/billing"
-          className="inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-          {t("Billing")}
-        </Link>
+        {!branded && (
+          <Link
+            to="/billing"
+            className="inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"
+          >
+            <ArrowLeft className="size-4" aria-hidden />
+            {t("Billing")}
+          </Link>
+        )}
         <div className="flex flex-wrap gap-2">
           {siblings.length > 1 && (
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-zinc-100 p-1">
@@ -895,6 +1238,20 @@ export default function FolioView() {
         </section>
       )}
 
+        {branded && managing && (
+          <div dir="rtl" className="grid gap-3 text-sm">
+            <div className="flex flex-wrap items-center gap-4">
+              {guestTools}
+              {data.bill_to?.gstin && loc.integrations.verify_tax_id &&
+                <VerifyTaxId taxId={data.bill_to.gstin} name={data.bill_to.name} />}
+            </div>
+            {folio.payments.length > 0 && creditActions}
+            {netByMethod.size > 0 && <div className="flex flex-wrap gap-3">
+              <span>صافي المقبوض حسب طريقة الدفع</span>
+              {[...netByMethod].map(([mode,value])=><span key={mode}>{translate(mode)} · {receiptMoney(value)}</span>)}
+            </div>}
+          </div>
+        )}
       </div>
       {!compactReceptionFolio && showCancel && !open && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm print:hidden">
@@ -1023,8 +1380,23 @@ export default function FolioView() {
         )
       })()}
 
-      <details open={!branded} className={branded?"print:hidden mx-auto max-w-[1020px] mb-3":""}>
-        <summary className={branded?"cursor-pointer text-sm text-emerald-900 p-2":"hidden"}>تفاصيل الحساب الأصلية وإدارة البنود</summary>
+      {branded ? (
+        <FolioSheet data={data} discount={receptionDiscount} before={roomAfterDiscount+receptionDiscount}
+          extra={postedDiscount} managing={managing} movePanel={managing && open && movePanel}
+          actionsFor={(id) => {
+            const row = chargeById.get(id)
+            if (!row) return null
+            const voided = isVoided(row)
+            return <>
+              {chargeLabels(row, voided)}
+              {open && managing && !voided && <span className="sv-actions print:hidden">
+                {selectCharge(row, voided)}
+                {chargeActions(row, voided)}
+              </span>}
+            </>
+          }}
+        />
+      ) : (
       <Card className={(simple?"hidden print:block ":"")+"print:border-0 print:shadow-none"}>
         <CardContent className="py-6">
           <div className="mb-4 flex items-center justify-center gap-3">
@@ -1180,169 +1552,12 @@ export default function FolioView() {
           </dl>
 
           {(() => {
-            const targets = siblings.filter(
-              (s) => s.status === "Open" && s.name !== folio.name,
-            )
             // moving is always possible on an open folio - the Move panel
             // can mint a fresh Extra/Company folio as the destination
             const editable = open // charges can be voided on any open folio
             return (
               <>
-                {open && selected.size > 0 && (() => {
-                  const sel = folio.charges.filter((c) => selected.has(c.name))
-                  const selTotal = sel.reduce((s, c) => s + (c.total || 0), 0)
-                  const one = sel.length === 1 ? sel[0] : null
-                  // an extra and its levy move and split together, so what
-                  // goes includes the lines that share a ticked line's key
-                  const links = new Set(sel.map((c) => c.levy_link).filter(Boolean))
-                  const goingTotal = folio.charges
-                    .filter((c) => selected.has(c.name) || (
-                      !!c.levy_link && links.has(c.levy_link) && c.amount > 0 && !c.reversal_of
-                      && !folio.charges.some((r) => r.reversal_of === c.name)))
-                    .reduce((s, c) => s + (c.total || 0), 0)
-                  const v = partVal.trim()
-                  const isPct = v.endsWith("%")
-                  const num = Number(v.replace("%", ""))
-                  const partOk =
-                    !!one && !!v && num > 0 &&
-                    (isPct ? num < 100 : num < (one.amount || 0))
-                  const partBad = !!one && !!v && !partOk
-                  const movedTotal = !one || !partOk
-                    ? goingTotal
-                    : (isPct
-                      ? ((one.total || 0) * num) / 100
-                      : num * (1 + (one.gst_rate || 0) / 100))
-                      + (goingTotal - (one.total || 0)) * (isPct ? num / 100 : num / one.amount)
-                  const moveTo = (to: string) =>
-                    act(async () => {
-                      if (one && partOk) {
-                        await call("kamra.api.split_folio_charge", {
-                          from_folio: folio.name,
-                          charge_row: one.name,
-                          to_folio: to,
-                          percent: isPct ? num : null,
-                          amount: isPct ? null : num,
-                        })
-                      } else {
-                        await call("kamra.api.transfer_folio_charges", {
-                          from_folio: folio.name,
-                          charge_rows: [...selected],
-                          to_folio: to,
-                        })
-                      }
-                      setSelected(new Set())
-                      setPartVal("")
-                    })
-                  const moveToNew = (type: "Extra" | "Company") =>
-                    act(async () => {
-                      const r = await call<{ folio: string }>(
-                        "kamra.api.split_folio",
-                        { reservation: data.stay.reservation, folio_type: type },
-                      )
-                      if (one && partOk) {
-                        await call("kamra.api.split_folio_charge", {
-                          from_folio: folio.name,
-                          charge_row: one.name,
-                          to_folio: r.folio,
-                          percent: isPct ? num : null,
-                          amount: isPct ? null : num,
-                        })
-                      } else {
-                        await call("kamra.api.transfer_folio_charges", {
-                          from_folio: folio.name,
-                          charge_rows: [...selected],
-                          to_folio: r.folio,
-                        })
-                      }
-                      setSelected(new Set())
-                      setPartVal("")
-                    })
-                  return (
-                    <div className="mb-3 rounded-xl border border-brand-200 bg-brand-50/40 p-3 text-sm print:hidden">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">
-                          {tn(sel.length, "{n} line · {cur}{amount} selected", "{n} lines · {cur}{amount} selected", {
-                            cur: cur(),
-                            amount: inr(selTotal),
-                          })}
-                        </span>
-                        {one && (
-                          <span className="inline-flex items-center gap-1.5 text-xs text-zinc-600">
-                            <span>· {t("move only")}</span>
-                            <input
-                              className="w-24 rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs"
-                              aria-label={t("Part to move (percent, or {cur} before {tax})", { cur: cur(), tax: taxLabel() })}
-                              placeholder={t("30% or 1500")}
-                              value={partVal}
-                              onChange={(e) => setPartVal(e.target.value)}
-                            />
-                            <span className="text-zinc-400">
-                              ({cur()} = {t("before {tax}", { tax: taxLabel() })})
-                            </span>
-                          </span>
-                        )}
-                        <button
-                          className="ml-auto text-xs text-zinc-400 hover:text-zinc-700"
-                          onClick={() => {
-                            setSelected(new Set())
-                            setPartVal("")
-                          }}
-                        >
-                          {t("Clear")}
-                        </button>
-                      </div>
-                      {partBad && (
-                        <p className="mt-1.5 text-xs text-rose-600">
-                          {t("Enter 1-99%, or a {cur} amount under the line's {cur}{amount} (before {tax}).", {
-                            cur: cur(),
-                            amount: inr(one!.amount),
-                            tax: taxLabel(),
-                          })}
-                        </p>
-                      )}
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs text-zinc-500">
-                          {t("Send {cur}{amount} to", { cur: cur(), amount: inr(movedTotal) })}
-                        </span>
-                        {targets.map((s) => (
-                          <button
-                            key={s.name}
-                            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs hover:border-brand-400 disabled:opacity-50"
-                            disabled={busy || partBad}
-                            onClick={() => moveTo(s.name)}
-                          >
-                            <span className="font-medium">
-                              {folioLabel(siblings, s, t)}
-                            </span>
-                            <span
-                              className={
-                                s.balance > 0
-                                  ? "ml-1.5 text-amber-600"
-                                  : "ml-1.5 text-zinc-400"
-                              }
-                            >
-                              {t("owes {cur}{amount}", { cur: cur(), amount: inr(s.balance) })}
-                            </span>
-                          </button>
-                        ))}
-                        <button
-                          className="rounded-lg border border-dashed border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-600 hover:border-brand-400 disabled:opacity-50"
-                          disabled={busy || partBad}
-                          onClick={() => moveToNew("Company")}
-                        >
-                          {t("+ New Company folio")}
-                        </button>
-                        <button
-                          className="rounded-lg border border-dashed border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-600 hover:border-brand-400 disabled:opacity-50"
-                          disabled={busy || partBad}
-                          onClick={() => moveToNew("Extra")}
-                        >
-                          {t("+ New Extra folio")}
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })()}
+                {movePanel}
                 <table className="mb-5 w-full text-sm">
                   <thead>
                     <tr className="border-b border-zinc-200 text-left text-xs font-medium uppercase tracking-wider text-zinc-500">
@@ -1366,7 +1581,7 @@ export default function FolioView() {
                   <tbody className="divide-y divide-zinc-100">
                     {folio.charges.map((c, i) => {
                       // a voided line and its reversal stay on the bill; neither is voided or moved again
-                      const voided = !!c.reversal_of || folio.charges.some((r) => r.reversal_of === c.name)
+                      const voided = isVoided(c)
                       const prefix = retailActivities.grocery + ": "
                       const grocery = sarawatRetail && c.charge_type === "Food & Beverage" &&
                         c.description?.startsWith(prefix)
@@ -1378,20 +1593,7 @@ export default function FolioView() {
                         <tr className={voided ? "text-zinc-400" : undefined}>
                           {open && (
                             <td className="py-2 pr-2 print:hidden">
-                              {!voided && <input
-                                type="checkbox"
-                                className="size-3.5 accent-brand-600"
-                                aria-label={t("Select charge")}
-                                checked={selected.has(c.name)}
-                                onChange={(e) =>
-                                  setSelected((prev) => {
-                                    const next = new Set(prev)
-                                    if (e.target.checked) next.add(c.name)
-                                    else next.delete(c.name)
-                                    return next
-                                  })
-                                }
-                              />}
+                              {selectCharge(c, voided)}
                             </td>
                           )}
                           <td className="py-2 pr-3 text-zinc-500">{c.posting_date}</td>
@@ -1401,16 +1603,7 @@ export default function FolioView() {
                             {description && (
                               <span className="text-zinc-500"> - {description}</span>
                             )}
-                            {voided && (
-                              <span className="ml-1 rounded bg-zinc-100 px-1 text-xs text-zinc-500">{t("Voided")}</span>
-                            )}
-                            {c.allowance_serial && (
-                              <Link to={`/allowance-voucher/${encodeURIComponent(c.allowance_serial)}`}
-                                className="ml-1 font-mono text-xs text-brand-700 hover:underline print:text-zinc-500 print:no-underline"
-                                title={t("Print voucher")}>
-                                {c.allowance_serial}
-                              </Link>
-                            )}
+                            {chargeLabels(c, voided)}
                           </td>
                           <td className="hidden py-2 pr-3 font-mono text-xs text-zinc-400 print:table-cell">
                             {lines.find((l) => l.row === c.name)?.service_code ?? ""}
@@ -1421,69 +1614,7 @@ export default function FolioView() {
                           <td className="py-2 text-right font-medium">{inr(c.total)}</td>
                           {editable && (
                             <td className="relative whitespace-nowrap py-2 pl-3 text-right print:hidden">
-                              {c.charge_type !== "Allowance" && !voided &&
-                                !(data.booking_discount_only && c.charge_type === "Room" && c.auto_posted) &&
-                                (voidFor === c.name ? (
-                                  <span className="mr-1.5 inline-flex items-center gap-1">
-                                    <input
-                                      className={`${inputCls} w-52`}
-                                      placeholder={t("Reason (required - goes on the record)")}
-                                      value={voidReason}
-                                      onChange={(e) => setVoidReason(e.target.value)}
-                                    />
-                                    <button
-                                      className="rounded-md border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                                      disabled={busy || !voidReason.trim()}
-                                      onClick={() =>
-                                        act(async () => {
-                                          await call("kamra.api.void_folio_charge",
-                                            withPin({
-                                              folio: folio.name,
-                                              charge_row: c.name,
-                                              reason: voidReason.trim(),
-                                            }))
-                                          setVoidFor(null)
-                                          setVoidReason("")
-                                        })
-                                      }
-                                    >
-                                      {t("Confirm void")}
-                                    </button>
-                                    <button
-                                      className="text-xs text-zinc-400 hover:text-zinc-700"
-                                      onClick={() => {
-                                        setVoidFor(null)
-                                        setVoidReason("")
-                                      }}
-                                    >
-                                      {t("Cancel")}
-                                    </button>
-                                  </span>
-                                ) : (
-                                  <button
-                                    aria-label={t("Void this charge")}
-                                    className="mr-1.5 inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-500 hover:border-rose-400 hover:text-rose-700"
-                                    onClick={() => {
-                                      setVoidFor(c.name)
-                                      setVoidReason("")
-                                    }}
-                                  >
-                                    <Trash2 className="size-3" aria-hidden />
-                                    {t("Void")}
-                                  </button>
-                                ))}
-                              {open && !voided && !selected.has(c.name) && (
-                                <button
-                                  aria-label={t("Move or split this charge")}
-                                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs text-zinc-500 hover:border-brand-400 hover:text-zinc-800"
-                                  onClick={() =>
-                                    setSelected((prev) => new Set(prev).add(c.name))
-                                  }
-                                >
-                                  <ArrowRightLeft className="size-3" aria-hidden />
-                                  {t("Move")}
-                                </button>
-                              )}
+                              {chargeActions(c, voided)}
                             </td>
                           )}
                         </tr>
@@ -1659,40 +1790,7 @@ export default function FolioView() {
                   </li>
                 ))}
               </ul>
-              {linkedCredit ? (
-                canRecordLinkedCredit ? (
-                  <SarawatAllowanceRefund key={folio.name} folio={folio.name} onChanged={load} />
-                ) : <p className="mt-2 text-xs text-amber-800 print:hidden">يتطلب رد رصيد الخصم مراجعة المستخدم المخوّل.</p>
-              ) : refund ? (
-                <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2">
-                  <input className={`${inputCls} w-24`} type="number" placeholder={translate(cur())}
-                    value={refund.amount} onChange={(e) => setRefund({ ...refund, amount: e.target.value })} />
-                  <select className={inputCls} value={refund.mode}
-                    onChange={(e) => setRefund({ ...refund, mode: e.target.value })}>
-                    {PAY_MODES.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
-                  </select>
-                  <input className={`${inputCls} flex-1`} placeholder={t("Reason (required - e.g. deposit returned)")}
-                    value={refund.reason} onChange={(e) => setRefund({ ...refund, reason: e.target.value })} />
-                  <Button variant="outline" className="text-rose-600" disabled={busy || !refund.amount || !refund.reason.trim()}
-                    onClick={() => act(async () => {
-                      await call("kamra.api.refund_folio_payment", withPin({
-                        folio: folio.name, amount: Number(refund.amount),
-                        mode: refund.mode, reason: refund.reason,
-                      }))
-                      setRefund(null)
-                    })}>
-                    {t("Refund")}
-                  </Button>
-                  <Button variant="ghost" onClick={() => setRefund(null)}>✕</Button>
-                </div>
-              ) : folio.balance < 0 && (
-                /* only money the guest is owed goes back; a guest who still
-                   owes settles first (the server refuses it too) */
-                <button className="mt-1 text-xs font-medium text-rose-600 hover:underline"
-                  onClick={() => setRefund({ amount: String(-folio.balance), mode: "Cash", reason: "" })}>
-                  {data.security_collection_disabled ? "رد مبلغ زائد" : t("Refund money (deposit return / over-collection)")}
-                </button>
-              )}
+              {creditActions}
             </div>
           )}
 
@@ -1724,7 +1822,7 @@ export default function FolioView() {
           )}
         </CardContent>
       </Card>
-      </details>
+      )}
 
       {open && (
         <div className="mt-4 grid gap-4 md:grid-cols-2 print:hidden">

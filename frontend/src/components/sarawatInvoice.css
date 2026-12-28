@@ -54,3 +54,9 @@
  .sv-sheet thead{display:table-header-group}
  .sv-sheet footer{break-inside:avoid}
 }
+.sv-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.sv-actions input:not([type=checkbox]){width:100%;min-width:0}
+.sv-actions>span{min-width:0;max-width:100%}
+@media print{
+  .sv-sheet .sv-private,.sv-sheet .sv-actions{display:none!important}
+}
