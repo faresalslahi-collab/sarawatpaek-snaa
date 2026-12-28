@@ -280,7 +280,7 @@ function FullBanquetFunction() {
 }
 
 const hallMoney = (amount: number, arabic: boolean) =>
-  amount.toLocaleString(arabic ? "ar-YE" : "en", { maximumFractionDigits: 2 }) + (arabic ? " ريال" : " YER")
+  amount.toLocaleString(officialHallVenue ? "en-US" : arabic ? "ar-YE" : "en", { maximumFractionDigits: 2 }) + (arabic ? " ريال" : " YER")
 
 type HallPayment = { amount: string; mode: string; reference: string; requestId: string }
 
@@ -508,7 +508,7 @@ function HallRentalDetail({ name }: { name: string }) {
               <tbody>{fn.receipts.map(r => <tr key={r.name} className="border-t border-zinc-100">
                 <td className="whitespace-nowrap px-2 py-2"><bdi>{r.receipt_date}</bdi></td>
                 <td className="px-2 py-2">{translate(r.kind)}
-                  <bdi className="block break-all text-xs text-zinc-500">{r.name}</bdi></td>
+                  <bdi className="block break-all text-xs text-zinc-500" dir="ltr">{officialHallVenue ? r.serial_no || "—" : r.name}</bdi></td>
                 <td className="px-2 py-2">{receiptMode(r.mode, r.reference)}</td>
                 <td className="px-2 py-2"><bdi className={officialHallVenue ? "sp-internal" : ""}>{r.reference || "—"}</bdi></td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums"><bdi>{money(r.kind === "Refund" ? -r.amount : r.amount)}</bdi></td>

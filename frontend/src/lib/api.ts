@@ -905,6 +905,7 @@ export interface QuoteRevision {
   change_note: string | null
 }
 export interface BanquetReceipt {
+  serial_no?: string
   name: string
   receipt_date: string
   kind: string

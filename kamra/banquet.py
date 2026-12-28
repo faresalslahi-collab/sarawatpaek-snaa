@@ -323,6 +323,11 @@ def function_sheet(function: str):
 		                     "base_price", "hourly_rate", "setup_styles",
 		                     "amenities"], as_dict=True) or {}
 	out = doc.as_dict()
+	from kamra.sarawat_hall_serial import numbers
+	serials = numbers(doc)
+	for row in out.get("receipts") or []:
+		if row["name"] in serials:
+			row["serial_no"] = serials[row["name"]]
 	out["venue_detail"] = venue
 	out["billable_pax"] = doc.billable_pax
 	out["received_total"] = float(doc.advance_received or 0)
@@ -2034,6 +2039,7 @@ def receipt_document(function: str, receipt: str):
 	banquet office takes needs a piece of paper against it - this is that
 	piece of paper."""
 	doc = _fn(function)
+	from kamra.sarawat_hall_serial import printed_number
 	row = next((r for r in doc.receipts if r.name == receipt), None)
 	if not row:
 		frappe.throw(_("No such receipt on this function."))
@@ -2049,7 +2055,7 @@ def receipt_document(function: str, receipt: str):
 		"header": {
 			"kind": "receipt", "title": _("Receipt"),
 			"reference": f"{doc.name}/{row.idx}",
-			"receipt_no": row.name,
+			"receipt_no": printed_number(doc, row),
 			"date": str(row.receipt_date),
 			"printed_on": str(now_datetime()),
 			"amount_in_words": loc.amount_in_words(pack, prop_doc, row.amount),

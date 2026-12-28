@@ -236,7 +236,7 @@ page_js = {"point-of-sale": "public/js/sarawat_erp_counter.js"}
 
 # before_install = "kamra.install.before_install"
 after_install = "kamra.install.after_install"
-after_migrate = ["kamra.install.after_migrate"]
+after_migrate = ["kamra.install.after_migrate", "kamra.sarawat_hall_serial.backfill"]
 
 # Uninstallation
 # ------------
@@ -369,6 +369,7 @@ for _dt, _events in {
 		_have = doc_events.setdefault(_dt, {}).get(_event)
 		doc_events[_dt][_event] = ([_have] if _have else []) + [f"kamra.notifications.{_fn}"]
 doc_events["Kamra Notification"] = {"after_insert": "kamra.realtime.notify"}
+doc_events["Venue Booking"]["on_update"].append("kamra.sarawat_hall_serial.assign")
 
 # A reservation booked/modified/cancelled moves availability, so fan the new
 # numbers out to the channel manager (Pipeline 1). Runs alongside the realtime

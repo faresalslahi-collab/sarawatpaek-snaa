@@ -1,0 +1,10 @@
+{
+ "doctype":"DocType","name":"Sarawat Hall Serial","module":"Kamra","engine":"InnoDB",
+ "autoname":"field:receipt_key","creation":"2026-12-28 23:53:00","modified":"2026-12-28 23:53:00",
+ "field_order":["receipt_key","serial_no","booking"],
+ "fields":[
+  {"fieldname":"receipt_key","fieldtype":"Data","label":"Receipt key","reqd":1,"unique":1},
+  {"fieldname":"serial_no","fieldtype":"Data","label":"Receipt number","reqd":1,"unique":1},
+  {"fieldname":"booking","fieldtype":"Data","label":"Booking","reqd":1,"search_index":1}
+ ],"permissions":[{"role":"System Manager","read":1}],"links":[],"actions":[],"states":[],"sort_field":"serial_no","sort_order":"DESC"
+}
