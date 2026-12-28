@@ -7574,7 +7574,8 @@ def _check_night_prices(property: str, room_type: str, check_in_date: str,
 	typed = normalize_night_prices(night_prices, check_in_date, check_out_date)
 	if not typed:
 		return {}
-	if not _can_set_rate():
+	from kamra.sarawat_campaign_price import permits_nights
+	if not _can_set_rate() and not permits_nights(property, room_type, check_in_date, check_out_date, night_prices):
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can set nightly prices."),
 		             frappe.PermissionError)
 	if voucher_code:
