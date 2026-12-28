@@ -1,3 +1,4 @@
+import { InvoiceSheet } from "../components/SarawatInvoice"
 import { PaymentSlip } from "../components/SarawatPaymentSlip"
 import { officialSite } from "../lib/officialWallets"
 /** Recreation desk (#632): gym, pool and spa access for in-house guests,
@@ -642,20 +643,25 @@ function Figure({ label, value }: { label: string; value: string }) {
 }
 
 interface ReceiptData {
-  serial_no?: string; number: string; who: string; item: string; date: string; amount: number; paid_by: string; note: string
+  words?:string; serial_no?: string; number: string; who: string; item: string; date: string; amount: number; paid_by: string; note: string
   property: { property_name?: string; address?: string; city?: string }
 }
 
 /** A walk-in's or a membership's receipt, to print. Not a tax invoice. */
 function Receipt({ name, onClose }: { name: string; onClose: () => void }) {
   const { t } = useT()
+  const [view,setView]=useState(false)
   const [r, setR] = useState<ReceiptData | null>(null)
   useEffect(() => { call<ReceiptData>("kamra.recreation.receipt", { name }).then(setR).catch(() => setR(null)) }, [name])
   if (!r) return null
   if (officialSite && r.serial_no) return <div>
-    <PaymentSlip slip={{number:r.serial_no,day:r.date.slice(0,10),source:r.number,who:r.who,title:r.item,amount:r.amount,method:r.paid_by}}/>
+    {view ? <InvoiceSheet title="بيان خدمة مدفوعة" number={r.number} date={r.date.slice(0,10)} facts={[["العميل",r.who]]}
+      items={[{name:r.item,qty:1,rate:r.amount,total:r.amount}]} total={r.amount} paid={r.amount} words={r.words} discount={0}
+      payments={[{serial:r.serial_no,date:r.date.slice(0,10),amount:r.amount,mode:t(r.paid_by)}]} footer="بيان خدمة وليس فاتورة ضريبية"/>
+    : <PaymentSlip slip={{words:r.words,number:r.serial_no,day:r.date.slice(0,10),source:r.number,who:r.who,title:r.item,amount:r.amount,method:r.paid_by}}/>}
     <div className="flex gap-4 print:hidden">
-      <button type="button" onClick={()=>window.print()}>طباعة السند</button>
+      <button type="button" onClick={()=>setView(!view)}>{view?"عرض السند":"بيان الخدمة"}</button>
+      <button type="button" onClick={()=>window.print()}>طباعة / حفظ PDF</button>
       <button type="button" onClick={onClose}>إغلاق</button>
     </div>
   </div>

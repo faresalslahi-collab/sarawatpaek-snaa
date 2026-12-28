@@ -91,6 +91,11 @@ def backfill():
 		_allocate(*row)
 
 
+def receipt_words(value):
+	from kamra.localization.words import amount_in_words
+	return amount_in_words(value, "YER")
+
+
 def decorate_folio(data, res):
 	if not res or not _active(res.property) or not data.get("payments"):
 		return data
@@ -105,7 +110,7 @@ def decorate_folio(data, res):
 	for original, p in zip(data["payments"], rows):
 		serial = numbers.get("FP-" + p.name)
 		if serial and p.name not in rev and _eligible(p):
-			original.update(dict(serial_no=serial, receipt_activity=title, receipt_unit=unit))
+			original.update(dict(serial_no=serial, receipt_activity=title, receipt_unit=unit, receipt_words=receipt_words(p.amount)))
 	return data
 
 
@@ -122,7 +127,7 @@ def recreation_number(doc):
 
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
-def order_slip(order: str):
+def order_slip(order: str, invoice: int = 0):
 	"""Read an existing paid order only. No free-form reference, user or guest data."""
 	from kamra.sarawat_room_alerts import is_monitor_owner
 	from kamra.authz import is_agent_identity
@@ -149,5 +154,16 @@ def order_slip(order: str):
 	if amount <= 0 or (row.paid_amount and round(amount,2) != round(row.paid_amount,2)):
 		frappe.throw("راجع مطابقة سند التحصيل.")
 	title = {"admission":"تذاكر المجالس","shisha":"الشيش","grocery":"البقالة"}.get(activity, "نقطة البيع")
-	return dict(number=row.serial_no, day=str(row.business_date), title=title, source=order,
-		method=row.payment_mode or row.mode, amount=amount)
+	result = dict(number=row.serial_no, day=str(row.business_date), title=title, source=order,
+		method=row.payment_mode or row.mode, amount=amount, words=receipt_words(amount))
+
+	if invoice:
+		from kamra.pos import _bill_data
+		doc = frappe.get_doc("POS Order", order)
+		bill = _bill_data(doc)
+		result.update(total=bill["grand_total"], discount=bill["discount_amount"] or 0,
+			refunded=doc.refunded_amount or 0, words=receipt_words(bill["grand_total"]),
+			tax=sum(part["amount"] for part in bill["tax_parts"]), levy=(bill["levy"] or {}).get("amount", 0),
+			items=[dict(name=i["item_name"], qty=i["qty"], rate=i["rate"], total=i["amount"])
+				for i in bill["items"]])
+	return result

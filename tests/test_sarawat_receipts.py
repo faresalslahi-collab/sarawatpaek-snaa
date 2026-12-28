@@ -48,6 +48,7 @@ class Receipts(TestCase):
         self.f._dict = lambda p:N(**p)
         self.env = {}
         ctx=patch.dict('sys.modules',{'frappe':self.f,
+            'kamra.localization.words':N(amount_in_words=lambda amount,currency:f'{amount} {currency}'),
             'kamra.authz':N(require_perm=lambda *args:lambda fn:fn, is_agent_identity=lambda:False),
             'kamra.sarawat_finance_scope':N(OFFICIAL='official',PROPERTY='P'),
             'kamra.sarawat_hall_serial':N(**fixture.env),
@@ -87,6 +88,17 @@ class Receipts(TestCase):
               posted_by='clerk',outlet='admission',business_date='2026-12-02')
         self.f.db.sql=Mock(return_value=[row])
         self.assertEqual(self.env['order_slip']('ticket')['number'],'202600003')
+        self.f.get_doc=Mock(return_value=N(refunded_amount=0))
+        bill=dict(grand_total=200,discount_amount=0,tax_parts=[],levy=None,
+                  items=[dict(item_name='Entry',rate=100,qty=2,amount=200)],cashier='private@example.org')
+        with patch.dict('sys.modules',{'kamra.pos':N(_bill_data=lambda doc:bill)}):
+            count=self.db.total_changes
+            view=self.env['order_slip']('ticket',1)
+            self.assertEqual(view,self.env['order_slip']('ticket',1))
+            self.assertEqual(view['number'],'202600003')
+            self.assertEqual(view['items'][0]['qty'],2)
+            self.assertNotIn('@',str(view))
+            self.assertEqual(count,self.db.total_changes)
         row.posted_by='another'
         self.assertRaises(ValueError,self.env['order_slip'],'ticket')
         row.posted_by='clerk'

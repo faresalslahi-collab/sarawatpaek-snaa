@@ -919,6 +919,8 @@ export interface FunctionAlert {
   message: string
 }
 export interface FunctionSheet {
+  invoice_number?: string | null
+  invoice_date?: string | null
   name: string
   property: string
   venue: string

@@ -7,7 +7,7 @@ import "../screens/banquet/hallRentalPrint.css"
 
 type Slip = {
   number: string; day: string; title: string; method: string; amount: number
-  source: string; who?: string; unit?: string; kind?: string
+  source: string; words?:string; who?: string; unit?: string; kind?: string
 }
 
 const tender: Record<string,string> = {
@@ -28,6 +28,7 @@ export function PaymentSlip({slip:s}:{slip:Slip}) {
       <span>{s.kind==="Advance"?"دفعة مقدمة":s.kind==="Security Deposit"?"تأمين مسترد":"المبلغ المقبوض"}</span>
       <strong><bdi>{receiptMoney(s.amount)}</bdi></strong>
     </section>
+    {s.words&&<p>{publicField(s.words)}</p>}
     <p>هذا السند يخص الدفعة الموضحة فقط.</p>
     <footer><span>توقيع العميل</span><span>توقيع أمين الصندوق</span></footer>
   </article>

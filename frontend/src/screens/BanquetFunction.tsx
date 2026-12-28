@@ -1,3 +1,4 @@
+import { InvoiceSheet } from "../components/SarawatInvoice"
 import { useWalletCheck, ApprovedWallet } from "../components/WalletCheck"
 import { walletNames, walletCodes, isWallet } from "../lib/officialWallets"
 /*  One function, end to end.
@@ -305,6 +306,7 @@ function HallRentalDetail({ name }: { name: string }) {
   const [dialogError, setDialogError] = useState("")
   const inFlight = useRef(false)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [showSheet,setShowSheet] = useState(false)
   const [invoice, setInvoice] = useState("")
   const route = useLocation()
   const navigate = useNavigate()
@@ -436,6 +438,22 @@ function HallRentalDetail({ name }: { name: string }) {
     [label("Time slot", "الفترة"), [translate(fn.session), times].filter(Boolean).join(" · ") || "—"],
     [label("Attendance", "عدد الحضور"), fn.attendees > 0 ? String(fn.attendees) : "—"],
   ]
+  if(officialHallVenue && showSheet && !unpriced && !fn.posted_to_folio) {
+    const issued=fn.invoice_number
+    return <div dir="rtl">
+      <div className="sv-bar">
+        <button onClick={()=>window.print()}>طباعة / حفظ PDF</button>
+        <button onClick={()=>setShowSheet(false)}>العودة للحجز</button>
+      </div>
+      <InvoiceSheet title={issued?"فاتورة القاعة":"فاتورة أولية للقاعة"} provisional={!issued}
+        number={issued||fn.name} date={fn.invoice_date||""}
+        facts={[["العميل",fn.billing_name||fn.customer_name],["القاعة",hallName],["تاريخ المناسبة",dates],["الحجز",fn.name]]}
+        items={fn.items.filter(x=>x.chargeable).map(x=>({name:x.item_type==="Venue Rental"?"إيجار القاعة":x.item_name,qty:x.qty,rate:x.rate,total:x.total}))}
+        payments={fn.receipts.map(r=>({serial:r.serial_no,date:r.receipt_date,mode:receiptMode(r.mode,r.reference)+" · "+translate(r.kind),amount:r.kind==="Refund"?-r.amount:r.amount}))}
+        total={fn.grand_total} paid={fn.advance_received} balance={fn.balance_due} discount={fn.discount_amount||0}
+        notes={[["قبل الخصم",money(fn.subtotal)],["الضريبة",money(fn.tax_amount)]]}/>
+    </div>
+  }
   const receiptsTitle = label("Payment receipts", "سندات القبض")
   return (
     <main className="mx-auto max-w-5xl space-y-5" data-hall-print={receipt ? undefined : "summary"}>
@@ -447,8 +465,9 @@ function HallRentalDetail({ name }: { name: string }) {
           <h1 className="text-xl font-semibold">{label("Hall booking", "حجز القاعة")}</h1>
           <p className="mt-1 text-sm text-zinc-500">{fn.event_name || hallName} · <bdi>{fn.name}</bdi></p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <StatusPill status={fn.status} />
+          {officialHallVenue && !unpriced && !fn.posted_to_folio && <Button variant="outline" onClick={()=>setShowSheet(true)}>عرض الفاتورة</Button>}
           <Button variant="outline" disabled={busy} onClick={() => window.print()}><Printer className="size-4" />
             {label("Print booking summary", "طباعة ملخص الحجز")}</Button>
           {canEdit && <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>

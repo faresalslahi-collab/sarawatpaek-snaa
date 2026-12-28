@@ -1,0 +1,99 @@
+import { createPortal } from "react-dom"
+import { useState, type ReactNode } from "react"
+import { call } from "../lib/api"
+import { officialSite } from "../lib/officialWallets"
+import { HallBrand, publicField as safe } from "../screens/banquet/SarawatReceipt"
+import { receiptMoney, SlipButton } from "./SarawatPaymentSlip"
+import type { InvoiceData } from "../screens/FolioView"
+import { t } from "../lib/i18n"
+import "./sarawatInvoice.css"
+
+type Pair = [string, unknown]
+type Item = {name:string; date?:string; qty:number; rate:number; total:number}
+type Payment = {serial?:string; date:string; mode:string; amount:number; action?:ReactNode}
+type Sheet = {
+  title:string; number:string; date:string; facts:Pair[]; items:Item[]; payments:Payment[]
+  total:number; discount:number; paid?:number; balance?:number; words?:string
+  notes?:Pair[]; provisional?:boolean; footer?:string|null
+}
+const digits=(v:unknown)=>safe(v).replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))
+const amount=(v:number)=><bdi dir="ltr">{Number(v).toLocaleString("en-US",{maximumFractionDigits:2})}</bdi>
+const method=(m:string)=>({Cash:"نقداً","Bank Transfer":"حوالة",JIB:"جيب",KURAIMI:"الكريمي",ONE_CASH:"ون كاش"}[m] || t(m || "Other"))
+function details(pairs:Pair[]) {
+  return pairs.filter(([,v])=>v!=null && v!=="" && !/[@＠]/.test(String(v))).map(([k,v],i)=>
+    <div key={i}><dt>{k}</dt><dd><bdi>{digits(v)}</bdi></dd></div>)
+}
+
+export function InvoiceSheet({title,number,date,facts,items,payments,total,discount,paid,balance,words,notes,provisional,footer}:Sheet) {
+  const status=provisional?"أولية":balance==null?"":balance<0?"رصيد دائن":balance>0?"مستحق":total>0?"مسدد بالكامل":"لا يوجد رصيد"
+  const metrics:[string, number|undefined][]=[["صافي الفاتورة",total],["الخصم",discount],["صافي المدفوع",paid],
+    [balance!=null&&balance<0?"لصالح العميل":"المتبقي",balance==null?undefined:Math.abs(balance)]]
+  return <article className="sv-sheet" dir="rtl" lang="ar" data-hall-print="invoice">
+    <HallBrand/>
+    <div className="sv-head"><h1>{title}</h1><bdi dir="ltr">{digits(number).split("-").map((part,i)=><span key={i}>{i>0&&"-"}<bdi>{part}</bdi></span>)}</bdi><bdi>{digits(date)}</bdi>
+      {status && <strong className={balance===0&&!provisional?"sv-clear":""}>{status}</strong>}</div>
+    <dl className="sv-facts">{details(facts)}</dl>
+    <div className="sv-metrics">{metrics.map(([k,v])=>v!=null&&<div key={k}>{k}<strong>{amount(v)} <small>ريال</small></strong></div>)}</div>
+    {!!notes?.length && <dl className="sv-notes">{details(notes)}</dl>}
+    <h2>تفاصيل الخدمات <small>بالريال اليمني</small></h2>
+    {items.length?<table><thead><tr><th>البند</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead>
+      <tbody>{items.map((v,i)=><tr key={i}><td>{digits(v.name)}{v.date&&<small><bdi>{digits(v.date)}</bdi></small>}</td>
+      <td>{amount(v.qty)}</td><td>{amount(v.rate)}</td><td>{amount(v.total)}</td></tr>)}</tbody></table>:<p>لم تُسجّل رسوم بعد.</p>}
+    <h2>المدفوعات <small>بالريال اليمني</small></h2>
+    {payments.length?<table><thead><tr><th>رقم السند</th><th>التاريخ</th><th>طريقة الدفع</th><th>المبلغ</th></tr></thead>
+      <tbody>{payments.map((v,i)=><tr key={i}><td><bdi>{digits(v.serial)}</bdi>{v.action}</td><td><bdi>{digits(v.date)}</bdi></td>
+      <td>{digits(v.mode)}</td><td>{amount(v.amount)}</td></tr>)}</tbody></table>:<p>لا توجد دفعات مسجّلة في هذا المستند.</p>}
+    <div className="sv-end"><div><strong>صافي الفاتورة</strong> {words&&<span>{digits(words)}</span>}</div><strong>{receiptMoney(total)}</strong></div>
+    <footer>{footer&&!footer.includes("@")&&digits(footer)}<span>فندق ومنتجع السروات بارك</span></footer>
+  </article>
+}
+
+export function FolioSheet({data,discount,before,extra}:{data:InvoiceData;discount:number;before:number;extra:number}) {
+  const {folio:f,stay:s,document:d}=data
+  const room=s?.room?.split("-").pop()?.trim()
+  const majlis=f.payments.some(p=>p.receipt_activity==="إيجار مجلس")||/(PMJ|VMJ)-/.test(s?.room_type||"")
+  const unit=majlis?"المجلس":"الغرفة"
+  const who=data.bill_to?.name||data.guest?.name||f.guest_name
+  const items=(data.lines??f.charges.map(c=>({...c,qty:1,rate:c.amount}))).map(c=>({
+    name:c.charge_type==="Room"&&room?(majlis?"إيجار مجلس ":"إقامة • غرفة ")+room:
+      [c.charge_type==="Allowance"?"خصم":t(c.charge_type),c.description && !c.description.includes("@")?c.description:null].filter(Boolean).join(" · "),
+    date:c.posting_date,qty:c.qty,rate:c.rate,total:c.total}))
+  const payments=f.payments.map(p=>({serial:p.serial_no,date:p.posting_date,amount:p.amount,
+    mode:method(p.mode)+(p.payment_kind==="Advance"?" · مقدّم":p.payment_kind==="Security Deposit"?" · تأمين":p.amount<0?" · استرداد":""),
+    action:p.serial_no&&<SlipButton slip={{number:p.serial_no,day:p.posting_date,amount:p.amount,who:data.guest?.name||f.guest_name,
+      method:p.mode,words:p.receipt_words,kind:p.payment_kind||"",title:p.receipt_activity||"إقامة",source:s?.reservation||f.name,unit:p.receipt_unit}}/>}))
+  const notes:Pair[]=[]
+  if(discount) notes.push(["الإيجار قبل خصم الاستقبال",receiptMoney(before)],["خصم الاستقبال",receiptMoney(discount)])
+  if(extra) notes.push(["خصم إضافي",receiptMoney(extra)])
+  if(f.tax_total) notes.push(["الضريبة",receiptMoney(f.tax_total)])
+  return <InvoiceSheet title={f.invoice_number?"فاتورة":"فاتورة أولية"} provisional={!f.invoice_number||f.status==="Open"}
+    number={f.invoice_number||f.name} date={d?.date} words={d?.amount_in_words} footer={d?.invoice_footer}
+    facts={[["العميل",who],[unit,room],["الحجز",s?.reservation],["الدخول",(s?.arrival||s?.check_in)?.slice(0,16).replace("T"," ")],
+      ["الخروج",(s?.departure||s?.check_out)?.slice(0,16).replace("T"," ")],["الليالي",s?.nights],["الضيوف",s?.pax],["الرقم الضريبي",data.bill_to?.gstin]]}
+    notes={notes} items={items} payments={payments} total={f.grand_total} paid={f.payments_total} balance={f.balance} discount={discount+extra}/>
+}
+
+type OrderView={title:string;source:string;number:string;day:string;amount:number;method:string;
+  items:Item[];total:number;discount:number;refunded:number;words?:string;tax:number;levy:number}
+export function SaleInvoice({order}:{order:string}){
+  const [value,setValue]=useState<OrderView>()
+  const [error,setError]=useState(false)
+  if(!officialSite)return null
+  return <>
+    <button type="button" className="sv-button print:hidden" onClick={async()=>{
+      setError(false)
+      try{setValue(await call<OrderView>("kamra.sarawat_receipts.order_slip",{order,invoice:1}))}
+      catch{setError(true)}
+    }}>عرض الفاتورة</button>
+    {error&&<span role="alert">تعذّر عرض الفاتورة. لا تُعد التحصيل.</span>}
+    {value&&value.source===order&&createPortal(<div role="dialog" aria-label="فاتورة البيع" dir="rtl" className="sp-modal fixed inset-0 z-[9999] overflow-auto bg-black/50 p-3">
+      <div className="sv-bar"><button onClick={()=>window.print()}>طباعة / حفظ PDF</button><button autoFocus onClick={()=>setValue(undefined)}>إغلاق</button></div>
+      <InvoiceSheet title={"فاتورة • "+value.title} number={order} date={value.day} facts={[["رقم السند",value.number]]}
+        items={value.items} total={value.total} discount={value.discount}
+        words={value.words} notes={[
+          ["ضريبة",value.tax],["رسوم خدمة",value.levy],["مردودات لاحقة",value.refunded]
+        ].filter(([,v])=>!!v).map(([k,v])=>[String(k),receiptMoney(Number(v))])}
+        payments={[{serial:value.number,date:value.day,amount:value.amount,mode:method(value.method)}]}/>
+    </div>,document.body)}
+  </>
+}

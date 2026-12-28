@@ -1,3 +1,4 @@
+import { FolioSheet } from "../components/SarawatInvoice"
 import { SlipButton, receiptMoney } from "../components/SarawatPaymentSlip"
 import { officialSite, walletNames } from "../lib/officialWallets"
 import { frappeFetch } from "../lib/api"
@@ -36,7 +37,7 @@ import { retailActivities, sarawatRetail } from "../lib/sarawatRetail"
 const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
-interface InvoiceData {
+export interface InvoiceData {
   departureEstimate?: {gross:number|null;paid:number|null;due:number|null;credit:number|null} | null
   booking_discount_only: boolean
   independent_finance?: boolean
@@ -72,6 +73,7 @@ interface InvoiceData {
     }[]
     payments: {
       serial_no?: string
+      receipt_words?: string
       receipt_activity?: string
       receipt_unit?: string
       payment_kind?: string | null
@@ -297,6 +299,7 @@ export default function FolioView() {
   const { t, tn } = useT()
   const { name } = useParams()
   const navigate = useNavigate()
+  const [toolsFor,setToolsFor]=useState("")
   const [data, setData] = useState<InvoiceData | null>(null)
   const [siblings, setSiblings] = useState<SiblingFolio[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -480,7 +483,8 @@ export default function FolioView() {
   const { folio, property, stay, gst_summary } = data
   const doc = data.document
   // a saved PDF is named after who the bill is made out to and its date
-  const fileName = invoiceFileName(data.bill_to?.name ?? data.guest?.name ?? folio.guest_name, doc?.date)
+  const branded = officialSite && !data.statutory
+  const fileName = branded ? "Sarawat - "+(folio.invoice_number||folio.name) : invoiceFileName(data.bill_to?.name ?? data.guest?.name ?? folio.guest_name, doc?.date)
   const printCopy = () => {
     void call("kamra.ledger.record_folio_reprint", {
       folio: folio.name,
@@ -576,7 +580,21 @@ export default function FolioView() {
         <p className="my-2 text-sm">الرسوم المسجلة على هذه الفاتورة {inr(folio.grand_total)} ريال · المدفوعات المسجلة {inr(folio.payments_total)} ريال</p>
         <button type="button" aria-expanded={expanded} className="underline" onClick={()=>expand(!expanded)}>{expanded?"تبسيط العرض":"تفاصيل الفاتورة والحركات والرسوم الإضافية"}</button>
       </section>}
-      {sarawatFolioPresentation && !simple && (
+      {branded && <>
+        <div className="sv-bar">
+          <Link to="/billing">العودة للفوترة</Link>
+          <button type="button" onClick={printCopy}>طباعة الفاتورة</button>
+          <button type="button" title="اختر حفظ بتنسيق PDF في نافذة الطباعة" onClick={printCopy}>حفظ PDF</button>
+          <button type="button" aria-expanded={toolsFor===folio.name} onClick={()=>{
+            if(simple) expand(true)
+            setToolsFor(toolsFor===folio.name?"":folio.name)
+          }}>المزيد {toolsFor===folio.name?"−":"+"}</button>
+        </div>
+        <FolioSheet data={data} discount={receptionDiscount} before={roomAfterDiscount+receptionDiscount} extra={postedDiscount}/>
+      </>}
+      {branded && !!pendingAllowance && pendingAllowance>0 && <p className="mx-auto max-w-[1020px] p-2 text-amber-900 print:hidden">خصومات بانتظار الاعتماد · {receiptMoney(pendingAllowance)} خارج الصافي</p>}
+      {branded && unallocatedAdvance && <p className="mx-auto max-w-[1020px] p-2 text-amber-900 print:hidden">دفعة مقدمة غير مخصصة. لم تُثبّت رسوم الإقامة بعد.</p>}
+      {sarawatFolioPresentation && !simple && (!branded || toolsFor===folio.name) && (
         <section aria-label="ملخص الحساب الداخلي" className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 print:hidden" dir="rtl">
           <h2 className="mb-3 text-sm font-semibold">{open ? "ملخص الحساب قبل الإغلاق" : "ملخص الفاتورة الأصلية"}</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -626,7 +644,8 @@ export default function FolioView() {
           </p>
         </section>
       )}
-      <div className={simple?"hidden":"mb-4 flex items-center justify-between print:hidden"}>
+      <div hidden={branded&&toolsFor!==folio.name} className={branded?"print:hidden mx-auto max-w-[1020px] rounded-xl border bg-white p-3 mb-3":""}>
+      <div className={simple?"hidden":"mb-4 flex flex-wrap gap-2 items-center justify-between print:hidden"}>
         <Link
           to="/billing"
           className="inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800"
@@ -634,7 +653,7 @@ export default function FolioView() {
           <ArrowLeft className="size-4" aria-hidden />
           {t("Billing")}
         </Link>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {siblings.length > 1 && (
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-zinc-100 p-1">
               {siblings.map((s) => {
@@ -795,7 +814,7 @@ export default function FolioView() {
               {t("Credit note")}
             </Button>
           ) : null}
-          <Button variant="outline" onClick={printCopy}>
+          {!branded && <><Button variant="outline" onClick={printCopy}>
             <Printer className="size-4" aria-hidden />
             {folio.invoice_number ? t("Print invoice") : t("Print folio")}
           </Button>
@@ -809,6 +828,7 @@ export default function FolioView() {
               {t("Download PDF")}
             </Button>
           )}
+          </>}
           {open &&
             folio.balance === 0 &&
             folio.charges.length > 0 && (
@@ -875,6 +895,7 @@ export default function FolioView() {
         </section>
       )}
 
+      </div>
       {!compactReceptionFolio && showCancel && !open && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm print:hidden">
           <span className="text-amber-800">
@@ -1002,7 +1023,8 @@ export default function FolioView() {
         )
       })()}
 
-      {/* printable document */}
+      <details open={!branded} className={branded?"print:hidden mx-auto max-w-[1020px] mb-3":""}>
+        <summary className={branded?"cursor-pointer text-sm text-emerald-900 p-2":"hidden"}>تفاصيل الحساب الأصلية وإدارة البنود</summary>
       <Card className={(simple?"hidden print:block ":"")+"print:border-0 print:shadow-none"}>
         <CardContent className="py-6">
           <div className="mb-4 flex items-center justify-center gap-3">
@@ -1615,7 +1637,7 @@ export default function FolioView() {
                         <bdi className="font-semibold">سند {p.serial_no}</bdi>
                         <SlipButton slip={{number:p.serial_no,day:p.posting_date,title:p.receipt_activity || "الإقامة",
                           who:data.guest?.name || folio.guest_name,method:p.mode,amount:p.amount,kind:p.payment_kind || "",
-                          source:stay?.reservation || folio.name,unit:p.receipt_unit}} />
+                          source:stay?.reservation || folio.name,unit:p.receipt_unit,words:p.receipt_words}} />
                       </>}
                       {p.posting_date} · {translate(p.mode)}
                       {p.payment_kind && p.payment_kind !== "Payment" && (
@@ -1702,6 +1724,7 @@ export default function FolioView() {
           )}
         </CardContent>
       </Card>
+      </details>
 
       {open && (
         <div className="mt-4 grid gap-4 md:grid-cols-2 print:hidden">
