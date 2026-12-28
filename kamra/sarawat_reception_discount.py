@@ -141,6 +141,11 @@ def _day_plan(property, rate_plan):
 def booking_terms(property, room_type, first, last, amount=None, *, night_prices=None,
                   rate_plan=None, voucher=None, company=None, group_booking=None, ota_total=0):
 	"""Return pricing inputs for a covered booking. Every endpoint checks before writing."""
+	from kamra.sarawat_campaign_price import permits_nights
+	if permits_nights(property, room_type, first, last, night_prices):
+		if amount not in (None, "", 0, "0") or flt(ota_total) or any((rate_plan, voucher, company, group_booking)):
+			_no_custom_price()
+		return {}
 	code = room_code(property, room_type) if is_scoped_receptionist(property) else None
 	if code not in RECEPTION_CODES:
 		if amount not in (None, "", 0, "0"):
@@ -179,6 +184,9 @@ def prepare_reservation(doc):
 	or a category change the server determines the tariff. Existing stays retain their
 	booked tariff across rate-card changes, extensions and operational saves.
 	"""
+	from kamra.sarawat_campaign_price import guard_new_reservation
+	if guard_new_reservation(doc):
+		return
 	old = None if doc.is_new() else doc.get_doc_before_save()
 	if old and old.property != doc.property and is_scoped_receptionist(old.property):
 		_no_custom_price()
