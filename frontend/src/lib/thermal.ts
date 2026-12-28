@@ -294,6 +294,7 @@ export function laundryDocketHtml(o: {
 }
 
 export interface BillData {
+  serial_no?: string | null
   order: string
   kot_no: number | null
   property_name: string
@@ -347,14 +348,15 @@ export interface BillOptions {
 }
 
 export function billHtml(b: BillData, opts: BillOptions = {}) {
-  const f = opts.fmt ?? fmtAmount
+  const numbered = b.paid && b.serial_no && /^[0-9]{9}$/.test(b.serial_no)
+  const f = numbered ? (v:number)=>Number(v).toLocaleString("en-US",{maximumFractionDigits:2}) : opts.fmt ?? fmtAmount
   const sym = opts.symbol ?? cur()
   const when = new Date().toLocaleString(uiDateLocale(moneyLocale()), {
     day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
   })
   const label = b.table_no ? translate("Table {n}", { n: String(b.table_no) })
     : b.room_no ? translate("Room {n}", { n: String(b.room_no) }) : translate(b.order_type || "Counter")
-  const logo = logoSrc(b.logo)
+  const logo = numbered ? "/assets/kamra/images/sarawat-statement-logo.png" : logoSrc(b.logo)
   const head = (logo
     ? `<div class="logo"><img src="${esc(logo)}" alt=""></div><div class="c oname">${esc(b.outlet_name)}</div>`
     : `<div class="c brand">${esc(b.outlet_name)}</div>`) +
@@ -385,9 +387,9 @@ export function billHtml(b: BillData, opts: BillOptions = {}) {
       `<span class="a num">${f(fig.lines[i])}</span></div></div>`).join("")
   const sum = (l: string, v: number) => `<span class="l">${l}</span><span class="v">${f(v)}</span>`
   const n = b.items.length
-  const customer = [b.customer_name, b.customer_phone].filter(Boolean).join(" · ")
+  const customer = numbered ? "" : [b.customer_name, b.customer_phone].filter(Boolean).join(" · ")
   const barcode = b.barcode === 0 || b.barcode === false ? "" : code128Svg(b.order)
-  const served = b.served_by || ""
+  const served = numbered ? "" : b.served_by || ""
   // the total in a rounded box at the top: "BILL / RECEIPT <order> TOTAL", then the amount. A country that
   // requires a legal title on the bill (ZATCA) puts it in the box in place of BILL / RECEIPT.
   const caption = `${b.statutory ? "" : esc(b.paid ? translate("RECEIPT") : translate("BILL")) + " "}${esc(b.order)} ${esc(translate("TOTAL"))}`
@@ -397,10 +399,11 @@ export function billHtml(b: BillData, opts: BillOptions = {}) {
     `<div class="big">${esc(sym)}${/\w$/.test(sym) ? " " : ""}${f(fig.total)}</div></div>`
   return `
     ${head}
+    ${numbered ? `<div dir="rtl" class="c" style="border-block:1px solid #a47b33;padding:5px">رقم السند <bdi>${esc(b.serial_no)}</bdi></div>` : ""}
     ${box}
     <div class="row"><span class="where">${esc(label)}</span><span>${esc(translate(b.order_type || ""))}</span></div>
     <div class="row sm"><span>${esc(customer)}</span><span>${esc(translate("KOT #{number}", { number: String(b.kot_no ?? "-") }))}</span></div>
-    ${b.delivery_address ? `<div class="sm">→ ${esc(b.delivery_address)}</div>` : ""}
+    ${!numbered && b.delivery_address ? `<div class="sm">→ ${esc(b.delivery_address)}</div>` : ""}
     <div class="hr"></div>
     ${itemHead}
     ${items}
@@ -425,7 +428,7 @@ export function billHtml(b: BillData, opts: BillOptions = {}) {
     <div class="foot">
       <div>${esc(translate("Date:"))} ${esc(when)}</div>
       ${served ? `<div>${esc(translate("Served by:"))} ${esc(served)}</div>` : ""}
-      ${b.cashier && b.cashier !== served ? `<div>${esc(translate("Cashier:"))} ${esc(b.cashier)}</div>` : ""}
+      ${!numbered && b.cashier && b.cashier !== served ? `<div>${esc(translate("Cashier:"))} ${esc(b.cashier)}</div>` : ""}
       <div>${esc(translate("Order:"))} ${esc(b.order)}</div>
     </div>
     <div class="cut">${esc(translate("- cut -"))}</div>`

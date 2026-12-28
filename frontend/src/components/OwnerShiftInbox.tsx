@@ -1,3 +1,5 @@
+import { SlipButton } from "./SarawatPaymentSlip"
+import { Link as ReceiptLink } from "react-router-dom"
 import { ExpectedDue } from "../components/ExpectedDue"
 import ShiftAttribution, { type Attribution } from "./ShiftAttribution"
 import { useEffect, useState } from "react"
@@ -9,7 +11,7 @@ type Detail = Shift & {
   attribution?: Attribution
   opened:string; opening:number; expected:number; counted:number; variance:number
   totals:Record<string,number>; total:number; verified:boolean
-  receipts:{id:string; source:string; mode:string; amount:number; voucher:string; account:string; state:string}[]
+  receipts:{id:string; order?:string; folio?:string; source:string; mode:string; amount:number; voucher:string; account:string; state:string}[]
   stays:{stay:string; unit:string; price:number|null; discount:number; due:number|null; expected_due?:number|null; created_here:number}[]
   reviews:{provider:string; reference:string; amount:number; status:string; source:string; posting:string}[]
   exceptions:{kind:string;amount:number}[]
@@ -84,7 +86,10 @@ export default function OwnerShiftInbox({property,compact=false}:{property:strin
       <ShiftAttribution data={d.attribution}/>
       <h3 className="font-semibold">سندات القبض ومطابقة ERPNext · {d.receipts.length}</h3>
       {!d.verified&&<p>تعذر إثبات ربط الشركة بدفتر الأستاذ</p>}
-      {d.receipts.map(r=><p className="border-b py-1" key={r.id}>{r.id} · {r.source} · {mode(r.mode)} · {money(r.amount)} · {r.account} · {r.voucher} · <b>{r.state}</b></p>)}
+      {d.receipts.map(r=><p className="border-b py-1" key={r.id}>{r.id} · {r.source} · {mode(r.mode)} · {money(r.amount)} · {r.account} · {r.voucher} · <b>{r.state}</b>
+        {r.order && <SlipButton order={r.order}/>}
+        {r.folio && <ReceiptLink className="mx-2 underline print:hidden" to={"/billing/"+encodeURIComponent(r.folio)}>سندات الحساب</ReceiptLink>}
+      </p>)}
       {d.exceptions.map((r,i)=><p key={i}>حركة منفصلة عن القبض · {r.kind} · {money(r.amount)}</p>)}
       <h3 className="font-semibold">الحجوزات التي أنشأها الموظف أو ارتبطت بحركات الوردية · {d.stays.length}</h3>
       {d.stays.map(s=><p key={s.stay}>{s.stay} · الوحدة {s.unit} · {s.created_here?"أنشأها الموظف":"مرتبطة بالوردية"} · سعر الإقامة بعد الخصم {money(s.price)} · خصم الاستقبال {money(s.discount)} · {s.expected_due !== undefined ? <ExpectedDue value={s.expected_due} /> : <>المتبقي الآن {money(s.due)}</>}</p>)}

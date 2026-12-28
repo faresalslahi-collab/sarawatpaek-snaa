@@ -740,7 +740,8 @@ def receipt(name: str) -> dict:
 	prop = frappe.db.get_value("Property", doc.property,
 	                           ["property_name", "address_line", "city"], as_dict=True) or {}
 	# receipt UI wants `address`; Property stores it as address_line
-	return {"number": doc.name,
+	from kamra.sarawat_receipts import recreation_number
+	return {"number": doc.name, "serial_no": recreation_number(doc),
 	        "property": {
 	        	"property_name": prop.get("property_name"),
 	        	"address": prop.get("address_line"),

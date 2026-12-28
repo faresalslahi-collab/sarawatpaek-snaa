@@ -168,7 +168,7 @@ def _detail(s, verified):
 		totals[mode] += _money(t.amount)
 		voucher = "، ".join(p.voucher for p in post)
 		vouchers.update(p.voucher for p in post)
-		receipts.append(dict(id=t.name, source=t.reservation or t.pos_order or t.event_id or t.folio or "—",
+		receipts.append(dict(id=t.name, order=getattr(t,"pos_order",None), folio=t.folio, source=t.reservation or t.pos_order or t.event_id or t.folio or "—",
 			mode=mode, amount=t.amount, voucher=voucher or "—", account=account or "غير محدد", state=state))
 	for row in receipts:
 		if vouchers[row["voucher"]]>1:

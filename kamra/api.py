@@ -4280,12 +4280,13 @@ def folio_invoice(folio: str):
 	if independent and frappe.local.site == OFFICIAL and res and res.status == "Checked In" and doc.status == "Open" and doc.folio_type == "Guest":
 		from kamra.sarawat_departures import estimate as departure_estimate
 		estimate = departure_estimate(res)
+	from kamra.sarawat_receipts import decorate_folio
 	return {
 		"departureEstimate": estimate,
 		"independent_finance": independent,
 		"independent_transfer_providers": transfer_options,
 		"security_collection_disabled": security_collection_disabled(doc.property),
-		"folio": doc.as_dict(),
+		"folio": decorate_folio(doc.as_dict(), res),
 		"booking_discount_only": booking_discount_only(doc),
 		"lines": lines,
 		"payments": payments,

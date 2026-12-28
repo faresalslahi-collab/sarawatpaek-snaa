@@ -1,3 +1,4 @@
+import { SlipButton, receiptMoney } from "../components/SarawatPaymentSlip"
 import { officialSite, walletNames } from "../lib/officialWallets"
 import { frappeFetch } from "../lib/api"
 import { useWalletCheck } from "../components/WalletCheck"
@@ -70,6 +71,9 @@ interface InvoiceData {
       total: number
     }[]
     payments: {
+      serial_no?: string
+      receipt_activity?: string
+      receipt_unit?: string
       payment_kind?: string | null
       posting_date: string
       mode: string
@@ -1607,6 +1611,12 @@ export default function FolioView() {
                 {folio.payments.map((p, i) => (
                   <li key={i} className="flex justify-between py-1.5">
                     <span>
+                      {officialSite && p.serial_no && <>
+                        <bdi className="font-semibold">سند {p.serial_no}</bdi>
+                        <SlipButton slip={{number:p.serial_no,day:p.posting_date,title:p.receipt_activity || "الإقامة",
+                          who:data.guest?.name || folio.guest_name,method:p.mode,amount:p.amount,kind:p.payment_kind || "",
+                          source:stay?.reservation || folio.name,unit:p.receipt_unit}} />
+                      </>}
                       {p.posting_date} · {translate(p.mode)}
                       {p.payment_kind && p.payment_kind !== "Payment" && (
                         <span className={"ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold " +
@@ -1623,7 +1633,7 @@ export default function FolioView() {
                         <span className="text-zinc-400"> · {p.currency} {inr(p.fx_amount)} @ {p.exchange_rate}</span>
                       )}
                     </span>
-                    <span className={Number(p.amount) < 0 ? "font-medium text-rose-600" : ""}>{cur()}{inr(p.amount)}</span>
+                    <span className={Number(p.amount) < 0 ? "font-medium text-rose-600" : ""}>{officialSite && p.serial_no ? receiptMoney(p.amount) : cur()+inr(p.amount)}</span>
                   </li>
                 ))}
               </ul>

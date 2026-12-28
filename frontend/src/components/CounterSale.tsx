@@ -1,3 +1,4 @@
+import { SlipButton } from "./SarawatPaymentSlip"
 import { useEffect, useState, useRef } from "react"
 import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
@@ -61,8 +62,9 @@ function Counter({title,activity}:{title:string;activity:string}){
     {error&&<div className="rounded-lg bg-red-50 p-3 text-red-900" role="alert">{error}</div>}
     {result&&<section className="rounded-xl border bg-white p-4">
       <strong>{result.prepared?"تم تجهيز المجلس والتذاكر":result.pending?"بانتظار الاعتماد المالي":result.order?"تم التحصيل":"حُفظ القرار"} {result.order}</strong>
+      {result.order && !result.pending && !result.prepared && <SlipButton key={result.order} order={result.order}/>}
       {result.tickets?.map(t=><div key={t.ticket} className="break-inside-avoid border-b p-3 text-center">
-        مجلس {t.hall} · {state?.day}<img className="mx-auto w-48" src={t.qr_image} alt="تذكرة دخول فردية"/>{t.ticket.slice(0,12)}</div>)}
+        <img className="mx-auto mb-2 w-20" src="/assets/kamra/images/sarawat-statement-logo.png" alt="السروات بارك"/>مجلس {t.hall} · {state?.day}<img className="mx-auto w-48" src={t.qr_image} alt="تذكرة دخول فردية"/>{t.ticket.slice(0,12)}</div>)}
       {result.tickets?.length?<button className={btn+" print:hidden"} onClick={()=>window.print()}>طباعة التذاكر</button>:null}
     </section>}
     <section className="space-y-3 rounded-xl border bg-white p-4 print:hidden">

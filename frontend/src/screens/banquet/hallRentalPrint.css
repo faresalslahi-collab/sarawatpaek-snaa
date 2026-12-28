@@ -48,3 +48,9 @@
   .sp-paper {break-inside:avoid;print-color-adjust:exact}
   [data-hall-print] .sp-internal {display:none !important}
 }
+
+@media print {
+  body:has(> .sp-modal) {overflow:visible !important;height:auto !important}
+  body:has(> .sp-modal) > :not(.sp-modal) {display:none !important}
+  body > .sp-modal {background:white !important}
+}

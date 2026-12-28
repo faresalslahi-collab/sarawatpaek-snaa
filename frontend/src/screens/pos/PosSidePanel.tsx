@@ -1,3 +1,4 @@
+import { SlipButton } from "../../components/SarawatPaymentSlip"
 /*  The POS side panel: the outlet's orders (today, a past day, search,
     state filter, open one to view or reprint) and who the bill is for
     (in-house guest with the room-charge decision, or a walk-in customer
@@ -718,6 +719,7 @@ export function OrderView({ name, onBack, onOpenBill }: {
             </div>
           )}
           <div className="flex flex-wrap gap-2">
+            {d.state === "paid" && <SlipButton key={d.name} order={d.name} />}
             {d.state === "paid" && d.refunded_amount < d.paid_amount && (
               <Button variant="outline" className="h-10" onClick={() => setRefunding(true)}>{t("Refund")}</Button>
             )}

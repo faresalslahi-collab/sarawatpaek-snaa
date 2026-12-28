@@ -242,6 +242,8 @@ def permitted(path, verb, args):
 		if method in ("kamra.sarawat_custody.mine", "kamra.sarawat_custody.request_handover",
 		              "kamra.sarawat_custody.statement"):
 			return verb == "POST" and args.get("property") == PROPERTY
+		if method == "kamra.sarawat_receipts.order_slip":
+			return verb == "POST" and isinstance(args.get("order"), str)
 		if method == "kamra.api.set_housekeeping_status":
 			return verb == "POST" and _confirm_clean(args)
 		if method == "kamra.api.close_folio":

@@ -1,3 +1,5 @@
+import { PaymentSlip } from "../components/SarawatPaymentSlip"
+import { officialSite } from "../lib/officialWallets"
 /** Recreation desk (#632): gym, pool and spa access for in-house guests,
  *  plus memberships for external customers. Paid in-house access posts to
  *  the guest folio. A membership or a complimentary visit does not.
@@ -640,7 +642,7 @@ function Figure({ label, value }: { label: string; value: string }) {
 }
 
 interface ReceiptData {
-  number: string; who: string; item: string; date: string; amount: number; paid_by: string; note: string
+  serial_no?: string; number: string; who: string; item: string; date: string; amount: number; paid_by: string; note: string
   property: { property_name?: string; address?: string; city?: string }
 }
 
@@ -650,6 +652,13 @@ function Receipt({ name, onClose }: { name: string; onClose: () => void }) {
   const [r, setR] = useState<ReceiptData | null>(null)
   useEffect(() => { call<ReceiptData>("kamra.recreation.receipt", { name }).then(setR).catch(() => setR(null)) }, [name])
   if (!r) return null
+  if (officialSite && r.serial_no) return <div>
+    <PaymentSlip slip={{number:r.serial_no,day:r.date.slice(0,10),source:r.number,who:r.who,title:r.item,amount:r.amount,method:r.paid_by}}/>
+    <div className="flex gap-4 print:hidden">
+      <button type="button" onClick={()=>window.print()}>طباعة السند</button>
+      <button type="button" onClick={onClose}>إغلاق</button>
+    </div>
+  </div>
   return (
     <div className="rounded-2xl border border-zinc-300 bg-white p-4 text-sm print:border-0">
       <div className="font-semibold">{r.property.property_name}</div>

@@ -2501,8 +2501,9 @@ def _bill_data(doc):
 	prop_doc = frappe.get_cached_doc("Property", doc.property)
 	tax_label = pack.locale(prop_doc).get("tax_label") or "Tax"
 	split = loc.tax_split(pack, prop_doc, None)
+	from kamra.sarawat_receipts import pos_number
 	return {
-		"tax_label": tax_label,
+		"tax_label": tax_label, "serial_no": pos_number(doc),
 		# no tax lines on a bill that carries no tax (a 0% outlet, a hotel in
 		# a country without hotel tax); both printers print what is here
 		"tax_parts": [
