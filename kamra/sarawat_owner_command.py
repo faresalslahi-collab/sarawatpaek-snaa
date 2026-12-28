@@ -35,27 +35,47 @@ def _review(day, lock=False):
     tills = next(c for c in checks if c["key"] == "open_tills")
     blocked = [c["key"] for c in open_blockers(checks)]
     reasons = list(report["holds"])
-    carry = None
-    if tills["count"] == 1:
-        row = tills["items"][0]
+    carry = []
+    balances = []
+    items = sorted(tills["items"], key=lambda row: row["session"])
+    ids = [row["session"] for row in items]
+    if tills.get("truncated") or len(ids) != tills["count"] or len(set(ids)) != len(ids):
+        reasons.append("قائمة الورديات غير مكتملة أو مكررة. راجع الصناديق.")
+    if lock:
+        # Lock the actual set, including sessions opened since the preview.
+        live = frappe.db.sql("""
+            SELECT name FROM `tabCashier Session`
+            WHERE property=%s AND status='Open' AND (business_date<=%s OR business_date IS NULL)
+            ORDER BY name FOR UPDATE
+        """, (PROPERTY, day))
+        _check(sorted(r[0] for r in live) == ids)
+    for row in items:
         session = row["session"]
         doc = frappe.get_doc("Cashier Session", session, for_update=lock)
-        expected = _recompute_session_totals(session, persist=False)["expected_cash"]
-        carry = dict(session=session, cashier=row["cashier_id"] or row["user_name"],
-                     cash=row["cash_taken"], expected=expected, transactions=row["transactions"],
-                     modified=str(doc.modified))
-        # Only the owner's specifically reviewed exception. No blanket future overrides.
-        if (day == "2026-12-27" and session == "65itivnest" and doc.property == PROPERTY
-                and str(doc.business_date) == day and doc.status == "Open" and not doc.closed_at
-                and not row["opening_float"] and row["transactions"] == 1
-                and expected == row["cash_taken"] == 2000 and blocked == ["open_tills"]
-                and reasons == ["ورديات مفتوحة (1)"]):
-            reasons = []
-            blocked = []
-        else:
-            reasons.append("يلزم جرد الصندوق المفتوح وإقفاله من المالية")
-    elif tills["count"]:
-        reasons.append("توجد عدة صناديق مفتوحة")
+        totals = _recompute_session_totals(session, persist=False)
+        expected = totals["expected_cash"]
+        # Detect even a replacement transaction with the same amount and count.
+        movements = frappe.db.sql("""
+            SELECT name, modified, mode, kind, amount FROM `tabCashier Transaction`
+            WHERE session=%s ORDER BY name
+        """ + (" FOR UPDATE" if lock else ""), (session,))
+        _check(len(movements) == row["transactions"])
+        balances.append((totals, movements))
+        cashier = row["cashier_id"] or row["user_name"]
+        carry.append(dict(session=session, cashier=cashier, date=str(doc.business_date),
+                          opening=row["opening_float"], cash=row["cash_taken"], expected=expected,
+                          transactions=row["transactions"], modified=str(doc.modified)))
+        if (not cashier or doc.property != PROPERTY or doc.status != "Open" or doc.closed_at
+                or not doc.business_date or str(doc.business_date) > day
+                or expected < 0 or totals["cash"] != row["cash_taken"]):
+            reasons.append(f"راجع بيانات ورصيد الوردية {session}")
+    # Daily counts only today's shifts. The audit also includes earlier open shifts.
+    today = sum(t["date"] == day for t in carry)
+    if carry and blocked == ["open_tills"] and reasons == ([f"ورديات مفتوحة ({today})"] if today else []):
+        reasons = []
+        blocked = []
+    elif carry and not reasons:
+        reasons.append("تعذر مطابقة الورديات المفتوحة مع التدقيق")
     reasons.extend(blocked)
     if report["auto"]:
         reasons.append("التدقيق التلقائي مفعّل")
@@ -65,7 +85,12 @@ def _review(day, lock=False):
     summary = dict(day=day, tomorrow=str(date.fromisoformat(day)+timedelta(days=1)),
                    carry=carry, reasons=reasons, occupied=report["occupied"],
                    alerts=[c["title"] for c in checks if c["count"] and c["key"]!="open_tills"])
-    return summary, [(c["key"], c["count"], c["severity"]) for c in checks], report["totals"]
+    return summary, [(c["key"], c["count"], c["severity"]) for c in checks], report["totals"], balances
+
+
+def _phrase(day, carry):
+    label = date.fromisoformat(day).strftime("%d/%m/%Y")
+    return "اعتمد " + label + (" مع ترحيل " + " ".join(t["session"] for t in carry) if carry else "")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -78,6 +103,7 @@ def preview(property: str, day: str):
         token = secrets.token_hex(24)
         frappe.cache.set_value("owner-close:" + token, (actor, snapshot), expires_in_sec=180)
         result["token"] = token
+        result["phrase"] = _phrase(day, result["carry"])
     return result
 
 
@@ -92,10 +118,11 @@ def confirm(prop, day, typed, token):
     snapshot = _review(day, lock=True)
     preview = snapshot[0]
     carry = preview["carry"]
-    phrase = "اعتمد " + day + (" مع ترحيل " + carry["session"] if carry else "")
+    phrase = _phrase(day, carry)
     _check(not preview["reasons"] and snapshot == saved[1] and typed == phrase)
     frappe.cache.delete_value(key)
     frappe.flags.sarawat_approval = (frappe.session.user, prop, day)
     if carry:
-        return ["open_tills"], f"اعتمد فارس استمرار الوردية {carry['session']} بنقد {carry['cash']} ريال دون جرد أو استلام عهدة"
+        detail = "، ".join(f"{t['cashier']} ({t['session']}) نقد {t['cash']} متوقع {t['expected']}" for t in carry)
+        return ["open_tills"], f"اعتمد فارس استمرار الورديات دون جرد أو استلام عهدة · {detail} ريال"
     return [], "اعتماد فارس من المدير المالي"

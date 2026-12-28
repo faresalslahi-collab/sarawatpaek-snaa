@@ -62,10 +62,14 @@ export default function SarawatMonitor({ property }: { property: string }) {
     setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
     try {
       const command=text.trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
+      if (/^اعتمد/.test(command)) {
+        setAnswer("لم يُنفّذ الإقفال. اضغط معاينة إقفال اليوم ثم اكتب عبارة الاعتماد في خانة التأكيد داخل المعاينة.")
+        return
+      }
       if (/^(?:أقفل|اقفل|أغلق|اغلق|إقفال|اقفال|إغلاق|اغلاق)/.test(command) || /وأقفل|واقفل|وأغلق|واغلق/.test(command)) {
         const day=info?.date
-        const match=command.match(/^(?:أقفل|اقفل|أغلق|اغلق|إقفال|اقفال|إغلاق|اغلاق)(?: (?:اليوم|يوم العمل|يوم))?(?: (\d{1,2}|\d{4}-\d{2}-\d{2}))?$/)
-        if (!day || !match || (match[1] && match[1]!==day && Number(match[1])!==Number(day.slice(-2)))) {
+        const match=command.match(/^(?:أقفل|اقفل|أغلق|اغلق|إقفال|اقفال|إغلاق|اغلاق)(?: (?:اليوم|يوم العمل|يوم))?(?: (\d{1,2}|\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2}))?$/)
+        if (!day || !match || (match[1] && match[1]!==day && match[1]!==day.split("-").reverse().join("-") && Number(match[1])!==Number(day.slice(-2)))) {
           setAnswer("لم يُنفّذ أي إقفال. للمعاينة اكتب أقفل يوم "+day)
           return
         }

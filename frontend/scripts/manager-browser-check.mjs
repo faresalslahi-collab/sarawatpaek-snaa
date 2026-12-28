@@ -31,11 +31,11 @@ try {
     if(name==="kamra.api.run_night_audit"){
       const body=route.request().postDataJSON()
       assert.equal(body.owner_token,"mock-token")
-      assert.equal(body.approve_day,"اعتمد 2026-12-27 مع ترحيل 65itivnest")
+      assert.equal(body.approve_day,"اعتمد 27/12/2026 مع ترحيل 65itivnest mocksecond")
       return route.fulfill({json:{message:{audit:"fixture-audit",business_date:"2026-12-27",next_business_date:"2026-12-28",amount_posted:0}}})
     }
     const message={
-     "kamra.sarawat_owner_command.preview":{day:"2026-12-27",tomorrow:"2026-12-28",token:"mock-token",alerts:[],reasons:[],occupied:1,carry:{session:"65itivnest",cashier:"ABDO",cash:2000,expected:2000,transactions:1}},
+     "kamra.sarawat_owner_command.preview":{day:"2026-12-27",tomorrow:"2026-12-28",token:"mock-token",alerts:[],reasons:[],occupied:1,phrase:"اعتمد 27/12/2026 مع ترحيل 65itivnest mocksecond",carry:[{opening:0,date:"2026-12-27",session:"65itivnest",cashier:"ABDO",cash:2000,expected:2000,transactions:1},{date:"2026-12-27",opening:0,session:"mocksecond",cashier:"AYMEN",cash:0,expected:0,transactions:0}]},
      "kamra.sarawat_advisor.inquiry":"تقرير تجريبي للمالك",
      "kamra.sarawat_monitor.overview":{date:"2026-12-27",counts:{open:0,variance:0,pending:0,approved:0,tickets:0}},
      "kamra.sarawat_manager.panel":{start:"2026-12-01",end:"2026-12-27",warnings:["لا يوجد جهاز بصمة مسجل"],monitor:{alerts:[],stamp:"2026-12-27T12:00:00+03:00"},devices:{online:0,total:0},hr:{active:1,linked:0,duplicates:0,unassigned:1,leave:0,advances:0,expiry:[],pay:{},attendance:0,rows:[{label:"Sample person",stats:null}]}},
@@ -79,7 +79,9 @@ try {
     await ok.waitFor({timeout:4000})
     assert(await ok.isDisabled())
     assert(!calls.includes("kamra.api.run_night_audit"))
-    await page.getByLabel(/للتأكيد خلال/).fill("اعتمد 2026-12-27 مع ترحيل 65itivnest")
+    await page.getByLabel(/للتأكيد خلال/).fill("اعتمد 27/12/2026 مع ترحيل 65itivnest")
+    assert(await ok.isDisabled())
+    await page.getByLabel(/للتأكيد خلال/).fill("اعتمد 27/12/2026 مع ترحيل 65itivnest mocksecond")
     await ok.click()
     await page.getByText(/fixture-audit/).waitFor({timeout:4000})
     assert.equal(calls.filter(x=>x==="kamra.api.run_night_audit").length,1)
