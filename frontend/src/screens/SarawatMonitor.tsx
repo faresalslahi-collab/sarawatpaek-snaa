@@ -1,3 +1,4 @@
+import LateInvoices from "../components/LateInvoices"
 import { Link } from "react-router-dom"
 import OwnerClose, { type Proposal } from "../components/OwnerClose"
 import ManagerDesk from "../components/ManagerDesk"
@@ -126,6 +127,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
           </div>
         </form>}
       </section>
+      <LateInvoices key={property} property={property} updated={time} />
       <section className="rounded-xl border bg-white p-5">
         <h2 className="font-semibold">يوم العمل {info.date} · الورديات المفتوحة اليوم {info.counts.open}</h2>
         <section aria-label="الورديات المرحلة" className="my-3 rounded-lg border p-3 text-sm">
