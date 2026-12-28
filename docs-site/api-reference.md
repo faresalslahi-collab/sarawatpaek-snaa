@@ -1163,7 +1163,7 @@ Statement fields (stable for integrations):
 
 ### `kamra.api.run_night_audit`
 
-**GET/POST** · permission: `Night Audit Run: run_audit` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `Night Auditor`
+**POST** · permission: `Night Audit Run: run_audit` · default roles: `System Manager`, `Hotel Admin`, `Front Desk`, `Finance`, `Kamra Agent`, `Night Auditor`
 
 Close the current business date. Refused while a blocking pre-check
 (kamra.night_audit.night_audit_precheck) has items, unless each is
@@ -1175,6 +1175,8 @@ listed in `acknowledge` (check keys) with a `note` giving the reason.
 | `business_date` | no | `None` |
 | `acknowledge` | no | `None` |
 | `note` | no | `None` |
+| `approve_day` | no | `None` |
+| `owner_token` | no | `None` |
 
 ### `kamra.api.gstr1_rows`
 

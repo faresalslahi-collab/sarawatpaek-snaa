@@ -28,7 +28,14 @@ try {
     const row={session:"s1",cashier:actor,day:"2026-12-27",closed:"13:00",expected:100,counted:100,received:0,variance:0,state:"pending",remaining:100,requested:sent?"13:02":undefined}
     if(name==="kamra.sarawat_custody.request_handover")sent=true
     if(name==='kamra.sarawat_daily.daily')return route.fulfill({status:403,json:{}})
+    if(name==="kamra.api.run_night_audit"){
+      const body=route.request().postDataJSON()
+      assert.equal(body.owner_token,"mock-token")
+      assert.equal(body.approve_day,"اعتمد 2026-12-27 مع ترحيل 65itivnest")
+      return route.fulfill({json:{message:{audit:"fixture-audit",business_date:"2026-12-27",next_business_date:"2026-12-28",amount_posted:0}}})
+    }
     const message={
+     "kamra.sarawat_owner_command.preview":{day:"2026-12-27",tomorrow:"2026-12-28",token:"mock-token",alerts:[],reasons:[],occupied:1,carry:{session:"65itivnest",cashier:"ABDO",cash:2000,expected:2000,transactions:1}},
      "kamra.sarawat_advisor.inquiry":"تقرير تجريبي للمالك",
      "kamra.sarawat_monitor.overview":{date:"2026-12-27",counts:{open:0,variance:0,pending:0,approved:0,tickets:0}},
      "kamra.sarawat_manager.panel":{start:"2026-12-01",end:"2026-12-27",warnings:["لا يوجد جهاز بصمة مسجل"],monitor:{alerts:[],stamp:"2026-12-27T12:00:00+03:00"},devices:{online:0,total:0},hr:{active:1,linked:0,duplicates:0,unassigned:1,leave:0,advances:0,expiry:[],pay:{},attendance:0,rows:[{label:"Sample person",stats:null}]}},
@@ -66,6 +73,16 @@ try {
     await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
     assert.equal(calls.filter(x=>x==="kamra.sarawat_advisor.inquiry").length,4)
     assert(!calls.includes("kamra.sarawat_monitor.question"))
+    await page.getByLabel("سؤال المدير المالي").fill("أقفل يوم ٢٧")
+    await page.getByRole("button",{name:"اسأل داخل كامرا"}).click()
+    const ok=page.getByRole("button",{name:/تأكيد نهائي/})
+    await ok.waitFor({timeout:4000})
+    assert(await ok.isDisabled())
+    assert(!calls.includes("kamra.api.run_night_audit"))
+    await page.getByLabel(/للتأكيد خلال/).fill("اعتمد 2026-12-27 مع ترحيل 65itivnest")
+    await ok.click()
+    await page.getByText(/fixture-audit/).waitFor({timeout:4000})
+    assert.equal(calls.filter(x=>x==="kamra.api.run_night_audit").length,1)
     await page.getByLabel("فترة الحضور").selectOption("1")
     await page.getByText("Sample person").waitFor({timeout:5000})
   }else{

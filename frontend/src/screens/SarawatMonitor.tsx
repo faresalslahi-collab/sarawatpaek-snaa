@@ -1,3 +1,4 @@
+import OwnerClose, { type Proposal } from "../components/OwnerClose"
 import ManagerDesk from "../components/ManagerDesk"
 import OwnerTransferAlerts from "../components/OwnerTransferAlerts"
 import OwnerShiftInbox from "../components/OwnerShiftInbox"
@@ -19,6 +20,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const [smart,setSmart] = useState(false)
   const [message, setMessage] = useState("")
   const [answer, setAnswer] = useState("")
+  const [plan,setPlan]=useState<Proposal>()
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
   const generation = useRef(0)
@@ -48,7 +50,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
         lock.current = false
         setInfo(undefined)
         setAnswer("")
-        setMessage(""); setSmart(false)
+        setPlan(undefined); setMessage(""); setSmart(false)
       } else void refresh()
     }
     document.addEventListener("visibilitychange", visibility)
@@ -57,8 +59,22 @@ export default function SarawatMonitor({ property }: { property: string }) {
   async function inquire(text:string, classify=false) {
     if (!text.trim() || busy) return
     const current=generation.current
-    setBusy(true); setAnswer(""); setMessage(text)
+    setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
     try {
+      const command=text.trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
+      if (/^(?:أقفل|اقفل|أغلق|اغلق|إقفال|اقفال|إغلاق|اغلاق)/.test(command) || /وأقفل|واقفل|وأغلق|واغلق/.test(command)) {
+        const day=info?.date
+        const match=command.match(/^(?:أقفل|اقفل|أغلق|اغلق|إقفال|اقفال|إغلاق|اغلاق)(?: (?:اليوم|يوم العمل|يوم))?(?: (\d{1,2}|\d{4}-\d{2}-\d{2}))?$/)
+        if (!day || !match || (match[1] && match[1]!==day && Number(match[1])!==Number(day.slice(-2)))) {
+          setAnswer("لم يُنفّذ أي إقفال. للمعاينة اكتب أقفل يوم "+day)
+          return
+        }
+        const {message:p}=await frappeFetch<{message:Proposal}>("/api/method/kamra.sarawat_owner_command.preview",{
+          method:"POST",body:JSON.stringify({property,day})
+        })
+        if (current===generation.current && p.day===day) setPlan(p)
+        return
+      }
       const result=await frappeFetch<{message:string}>("/api/method/kamra.sarawat_advisor.inquiry", {
         method:"POST",body:JSON.stringify({property,message:text,smart:classify?1:0})
       })
@@ -78,11 +94,13 @@ export default function SarawatMonitor({ property }: { property: string }) {
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
       <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
-        <p className="text-sm text-zinc-600">قراءة مباشرة ليوم العمل الجاري · لا يُنفّذ تحصيلًا أو ترحيلًا أو إقفالًا.</p>
+        <p className="text-sm text-zinc-600">التقارير للقراءة فقط. اكتب «أقفل يوم {info.date}» للمعاينة. التنفيذ يتطلب تأكيد فارس داخل هذه الصفحة.</p>
         <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
           {["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
-            <button key={q} disabled={busy} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
+            <button key={q} disabled={busy || !!plan} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
         </div>
+        {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>setPlan(undefined)} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
           <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="ماذا أراجع الآن؟ لماذا التحصيل أعلى من الإيراد؟" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
           {info.configured && <label className="flex items-start gap-2 text-sm">
@@ -100,7 +118,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
               </section>
             })}
           </div>
-        </form>
+        </form>}
       </section>
       <section className="rounded-xl border bg-white p-5">
         <h2 className="font-semibold">يوم العمل {info.date} · الورديات المفتوحة {info.counts.open}</h2>

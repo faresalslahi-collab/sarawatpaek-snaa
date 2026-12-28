@@ -4435,12 +4435,17 @@ def _invoice_guest(res) -> dict:
 @frappe.whitelist(methods=["POST"])
 @require_perm("Night Audit Run", "run_audit")
 def run_night_audit(property: str, business_date: str | None = None,
-                    acknowledge=None, note: str | None = None, approve_day: str | None = None):
+                    acknowledge=None, note: str | None = None, approve_day: str | None = None,
+                    owner_token: str | None = None):
 	"""Close the current business date. Refused while a blocking pre-check
 	(kamra.night_audit.night_audit_precheck) has items, unless each is
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
 	from kamra.sarawat_close import authorize
-	authorize(property, business_date, approve_day)
+	if owner_token is not None:
+		from kamra.sarawat_owner_command import confirm
+		acknowledge, note = confirm(property, business_date, approve_day, owner_token)
+	else:
+		authorize(property, business_date, approve_day)
 	from kamra.folio import run_night_audit as _run
 	from kamra.night_audit import record_run
 	try:

@@ -51,6 +51,7 @@ export function isNetworkError(err: unknown): boolean {
 }
 
 async function doFetch(path: string, init?: RequestInit, retried = false): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any -- whatever the method returns
+  const closeDay = path === "/api/method/kamra.api.run_night_audit"
   const token = csrfToken()
   const request = () =>
     fetch(path, {
@@ -66,6 +67,7 @@ async function doFetch(path: string, init?: RequestInit, retried = false): Promi
   try {
     res = await request()
   } catch {
+    if (closeDay) throw new Error("Verify the audit log before retrying")
     // the request never left: wifi blip, server restarting. One quiet retry
     // covers most of these without the user ever seeing an error.
     await new Promise((r) => setTimeout(r, 800))
@@ -85,7 +87,7 @@ async function doFetch(path: string, init?: RequestInit, retried = false): Promi
     const body = await res.text()
     // a stale CSRF token (a sign-in in another tab): take the current one
     // and send it again once; no session left means sign in again
-    if (isCsrfError(res.status, body) && !retried) {
+    if (!closeDay && isCsrfError(res.status, body) && !retried) {
       if (await refreshCsrfToken()) return doFetch(path, init, true)
       window.dispatchEvent(new Event("kamra:auth-error"))
     }
