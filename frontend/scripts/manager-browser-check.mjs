@@ -37,7 +37,7 @@ try {
     const message={
      "kamra.sarawat_owner_command.preview":{day:"2026-12-27",tomorrow:"2026-12-28",token:"mock-token",alerts:[],reasons:[],occupied:1,phrase:"اعتمد 27/12/2026 مع ترحيل 65itivnest mocksecond",carry:[{opening:0,date:"2026-12-27",session:"65itivnest",cashier:"ABDO",cash:2000,expected:2000,transactions:1},{date:"2026-12-27",opening:0,session:"mocksecond",cashier:"AYMEN",cash:0,expected:0,transactions:0}]},
      "kamra.sarawat_advisor.inquiry":"تقرير تجريبي للمالك",
-     "kamra.sarawat_monitor.overview":{date:"2026-12-27",counts:{open:0,variance:0,pending:0,approved:0,tickets:0}},
+     "kamra.sarawat_monitor.overview":{date:"2026-12-27",carried:[{session:"priorA",cashier:"ABDO",day:"2026-12-26",expected:2000},{session:"priorB",cashier:"AYMEN",day:"2026-12-26",expected:0}],counts:{open:0,variance:0,pending:0,approved:0,tickets:0}},
      "kamra.sarawat_manager.panel":{start:"2026-12-01",end:"2026-12-27",warnings:["لا يوجد جهاز بصمة مسجل"],monitor:{alerts:[],stamp:"2026-12-27T12:00:00+03:00"},devices:{online:0,total:0},hr:{active:1,linked:0,duplicates:0,unassigned:1,leave:0,advances:0,expiry:[],pay:{},attendance:0,rows:[{label:"Sample person",stats:null}]}},
      "kamra.sarawat_custody.mine":{rows:[row],employee:true},
      "kamra.sarawat_custody.request_handover":{requested:true},
@@ -63,6 +63,13 @@ try {
     await page.getByText("Sample person").waitFor({timeout:15000})
     assert(await page.getByText("لا يوجد جهاز بصمة مسجل").isVisible())
     await page.setViewportSize({width:390,height:844})
+    const prior=page.getByRole("region",{name:"الورديات المرحلة"})
+    assert(await page.getByRole("heading",{name:/الورديات المفتوحة اليوم 0/}).isVisible())
+    assert.equal(await prior.getByRole("listitem").count(),2)
+    assert(await prior.getByText("2,000 ريال",{exact:true}).isVisible())
+    assert(await prior.getByText("0 ريال",{exact:true}).isVisible())
+    assert.equal(await prior.getByRole("button").count(),0)
+    assert(await prior.evaluate(el=>el.scrollWidth<=el.clientWidth))
     for(const name of ["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم"]){
       await page.getByRole("button",{name,exact:true}).click()
       await page.getByText("تقرير تجريبي للمالك").waitFor({timeout:6000})
@@ -90,6 +97,7 @@ try {
   }else{
     await page.waitForURL(base+"/kamra/",{timeout:7000}).catch(()=>{})
     assert(!calls.includes("kamra.sarawat_manager.panel"))
+    assert(!(await page.getByRole("region",{name:"الورديات المرحلة"}).count()))
     assert(!(await page.getByLabel("سؤال المدير المالي").count()))
     assert(!(await page.getByText("Sample person").count()))
   }

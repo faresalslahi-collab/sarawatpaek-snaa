@@ -76,3 +76,32 @@ class MonitorTests(unittest.TestCase):
 				with self.assertRaises(PermissionError):
 					self.env["question"]("hotel", "test")
 			self.env["_provider"].assert_not_called()
+
+	def test_prior_open_only_and_zero_cash(self):
+		import sqlite3
+		from decimal import Decimal
+		db = sqlite3.connect(":memory:")
+		self.addCleanup(db.close)
+		db.executescript("""
+			CREATE TABLE `tabCashier Session` (name,property,business_date,status,cashier,expected_cash,opening_float,opened_at);
+			CREATE TABLE tabCashier (name,cashier_id);
+			INSERT INTO tabCashier VALUES ('c1','ABDO'),('c2','AYMEN');
+			INSERT INTO `tabCashier Session` VALUES
+			('first','hotel','2026-12-26','Open','c1',2500,500,1),
+			('second','hotel','2026-12-27','Open','c2',0,0,2),
+			('pending','hotel','2026-12-27','Closed','c2',10000,0,3),
+			('today','hotel','2026-12-28','Open','c1',100,0,4),
+			('elsewhere','other','2026-12-26','Open','c2',500,0,5),
+			('future','hotel','2026-12-29','Open','c2',100,0,6);
+			PRAGMA query_only=ON;
+		""")
+		self.env["frappe"].db = SimpleNamespace(sql=lambda q,args: db.execute(q.replace("%s","?"),args).fetchall())
+		self.env.update(_guard=Mock(), _configured=lambda p: False,
+			_summary=lambda p: dict(date="2026-12-28", counts={"open":1}))
+		with patch.dict("sys.modules", {"kamra.sarawat_daily":SimpleNamespace(_money=Decimal)}):
+			result = self.env["overview"]("hotel")
+			self.assertEqual(result["counts"],{"open":1})
+			self.assertEqual(result["carried"], [
+				dict(day="2026-12-26",session="first",cashier="ABDO",expected=2000),
+				dict(day="2026-12-27",session="second",cashier="AYMEN",expected=0)])
+			self.assertEqual(self.env["_carried_shifts"]("hotel","2026-12-26"),[])

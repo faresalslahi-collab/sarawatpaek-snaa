@@ -30,7 +30,27 @@ def _counts(sessions, reviews):
 @require_perm("Cashier Session", "view_tills")
 def overview(property: str):
 	_guard(property)
-	return {"configured": _configured(property), **_summary(property)}
+	summary = _summary(property)
+	return {"configured": _configured(property), **summary,
+		"carried": _carried_shifts(property, summary["date"])}
+
+
+def _carried_shifts(property, day):
+	"""Owner display only. Keep prior sessions out of daily counts and audit holds."""
+	from kamra.sarawat_daily import _money
+	rows = frappe.db.sql("""
+		SELECT s.name, s.business_date, COALESCE(NULLIF(c.cashier_id, ''), s.cashier),
+		       s.expected_cash, s.opening_float
+		FROM `tabCashier Session` s
+		LEFT JOIN `tabCashier` c ON c.name = s.cashier
+		WHERE s.property = %s AND s.status = 'Open' AND s.business_date < %s
+		ORDER BY s.business_date, s.opened_at, s.name
+	""", (property, day))
+	return [
+		{"session": name, "day": str(date), "cashier": cashier,
+		 "expected": float(_money(expected) - _money(opening)) if expected is not None else None}
+		for name, date, cashier, expected, opening in rows
+	]
 
 
 def _summary(property):

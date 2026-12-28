@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom"
 import OwnerClose, { type Proposal } from "../components/OwnerClose"
 import ManagerDesk from "../components/ManagerDesk"
 import OwnerTransferAlerts from "../components/OwnerTransferAlerts"
@@ -12,7 +13,8 @@ const labels = {
   variance: "فروقات صندوق بانتظار المعالجة",
   tickets: "ورديات بإجمالي تذاكر غير مطابق",
 }
-type Info = { date: string; configured: boolean; counts: Record<keyof typeof labels | "open", number> }
+type CarriedShift = { session: string; day: string; cashier: string | null; expected: number | null }
+type Info = { carried?: CarriedShift[]; date: string; configured: boolean; counts: Record<keyof typeof labels | "open", number> }
 export default function SarawatMonitor({ property }: { property: string }) {
   const [info, setInfo] = useState<Info>()
   const [time, setTime] = useState("")
@@ -125,7 +127,26 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </form>}
       </section>
       <section className="rounded-xl border bg-white p-5">
-        <h2 className="font-semibold">يوم العمل {info.date} · الورديات المفتوحة {info.counts.open}</h2>
+        <h2 className="font-semibold">يوم العمل {info.date} · الورديات المفتوحة اليوم {info.counts.open}</h2>
+        <section aria-label="الورديات المرحلة" className="my-3 rounded-lg border p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">ورديات مفتوحة من أيام سابقة {info.carried?.length ?? "—"}</h3>
+            <Link className="text-brand-700 underline" to="/cashier/custody">مراجعة العهد</Link>
+          </div>
+          {!info.carried ? <p role="alert">تعذرت قراءة الورديات السابقة. راجع العهد.</p> :
+            info.carried.length > 0 && <>
+              <ul className="my-2 space-y-2">
+                {info.carried.map(row => <li key={row.session} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3">
+                  <div>
+                    <strong><bdi>{row.cashier || "صندوق غير محدد"}</bdi></strong> · <bdi>{row.day}</bdi>
+                    <div className="text-xs text-zinc-600">الوردية <bdi>{row.session}</bdi></div>
+                  </div>
+                  <span>العهدة المتوقعة <strong>{row.expected == null ? "غير متاحة" : row.expected.toLocaleString("en-US")+" ريال"}</strong></span>
+                </li>)}
+              </ul>
+              <p className="text-zinc-600">المبالغ تقديرية بعد استبعاد الرصيد الافتتاحي. لا تُضاف إلى تحصيل اليوم ولا تثبت استلام العهدة.</p>
+            </>}
+        </section>
         <p className="my-2 text-sm text-zinc-600">آخر تحديث {time} · تشمل الحوالات جميع الأيام. تخص فروقات الورديات والتذاكر يوم العمل الحالي.</p>
         <div aria-live="polite" className="grid gap-3 sm:grid-cols-2">
           {(Object.keys(labels) as (keyof typeof labels)[]).map(k =>
