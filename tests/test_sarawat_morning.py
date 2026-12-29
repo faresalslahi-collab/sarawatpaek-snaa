@@ -19,7 +19,7 @@ class Morning(TestCase):
         self.checks = [dict(key='open_tills', count=0, severity='block', items=[])]
         self.ledger = Mock(return_value=[])
         self.modules = {
-            'frappe':self.f, 'frappe.utils':NS(getdate=lambda d:d),
+            'frappe':self.f, 'frappe.utils':NS(getdate=lambda d:d, now_datetime=lambda:self.now),
             'kamra.sarawat_finance_scope':NS(OFFICIAL='live',PROPERTY='P'),
             'kamra.sarawat_room_alerts':NS(is_monitor_owner=lambda actor:False),
             'kamra.sarawat_departures':NS(_now=lambda:self.now),
@@ -211,3 +211,44 @@ class Morning(TestCase):
         self.assertEqual(self.sessions["new"].status,"Open")
         self.assertIsNone(self.sessions["new"].counted_cash)
         self.assertEqual(self.sessions["new"].business_date,self.day)
+
+    def held_log(self):
+        self.log = NS(status='Held', run_trigger='Scheduled', audit=None,
+                      started_at=datetime(2026,12,29,11,0,25))
+
+    def test_recheck_hold_and_close_once_after_clearance(self):
+        self.held_log()
+        self.now=datetime(2026,12,29,11,3)
+        self.assertIsNone(self.tick())
+        self.now=datetime(2026,12,29,11,15)
+        self.holds.return_value=['variance']
+        self.assertTrue(self.tick()['held'])
+        self.run.assert_not_called()
+        self.held_log()
+        self.log.started_at=self.now
+        self.holds.return_value=[]
+        self.assertIsNone(self.tick())
+        self.now=datetime(2026,12,29,11,30)
+        self.assertEqual(self.tick(),{'audit':'test'})
+        self.tick()
+        self.run.assert_called_once()
+
+    def test_never_retry_terminal_manual_or_existing_runs(self):
+        self.now=datetime(2026,12,29,18,15)
+        for field, value in [('status','Failed'),('status','Closed'),('status','Skipped'),
+                            ('run_trigger','Manual'),('audit','existing'),('started_at',None),
+                            ('started_at',datetime(2026,12,29,10))]:
+            self.held_log()
+            setattr(self.log,field,value)
+            self.assertIsNone(self.tick())
+        self.held_log()
+        self.f.db.exists.return_value=True
+        self.assertIsNone(self.tick())
+        self.run.assert_not_called()
+
+    def test_retry_stops_at_midnight(self):
+        self.held_log()
+        self.now=datetime(2026,12,30,0)
+        self.assertIsNone(self.tick())
+        self.now=datetime(2026,12,29,23,45)
+        self.assertEqual(self.tick(),{'audit':'test'})

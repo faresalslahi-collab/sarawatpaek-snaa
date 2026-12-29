@@ -1,4 +1,4 @@
-"""Official hotel only. One unattended attempt for yesterday, never a catch-up."""
+"""Official hotel only. Retry held audits for yesterday only, under the property lock."""
 from contextvars import ContextVar
 from datetime import timedelta
 from decimal import Decimal
@@ -9,8 +9,8 @@ from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 
 
 def _target(now):
-    # Allow the scheduler four minutes of queue latency, never a late retry.
-    if now.hour == 11 and now.minute < 5:
+    # Allow four minutes of queue latency per quarter-hour in Aden.
+    if now.hour >= 11 and now.minute % 15 < 5:
         return (now.date() - timedelta(days=1)).isoformat()
 
 
@@ -123,7 +123,7 @@ def _attempt(day):
     carry = []
     reasons = _reasons(day, carry)
     if _target(_now()) != day:
-        reasons.append("انتهت مهلة الإقفال الصباحي")
+        reasons.append("انتهت مهلة محاولة الإقفال")
     if reasons:
         return dict(held=True, business_date=day, message=" · ".join(reasons)[:900])
     context = _carry.set(carry)
@@ -147,12 +147,27 @@ def tick():
         return
     from kamra.sarawat_manager import _valid
     from kamra.night_audit import record_run
-    # Serialize with manual approval. Read the log under the same lock to
-    # suppress even a second held/failed attempt by another worker.
+    # Both the first attempt and retries serialize with owner approval.
     current = frappe.db.get_value("Property", PROPERTY, "business_date", for_update=True)
-    if str(current) != day or not _valid():
+    now = _now()
+    if str(current) != day or _target(now) != day or not _valid():
         return
-    if frappe.db.get_value("Night Audit Log", dict(property=PROPERTY, business_date=day,
-            run_trigger="Scheduled"), "name", for_update=True):
-        return
+    last = frappe.db.get_value("Night Audit Log", dict(property=PROPERTY, business_date=day),
+        ["status", "run_trigger", "started_at", "audit"], as_dict=True,
+        order_by="started_at desc, creation desc", for_update=True)
+    if not last:
+        if now.hour != 11 or now.minute >= 5:
+            return
+    else:
+        if (getattr(last, "status", None) != "Held" or last.run_trigger != "Scheduled"
+                or last.audit or not last.started_at):
+            return
+        # Log timestamps use the site's clock, which may differ from Aden.
+        from frappe.utils import now_datetime
+        elapsed = now_datetime() - last.started_at
+        slot_age = timedelta(minutes=now.minute % 15, seconds=now.second, microseconds=now.microsecond)
+        if elapsed <= slot_age or elapsed > now - now.replace(hour=11, minute=0, second=0, microsecond=0):
+            return
+        if frappe.db.exists("Night Audit Run", dict(property=PROPERTY, business_date=day)):
+            return
     return record_run(PROPERTY, "Scheduled", lambda: _attempt(day))

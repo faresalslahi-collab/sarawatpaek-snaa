@@ -213,7 +213,7 @@ def tick():
             dict(property=PROPERTY, business_date=day, run_trigger="Scheduled"),
             ["status", "message"], as_dict=True, order_by="started_at desc")
         if result and result.status == "Held":
-            notice = f"توقف الإقفال التلقائي ليوم {day} · {result.message} راجع الموانع ثم اعتمد يدويًا."
+            notice = f"توقف الإقفال التلقائي ليوم {day} · {result.message} راجع الموانع. يعاد الفحص كل ربع ساعة حتى نهاية اليوم لمحاولة إقفال يوم أمس فقط."
         elif result and result.status == "Failed":
             notice = f"فشل الإقفال التلقائي ليوم {day}. راجع سجل التدقيق قبل أي إجراء."
         alerts = [notice, *alerts]
