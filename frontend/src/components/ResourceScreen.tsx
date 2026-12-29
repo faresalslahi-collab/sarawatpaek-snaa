@@ -1,3 +1,5 @@
+import DepartureWatch from "./DepartureWatch"
+import { officialSite as sarawatOfficial } from "../lib/officialWallets"
 import {
   useCallback,
   useEffect,
@@ -1009,6 +1011,8 @@ export function ResourceScreen({
           ) : (
             <div className="space-y-4">
               <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
+                {sarawatOfficial && config.doctype==="Shift Handover" && editing==="new" &&
+                  <DepartureWatch property={getCurrentProperty()} closing="handover" />}
                 {config.form.filter(spec => spec.dependsOn ? spec.dependsOn(draft) : true).map((spec) => {
                   const node = spec.type === "choice_groups" ? (
                     // a row of ticks, not one input: no <label> around it, or a click on any pill would hit the first

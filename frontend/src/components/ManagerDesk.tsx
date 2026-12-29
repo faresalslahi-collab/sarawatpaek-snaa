@@ -30,9 +30,9 @@ export default function ManagerDesk({property, updated}:{property:string;updated
   const warnings=Array.from(new Set([...(report?.warnings||[]),...(m?.alerts||[])]))
   return <section className="space-y-4 rounded-xl border bg-white p-5 text-sm" dir="rtl">
     <nav className="flex flex-wrap gap-4 font-semibold text-emerald-900">
-      <a href="#finance-review">المحاسبة والتدقيق</a>
+      <Link to="/assistant?view=audit">المحاسبة والتدقيق</Link>
       <Link to="/cashier/custody">العهد</Link>
-      <a href="#people-review">الموارد البشرية والبصمة</a>
+
     </nav>
     {failed?<p role="alert">تعذّرت قراءة لوحة المدير. راجع الاتصال وصلاحية المالك.</p>:!report?<p>جارٍ تحميل المتابعة…</p>:<>
       <div className="rounded-lg bg-zinc-50 p-3">آخر فحص تلقائي بتوقيت اليمن · {stamp(m?.stamp)}
@@ -41,6 +41,7 @@ export default function ManagerDesk({property, updated}:{property:string;updated
         {m?.last&&<p>آخر يوم مقفل {m.last.day} · مقبوضات الإقامة {m.last.totals.received.toLocaleString("en-US")} ريال · المتبقي {m.last.totals.due.toLocaleString("en-US")} ريال عند الفحص</p>}
       </div>
       {warnings.length>0&&<ul role="alert" className="list-inside list-disc rounded-lg bg-amber-50 p-3 text-amber-950">{warnings.map(w=><li key={w}>{w}</li>)}</ul>}
+      <details><summary className="cursor-pointer font-semibold">الموارد البشرية والبصمة</summary>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="people-review" className="text-lg font-semibold">الموارد البشرية</h2>
         <select aria-label="فترة الحضور" className="rounded border p-2" value={Number(previous)} onChange={e=>{set(undefined);change(e.target.value==="1")}}>
@@ -66,6 +67,7 @@ export default function ManagerDesk({property, updated}:{property:string;updated
           {!Object.keys(h.pay).length&&<p>لا توجد قسائم رواتب تنتهي في هذه الفترة.</p>}
         </details>
       </>}
+    </details>
     </>}
   </section>
 }

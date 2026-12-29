@@ -137,8 +137,9 @@ export const APPS: AppDef[] = [
     roles: ["Front Desk", "Night Auditor", "Hotel Admin", "System Manager", "Administrator"],
     items: [
       { to: "/", label: "Today", icon: Home },
-      { to: "/assistant", label: "Kamra Agent", icon: Sparkles, featured: true,
+      { to: "/assistant", label: officialSite ? "المدير المالي" : "Kamra Agent", icon: Sparkles, featured: !officialSite,
         keywords: ["AI", "Assistant", "Copilot", "Ask"] },
+      ...(officialSite ? [{ to: "/cashier/custody", label: "تسليم العهدة", icon: Banknote }] : []),
       { to: "/in-house", label: "In House", icon: BedDouble,
         keywords: ["Arrivals", "Departures", "In-house guests", "Who is in", "Due out"] },
       { to: "/reservations", label: "Reservations", icon: ClipboardList },

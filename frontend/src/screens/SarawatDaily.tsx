@@ -90,7 +90,55 @@ function PeriodPanel({property, dates, back}: {property:string; dates:string[]; 
   </div>
 }
 
-export default function SarawatDaily({ property, updated }: {property: string; updated: string}) {
+type Carried = {cashier:string|null; day:string; session:string}
+function Priorities({data,carried}:{data:Report;carried?:Carried[]}) {
+  const [copied,setCopied]=useState("")
+  const actions:{title:string; detail:string; to:string; label:string}[]=[]
+  for(const m of data.majlisPreview?.rows||[]) {
+    if(m.timing==="scheduled")continue
+    actions.push({title:"مجلس "+m.unit+" · "+(m.timing==="overdue"?"فات موعد المغادرة":"راجع المغادرة"),
+      detail:(m.end?m.end+" · 04:00 بتوقيت اليمن. ":"")+"تحقق من الإخلاء والفاتورة. "+(m.timing==="overdue"?"لن يُسجل النظام المغادرة تلقائيًا.":""),
+      to:"/reservations?open="+encodeURIComponent(m.stay),label:"فتح الحجز"})
+  }
+  for(const r of data.postAudit||[]) for(const issue of r.issues)
+    actions.push({title:issue,detail:"تدقيق "+r.day+" · طابق المستند مع ERPNext ولا تكرر التحصيل.",to:"/assistant?view=audit",label:"مراجعة التدقيق"})
+  for(const row of carried||[])actions.push({title:"وردية سابقة · "+(row.cashier||row.session),detail:row.day+" · راجع تسليم العهدة قبل أي تحصيل جديد.",to:"/cashier/custody",label:"مراجعة العهدة"})
+  for(const h of data.holds.filter(x=>!x.startsWith("ورديات مفتوحة")))actions.push({title:h,detail:"راجع سبب التعليق قبل إقفال اليوم.",to:"/assistant?view=shifts",label:"عرض التفاصيل"})
+  const figures=[["المقبوض اليوم",num(data.activity.receipts.total.total)],["الإيراد المثبت قبل الضريبة",num(data.activity.revenue)],["المتبقي على حسابات الغرف",num(data.totals.due)]]
+  const balances=data.rows.filter(r=>r.due>0)
+  const text=["ملخص السروات · "+data.day+" · ريال يمني", ...figures.map(([l,v])=>l+" "+v),
+    ...balances.map(r=>"غرفة "+r.unit+" · المتبقي "+num(r.due)),...actions.map(a=>a.title+" — "+a.detail)].join("\n")
+  return <div className="space-y-4">
+    <section className="rounded-2xl bg-emerald-950 p-5 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">ملخص يوم العمل · {data.day} · ريال يمني</h2>
+        <button className="rounded-lg border border-white/50 px-3 py-1.5 text-sm" onClick={async()=>{
+          try{await navigator.clipboard.writeText(text);setCopied("تم نسخ الملخص")}catch{setCopied("تعذر النسخ")}
+        }}>{copied||"نسخ الملخص"}</button>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">{figures.map(([l,v])=><Link key={l} className="rounded-xl bg-white/10 p-3 hover:bg-white/20" to="/assistant?view=report">
+        <span className="text-sm">{l}</span><strong className="mt-1 block text-2xl"><bdi>{v}</bdi></strong></Link>)}</div>
+      <p className="mt-3 text-sm text-emerald-100">المقبوض يشمل العربون. الإيراد يظهر عند إثبات الرسوم. المتبقي يشمل أرصدة سابقة.</p>
+    </section>
+    <section className="rounded-xl border bg-white p-4">
+      <h2 className="mb-2 font-semibold">ما يحتاج متابعتك الآن</h2>
+      {!carried && <p role="alert">تعذّر فحص الورديات السابقة.</p>}
+      {!actions.length && <p>لم تظهر حالات عاجلة في البيانات المتاحة.</p>}
+      {actions.map((a,i)=><div key={i} className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 py-3">
+        <div className="min-w-0"><strong className="text-amber-950">{a.title}</strong><p className="mt-1 text-sm text-zinc-600">{a.detail}</p></div>
+        <Link className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900" to={a.to}>{a.label}</Link></div>)}
+    </section>
+    <section className="rounded-xl border bg-white p-4">
+      <h2 className="font-semibold">على من المتبقي؟</h2>
+      {!balances.length && <p className="text-sm">لا تظهر أرصدة موجبة على حسابات الغرف المعروضة.</p>}
+      {balances.map(r=><Link key={r.stay} className="mt-2 flex flex-wrap justify-between gap-2 rounded-lg bg-stone-50 p-3" to={"/reservations?open="+encodeURIComponent(r.stay)}>
+        <span>غرفة {r.unit} · {r.discrepancies?"راجع الرصيد":"فتح الحجز"}</span><strong>{num(r.due)} ريال</strong></Link>)}
+    </section>
+    <Link className="block rounded-lg border bg-white p-3 text-emerald-900" to="/assistant?view=shifts">ورديات يوم العمل · {data.openShifts?.map(s=>s.cashier).join("، ")||"راجع الورديات"}</Link>
+  </div>
+}
+
+export default function SarawatDaily({ property, updated, view, carried, businessDate }: {property: string; updated: string; view:string; carried?:Carried[]; businessDate:string}) {
   const [periodDates,setPeriodDates]=useState<string[]>()
   const [day, setDay] = useState("")
   const [data, setData] = useState<Report>()
@@ -102,21 +150,23 @@ export default function SarawatDaily({ property, updated }: {property: string; u
     }).catch(() => { if (active) { setData(undefined); setFailed(true) } })
     return () => { active = false }
   }, [property, day, updated])
+  if(!day && data && data.day!==businessDate)return <p role="alert">تغيّر يوم العمل. حدّث التقرير قبل المراجعة.</p>
+  if(data && view==="today")return <Priorities key={updated} data={data} carried={carried}/>
   if(periodDates) return <section className="space-y-4 rounded-xl border bg-white p-5">
     <h2 className="text-lg font-semibold">تقرير المدير المالي لفترة</h2>
     <PeriodPanel property={property} dates={periodDates} back={()=>setPeriodDates(undefined)} />
   </section>
   return <section className="space-y-4 rounded-xl border bg-white p-5">
-    <header className="flex flex-wrap items-center justify-between gap-2">
+    {view==="report" && <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-lg font-semibold">تقرير المدير المالي اليومي</h2>
       {data && <button className="rounded-lg border border-emerald-900 px-3 py-2 text-emerald-900" onClick={()=>setPeriodDates(data.dates)}>من تاريخ إلى تاريخ</button>}
       {data && <select className="rounded-lg border p-2" aria-label="يوم التقرير" value={day} onChange={e=>{setDay(e.target.value); setData(undefined)}}>
         {data.dates.map((d,i)=><option key={d} value={i ? d : ""}>{d} · {i ? "مقفل" : "يوم العمل الجاري"}</option>)}
       </select>}
-    </header>
+    </header>}
     {!data ? failed ? <p role="alert">تعذر تحميل التقرير. لم تُحتسب أي أرقام. <button className="underline" onClick={()=>setDay("")}>العودة لليوم الجاري</button></p> : <p>جارٍ مطابقة الحسابات…</p> : <>
-      <p className="text-sm text-zinc-600">{data.day} · ريال يمني · {day ? "يوم مقفل" : "تقرير مبدئي قبل الإقفال"} · للقراءة فقط · واتساب مؤجل</p>
-      <section className="space-y-2" dir="rtl">
+      <p className="text-sm text-zinc-600">{data.day} · ريال يمني · {day ? "يوم مقفل" : "تقرير مبدئي قبل الإقفال"} · للقراءة فقط</p>
+      {["audit","advances","report"].includes(view)&&<section className="space-y-2" dir="rtl">
         <h3 className="font-semibold">مراجعة ما بعد التدقيق الليلي · ERPNext</h3>
         <p className="text-xs">يُفحص اليوم بعد إقفاله فقط. المقدمات مرتبطة بالإقامة وقد تظهر لأكثر من ليلة. لا تجمعها ولا تُعد التحصيل.</p>
         {!data.postAudit?.length && <p>بانتظار أول تدقيق مكتمل.</p>}
@@ -129,14 +179,14 @@ export default function SarawatDaily({ property, updated }: {property: string; u
             {r.issues.map((s,i)=><p key={i}>{s}</p>)}
             <p>طابق السند والفاتورة مع قيد التسوية في ERPNext قبل أي إجراء. لا تكرر التحصيل.</p>
           </div>}
-          {r.pending.length > 0 && <details className="rounded-lg bg-zinc-50 p-3">
+          {r.pending.length > 0 && <details open={view==="advances"} className="rounded-lg bg-zinc-50 p-3">
             <summary className="cursor-pointer">مقدمات لحجوزات قائمة ({r.pending.length}) · للمتابعة عند المغادرة</summary>
             <p>هذه دفعات مسجلة. لا تطلبها من النزيل مرة أخرى.</p>
             {r.pending.map((s,i)=><p key={i}>{s}</p>)}
           </details>}
         </div>)}
-      </section>
-      {!day && !data.auto && <div className={data.holds.length ? "rounded-lg bg-amber-50 p-3" : "rounded-lg bg-green-50 p-3"}>
+      </section>}
+      {view==="shifts" && !day && !data.auto && <div className={data.holds.length ? "rounded-lg bg-amber-50 p-3" : "rounded-lg bg-green-50 p-3"}>
         <strong>إقفال يوم أمس الساعة 11 صباحًا بتوقيت اليمن · الاعتماد اليدوي لفارس فقط</strong>
         <p>تستمر الورديات المفتوحة بتاريخها وعهدتها بعد مطابقة الحركات دون جرد أو استلام نقدي. يتوقف التحصيل عليها بعد انتقال يوم العمل.</p>
         <div role="alert">{data.holds.some(h=>!/^ورديات مفتوحة [(][0-9]+[)]$/.test(h)) ? "الإقفال معلّق حتى معالجة الموانع المالية" : data.holds.length ? "الورديات التالية تخضع للمطابقة عند الإقفال التلقائي." : "لا توجد فروقات مالية مانعة في التقرير. أكمل قائمة التدقيق قبل الاعتماد."}</div>
@@ -144,8 +194,8 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         {data.openShifts?.map(s=><p key={s.session}>أمين الصندوق · <bdi>{s.cashier}</bdi> · الوردية <bdi>{s.session}</bdi></p>)}
         <Link className="underline" to={`/end-of-day/${encodeURIComponent(property)}`}>مراجعة التدقيق الليلي</Link>
       </div>}
-      {data.auto && <p role="alert" className="rounded-lg bg-amber-50 p-3">إعداد التدقيق التلقائي في نظام الفندق مفعّل. لا ينفّذ المدير المالي إقفالًا أو ترحيلًا.</p>}
-      {data.majlisPreview && <section dir="rtl" className="rounded-xl border bg-white p-4 text-sm">
+      {view==="shifts" && data.auto && <p role="alert" className="rounded-lg bg-amber-50 p-3">إعداد التدقيق التلقائي في نظام الفندق مفعّل. لا ينفّذ المدير المالي إقفالًا أو ترحيلًا.</p>}
+      {view==="report" && data.majlisPreview && <section dir="rtl" className="rounded-xl border bg-white p-4 text-sm">
         <div className="flex flex-wrap justify-between gap-2 font-semibold">
           <h3>المجالس المشغولة · {data.majlisPreview.rows.length}</h3>
           <span>الإجمالي · <ExpectedDue value={data.majlisPreview.total} /></span>
@@ -159,6 +209,7 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         </p>)}
         <p className="mt-2 text-xs text-zinc-600">تقدير وقت العرض بعد خصم الدفعات المسجلة، يشمل الرسوم غير المثبتة ولا يضاف إلى الإيراد أو المقبوضات.</p>
       </section>}
+      {view==="report" && <>
       <ActivitySummary data={data} />
       <h3 className="font-semibold">الغرف والأجنحة · {data.occupied} وحدات مؤجرة</h3>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
@@ -172,6 +223,8 @@ export default function SarawatDaily({ property, updated }: {property: string; u
           {[r.nightly,r.offered,r.rental,r.received,r.refund,r.due,r.credit].map((x,i)=><td dir="ltr" key={i}>{num(x)}</td>)}
           <td>{!r.folios ? "حساب غير متاح" : r.discrepancies ? "فرق في الرصيد" : !r.occupied ? "حركة أو مغادرة" : !r.rental ? "راجع رسم الليلة" : "إقامة"}</td></tr>)}</tbody>
       </table></div> : <p>لا توجد إقامات أو حركات غرف ضمن نطاق اليوم.</p>}
+      </>}
+      {["report","audit"].includes(view) && <details className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">تفاصيل مطابقة ERPNext</summary>
       <h3 className="font-semibold">مطابقة إيراد اليوم مع دفتر أستاذ ERPNext</h3>
       {!data.books.verified && <p className="bg-amber-50 p-3">لم يثبت تخصيص دفتر الشركة لهذا الفندق. أُوقفت المقارنة.</p>}
       <div className="overflow-x-auto"><table className={grid}><thead><tr>
@@ -182,7 +235,7 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         <td className={g.state==="equal"?"text-emerald-700":g.state==="empty"?"":"text-amber-800"}>{statuses[g.state]}{g.unlinked ? " · مستندات تحتاج مراجعة "+g.unlinked : ""}</td></tr>
       })}</tbody></table></div>
       <p className="text-sm">حركات تكامل تحتاج مراجعة {data.books.pending} · رسوم إقامة غير مصنفة {data.books.unknown} · صافي حسابات إيراد أخرى في الأستاذ {num(data.books.other)}</p>
-      <p className="text-xs leading-6 text-zinc-600">تُطابق الرسوم حسب تاريخ الترحيل قبل الضريبة. تُحتسب القاعة بتاريخ فاتورة الإيجار المرتبطة، والتذاكر من التذاكر الصادرة. لا تُضاف المقبوضات إلى الإيراد. الشرطة تعني أن البيانات غير متاحة.</p>
+      <p className="text-xs leading-6 text-zinc-600">تُطابق الرسوم حسب تاريخ الترحيل قبل الضريبة. تُحتسب القاعة بتاريخ فاتورة الإيجار المرتبطة، والتذاكر من التذاكر الصادرة. لا تُضاف المقبوضات إلى الإيراد. الشرطة تعني أن البيانات غير متاحة.</p></details>}
     </>}
   </section>
 }

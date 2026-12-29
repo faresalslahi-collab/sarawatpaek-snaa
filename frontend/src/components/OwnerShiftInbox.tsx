@@ -60,7 +60,7 @@ export default function OwnerShiftInbox({property,compact=false}:{property:strin
   },[property,selected,tick,compact])
   const latest=list[0]
   if(compact)return error||latest&&latest.name!==localStorage.getItem(key)?
-    <Link role="status" className="rounded-lg bg-amber-100 px-2 py-1 text-xs text-amber-950" to="/assistant">{error||"تقرير إقفال جديد · "+latest.cashier}</Link>:null
+    <Link role="status" className="rounded-lg bg-amber-100 px-2 py-1 text-xs text-amber-950" to="/assistant?view=shifts">{error||"تقرير إقفال جديد · "+latest.cashier}</Link>:null
   const d=report
   return <section className="space-y-3 rounded-xl border bg-white p-5 text-sm" dir="rtl">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">تقارير إقفال الورديات · ريال يمني</h2>

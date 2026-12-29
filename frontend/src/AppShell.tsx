@@ -815,8 +815,8 @@ export default function AppShell() {
         </header>
         {officialSite && (
           <div dir="rtl" role="region" aria-label="تنبيهات الوردية"
-            className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b border-zinc-200 bg-white px-4 py-2 empty:hidden print:hidden [&>*]:max-w-full [&>*]:whitespace-normal">
-            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && location.pathname !== "/assistant" && <OwnerAuditAlert key={property} property={property} />}
+            className="flex min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-b border-zinc-200 bg-stone-50 px-4 py-2 empty:hidden print:hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap [&>*]:rounded-lg [&>*]:border [&>*]:border-black/10 [&>*]:px-3 [&>*]:py-2 [&>*]:text-sm [&>*]:font-medium [&>*:hover]:border-emerald-700">
+            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && <OwnerAuditAlert key={property} property={property} />}
             {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && <OwnerDiscountAlert property={property} />}
             {officialSite && property && user && (canBook || can?.["Sarawat Monitor"]?.includes("open")) && <DepartureWatch key={user+property} property={property} />}
           </div>

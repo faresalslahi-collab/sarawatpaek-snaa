@@ -1,5 +1,5 @@
 import LateInvoices from "../components/LateInvoices"
-import { Link } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import OwnerClose, { type Proposal } from "../components/OwnerClose"
 import ManagerDesk from "../components/ManagerDesk"
 import OwnerTransferAlerts from "../components/OwnerTransferAlerts"
@@ -17,6 +17,11 @@ const labels = {
 type CarriedShift = { session: string; day: string; cashier: string | null; expected: number | null }
 type Info = { carried?: CarriedShift[]; date: string; configured: boolean; counts: Record<keyof typeof labels | "open", number> }
 export default function SarawatMonitor({ property }: { property: string }) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const views = [["today","أولوياتي"],["ask","اسأل ونفّذ"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
+  const requested = new URLSearchParams(location.search).get("view")
+  const view = views.find(([key])=>key===requested)?.[0] || (location.hash==="#finance-review"?"audit":"today")
   const [info, setInfo] = useState<Info>()
   const [time, setTime] = useState("")
   const [error, setError] = useState(false)
@@ -25,6 +30,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const [answer, setAnswer] = useState("")
   const [plan,setPlan]=useState<Proposal>()
   const [busy, setBusy] = useState(false)
+  const [copyState, copied] = useState("")
+  useEffect(()=>{setPlan(undefined);copied("");setAnswer("");setMessage("");setSmart(false)},[view])
   const lock = useRef(false)
   const generation = useRef(0)
   const refresh = useCallback(async () => {
@@ -62,9 +69,18 @@ export default function SarawatMonitor({ property }: { property: string }) {
   async function inquire(text:string, classify=false) {
     if (!text.trim() || busy) return
     const current=generation.current
-    setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
+    copied(""); setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
     try {
       const command=text.trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
+      const routes:Record<string,string> = {
+        "العهدة":"/cashier/custody", "العهد":"/cashier/custody", "تسليم العهدة":"/cashier/custody",
+        "المغادرات":"/assistant?view=invoices","الفواتير المتأخرة":"/assistant?view=invoices",
+        "الحوالات":"/assistant?view=transfers","الورديات":"/assistant?view=shifts",
+        "المقدمات":"/assistant?view=advances","التدقيق":"/assistant?view=audit",
+        "الخصومات":"/allowances","الأولويات":"/assistant?view=today"
+      }
+      const target=command.match(/^(?:افتح|أفتح|اعرض|عرض) (.+)$/)?.[1]
+      if(target && Object.prototype.hasOwnProperty.call(routes,target)){ navigate(routes[target]); return }
       if (/^اعتمد/.test(command)) {
         setAnswer("لم يُنفّذ الإقفال. اضغط معاينة إقفال اليوم ثم اكتب عبارة الاعتماد في خانة التأكيد داخل المعاينة.")
         return
@@ -94,14 +110,23 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const button = "rounded-lg bg-brand-700 px-4 py-2 text-white disabled:opacity-40"
   return <main dir="rtl" className="mx-auto max-w-4xl space-y-5 text-right">
     <header className="flex items-center justify-between gap-3">
-      <div><h1 className="text-xl font-semibold">المدير الذكي</h1>
-        <p className="text-sm text-zinc-600">للمالك فقط · فحص كل خمس دقائق وتحديث الشاشة كل دقيقة</p></div>
+      <div><h1 className="text-xl font-semibold">المدير المالي</h1>
+        <p className="text-sm text-zinc-600">يوم العمل {info?.date || "—"} · آخر تحديث {time || "—"}</p></div>
       <button className={button} onClick={refresh}>تحديث</button>
     </header>
+    <nav aria-label="أقسام المدير المالي" className="flex flex-wrap gap-2">
+      {views.map(([key,label])=><Link key={key} aria-current={view===key?"page":undefined} to={"/assistant?view="+key}
+        className={"rounded-lg border px-3 py-2 text-sm "+(view===key?"bg-emerald-950 text-white":"bg-white hover:border-emerald-800")}>{label}</Link>)}
+    </nav>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
-      <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
+      {view==="ask" && <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
-        <p className="text-sm text-zinc-600">التقارير للقراءة فقط. اكتب «أقفل يوم {info.date}» للمعاينة. الإقفال اليدوي يتطلب تأكيد فارس. يحاول المدير إقفال يوم أمس الساعة 11 صباحًا بتوقيت اليمن مع ترحيل الورديات المطابقة دون تغيير العهدة.</p>
+        <p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
+        <div className="flex flex-wrap gap-3 text-sm font-medium text-emerald-900 underline">
+          <Link to="/assistant?view=invoices">مراجعة الفواتير المتأخرة</Link>
+          <Link to="/cashier/custody">مراجعة العهد</Link>
+          <Link to="/allowances">طلبات الخصم</Link>
+        </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
           {["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
@@ -109,13 +134,18 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </div>
         {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>setPlan(undefined)} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
-          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="ماذا أراجع الآن؟ لماذا التحصيل أعلى من الإيراد؟" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
+          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="جرّب «افتح العهدة» أو «اعرض المقدمات» أو «لماذا التحصيل أعلى من الإيراد؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
           {info.configured && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={smart} disabled={busy} onChange={e=>setSmart(e.target.checked)}/>
             استخدام OpenAI لاختيار التقرير عند إرسال سؤالي. يُرسل نص السؤال فقط وقد تُحتسب تكلفة. تجنّب البيانات الشخصية والأسرار.
           </label>}
           <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && info.configured?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
           <div aria-live="polite" className="space-y-3">
+            {answer && <div className="flex items-center justify-between gap-2">
+              <strong>النتيجة · {info.date}</strong>
+              <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
+                try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
+              }}>{copyState || "نسخ النتيجة"}</button></div>}
             {answer && answer.split("\n\n").map((part,i)=>{
               const [title,...body]=part.split("\n")
               const priority=title==="أولويات المراجعة"
@@ -126,8 +156,9 @@ export default function SarawatMonitor({ property }: { property: string }) {
             })}
           </div>
         </form>}
-      </section>
-      <LateInvoices key={property} property={property} updated={time} />
+      </section>}
+      {view==="invoices" && <LateInvoices key={property} property={property} updated={time} />}
+      {view==="shifts" && <>
       <section className="rounded-xl border bg-white p-5">
         <h2 className="font-semibold">يوم العمل {info.date} · الورديات المفتوحة اليوم {info.counts.open}</h2>
         <section aria-label="الورديات المرحلة" className="my-3 rounded-lg border p-3 text-sm">
@@ -152,17 +183,22 @@ export default function SarawatMonitor({ property }: { property: string }) {
         <p className="my-2 text-sm text-zinc-600">آخر تحديث {time} · تشمل الحوالات جميع الأيام. تخص فروقات الورديات والتذاكر يوم العمل الحالي.</p>
         <div aria-live="polite" className="grid gap-3 sm:grid-cols-2">
           {(Object.keys(labels) as (keyof typeof labels)[]).map(k =>
-            <div key={k} className={"flex justify-between rounded-lg p-4 " + (info.counts[k] ? "bg-amber-50 text-amber-900" : "bg-zinc-50")}>
+            <Link to={k==="pending"||k==="approved"?"/assistant?view=transfers":"/cashier/sessions"} key={k} className={"flex justify-between rounded-lg p-4 " + (info.counts[k] ? "bg-amber-50 text-amber-900" : "bg-zinc-50")}>
               {labels[k]}<strong>{info.counts[k]}</strong>
-            </div>)}
+            </Link>)}
         </div>
         <p className="mt-3 text-sm">راجع حالة الترحيل قبل أي إجراء. لا تعِد التحصيل بناءً على التنبيه.</p>
       </section>
-      <ManagerDesk property={property} updated={time} />
-      <div id="finance-review" />
-      <OwnerTransferAlerts key={property} property={property} />
       <OwnerShiftInbox property={property} />
-      <SarawatDaily property={property} updated={time} />
+      </>}
+      {view==="manager" && <ManagerDesk property={property} updated={time} />}
+      {view==="transfers" && <section className="space-y-3 rounded-xl border bg-white p-4">
+        <h2>حوالات بانتظار المراجعة ({info.counts.pending}) · معتمدة دون ترحيل مؤكد ({info.counts.approved})</h2>
+        <OwnerTransferAlerts key={property} property={property} />
+        <Link to="/cashier/custody" className="underline">مراجعة العهد والحوالات</Link>
+      </section>}
+      {["today","audit","advances","report","shifts"].includes(view) &&
+        <SarawatDaily key={view} view={view} property={property} updated={time} carried={info.carried} businessDate={info.date}/>}
     </>}
   </main>
 }

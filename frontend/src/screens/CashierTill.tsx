@@ -1,3 +1,4 @@
+import DepartureWatch from "../components/DepartureWatch"
 import { officialSite, receptionOnly, limitedDesk } from "../lib/officialWallets"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
@@ -77,7 +78,11 @@ type Session = {
 
 export default function CashierTill() {
   const { t } = useT()
-  const { roles, isAdministrator } = useAuth()
+  const { roles, isAdministrator, can, allowed } = useAuth()
+  const [closing, beginClose] = useState("")
+  const [closed, markClosed] = useState(false)
+  const canReview = officialSite && allowed("Reservation","handle_stays",["Front Desk","Hotel Admin"])
+  const custody = officialSite && (limitedDesk(roles) ? roles.includes("Front Desk") : can?.["Sarawat Monitor"]?.includes("open"))
   const limited = limitedDesk(roles)
   const [audit, setAudit] = useState("")
   const shishaShift = isShishaCashier(roles)
@@ -170,6 +175,7 @@ export default function CashierTill() {
           })
       const target = terminalSel || undefined
       if (s.name !== session.name) {
+        markClosed(false)
         setCounted("")
         setNotes({})
         setPaidOutAmt("")
@@ -202,6 +208,8 @@ export default function CashierTill() {
         })
         window.dispatchEvent(new Event("kamra-till-changed"))
         setNotes({})
+        beginClose("")
+        markClosed(true)
       })
     })
 
@@ -379,6 +387,7 @@ export default function CashierTill() {
         </div>
       ) : null}
 
+      {closed && custody && !openTill && <Link to="/cashier/custody" className="block rounded-lg bg-emerald-900 p-3 text-center text-white">تم إغلاق الصندوق · انتقل إلى تسليم العهدة</Link>}
       {(!openTill || canOpenAdditionalTill) && (
         <Card>
           <CardHeader className="pb-2">
@@ -547,7 +556,9 @@ export default function CashierTill() {
                   <Wallet className="size-4" /> {t("Close till")}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2">
+              <CardContent className="space-y-2" onFocusCapture={()=>beginClose(session?.name||"")}>
+                {canReview && !session?.outlet && closing && closing===session?.name &&
+                  <DepartureWatch key={closing} property={getCurrentProperty()} closing={closing}/>}
                 <label className="block text-sm">
                   <span className="mb-1 block text-zinc-600">
                     {t("Counted cash (expected {amount})", {

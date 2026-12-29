@@ -144,13 +144,25 @@ class Departures(unittest.TestCase):
             self.now=self.now.replace(hour=h,minute=m)
             self.api.tick()
             if h<12:self.assertNotIn("noon",saved)
-        self.assertEqual(self.bell.call_count,3)
+        self.bell.assert_not_called()
         self.g["_shift"]=lambda:None
         self.g["_access"]=lambda p:None
         self.assertNotIn("noon",self.api.board("P"))
         self.f.session.user="owner"
         b=self.api.board("P")
         self.assertEqual((b["stamp"],len(b["noon"]),b["escalation"]),("12:00",2,1))
+
+    def test_reminder_is_scoped_to_previous_open_shift_before_noon(self):
+        from datetime import timedelta
+        self.g.update(_rows=lambda now:[], _access=lambda p:None, _events=lambda *args:[])
+        for hours, offset, shift, expected in [(11,1,"S","S"), (12,1,"S",None),
+                (10,0,"S",None),(10,2,"S",None),(10,1,None,None)]:
+            self.now=self.now.replace(hour=hours, minute=59)
+            self.g["_shift"]=lambda:shift
+            self.f.db.get_value.return_value=self.day-timedelta(days=offset)
+            result=self.api.board("P")
+            self.assertEqual(result["handoverShift"], expected)
+            self.assertEqual(result["untilNoon"], 60 if expected else 0)
 
     def test_late_checkout_and_handover(self):
         self.g["_due"]=lambda *a:[self.doc]

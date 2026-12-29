@@ -927,19 +927,19 @@ export default function Today() {
   const widgets: Record<WidgetId, React.ReactNode> = {
     kpis: (
       <div className="mb-6 space-y-3">
-      <div className={cn("grid grid-cols-2 gap-3 md:grid-cols-3", figures ? "xl:grid-cols-6" : "xl:grid-cols-5")}>
+      <div className={cn("grid grid-cols-2 gap-3 md:grid-cols-3", figures && !officialSite ? "xl:grid-cols-6" : "xl:grid-cols-5")}>
         <StatCard
           icon={<LogIn className="size-4" />}
           label={t("Arrivals")}
           value={arrivalsN}
-          spark={mkTrend(arrivalsN)}
+          spark={officialSite ? undefined : mkTrend(arrivalsN)}
           to="/in-house?tab=arrivals"
         />
         <StatCard
           icon={<LogOut className="size-4" />}
           label={t("Departures")}
           value={departuresN}
-          spark={mkTrend(departuresN, false)}
+          spark={officialSite ? undefined : mkTrend(departuresN, false)}
           sparkColor="var(--color-amber-600)"
           to="/in-house?tab=departures"
         />
@@ -947,7 +947,7 @@ export default function Today() {
           icon={<Users className="size-4" />}
           label={t("In-house")}
           value={inhouseN}
-          spark={mkTrend(inhouseN)}
+          spark={officialSite ? undefined : mkTrend(inhouseN)}
           to="/in-house?tab=in-house"
         />
         <StatCard
@@ -961,7 +961,7 @@ export default function Today() {
             total: sellableN,
           })}
         />
-        {figures && <StatCard
+        {figures && !officialSite && <StatCard
           icon={<Wallet className="size-4" />}
           label={t("Revenue")}
           value={`${cur()}${inr0(revenue)}`}
@@ -976,7 +976,7 @@ export default function Today() {
                   amount: `${cur()}${inr0(revpar)}`,
                 }))
           }
-          spark={mkTrend(revenue)}
+          spark={officialSite ? undefined : mkTrend(revenue)}
           to="/dashboard"
         />}
         <StatCard
@@ -992,8 +992,8 @@ export default function Today() {
         />
       </div>
       {kpi && figures && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-          {moneyTiles.map((m) => (
+        <div className={officialSite?"grid grid-cols-2 gap-2 sm:grid-cols-4":"grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6"}>
+          {(officialSite ? [{ label:"إيراد اليوم المسجّل",value:cur()+" "+inr0(revenue),to:"/billing",tone:undefined },...moneyTiles.slice(0,3)] : moneyTiles).map((m) => (
             <Link
               key={m.label}
               to={m.to}
@@ -1005,7 +1005,12 @@ export default function Today() {
           ))}
         </div>
       )}
-      {kpi?.forecast?.length > 0 && <OccupancyForecast days={kpi.forecast} />}
+      {officialSite && figures && kpi && <details className="rounded-lg border bg-white px-4 py-2 text-sm">
+        <summary className="cursor-pointer text-emerald-900">مؤشرات الشهر وتوقعات الإشغال</summary>
+        <div className="my-3 flex flex-wrap gap-5">{moneyTiles.slice(3).map(m=><Link key={m.label} to={m.to}>{m.label} · {m.value}</Link>)}</div>
+        {kpi.forecast?.length>0 && <OccupancyForecast days={kpi.forecast} />}
+      </details>}
+      {(!officialSite || !figures) && kpi?.forecast?.length > 0 && <OccupancyForecast days={kpi.forecast} />}
       </div>
     ),
     booking_requests: <BookingRequests refreshKey={refreshKey} onChanged={refresh} />,

@@ -5,10 +5,8 @@ import { Link } from "react-router-dom"
 import { call } from "../lib/api"
 
 export default function OwnerAuditAlert({property}: {property: string}) {
-  const [custody, setCustody] = useState(0)
-  const [hasDifferences, setHasDifferences] = useState(false)
-  const [after, setAfter] = useState("")
-  const [issues, setIssues] = useState<string[]>([])
+  const [report,setReport] = useState<{holds:string[];differences:number;pending:number;custody?:number;manager?:number}>()
+  const [failed,fail] = useState(false)
   useEffect(() => {
     let live = true, busy = false
     async function refresh() {
@@ -17,14 +15,9 @@ export default function OwnerAuditAlert({property}: {property: string}) {
       try {
         const report = await call<{holds: string[]; differences:number; pending:number; custody?:number; manager?:number}>("kamra.sarawat_daily.alerts", {property})
         if (!Array.isArray(report?.holds)) throw new Error("بيانات التدقيق غير مكتملة")
-        if (live) {
-          setCustody(report.custody || 0)
-          setIssues(report.manager ? [...report.holds, "تنبيهات المدير ("+report.manager+")"] : report.holds)
-          setHasDifferences(report.differences > 0)
-          setAfter([report.differences ? "فروقات للمراجعة بعد التدقيق ("+report.differences+")" : "",report.pending ? "مقدمات لحجوزات قائمة ("+report.pending+")" : ""].filter(Boolean).join(" · "))
-        }
+        if (live) { setReport(report); fail(false) }
       } catch {
-        if (live) setIssues(["تعذّر تحديث التدقيق"])
+        if (live) { setReport(undefined); fail(true) }
       } finally { busy = false }
     }
     void refresh()
@@ -36,8 +29,14 @@ export default function OwnerAuditAlert({property}: {property: string}) {
       document.removeEventListener("visibilitychange", refresh)
     }
   }, [property])
-  return <>{custody > 0 && <Link className="rounded-lg bg-amber-100 px-2 py-1 text-xs text-amber-950" to="/cashier/custody">طلبات تسليم العهدة ({custody})</Link>}<OwnerTransferAlerts compact property={property} /><OwnerShiftInbox compact property={property} /><Link to="/assistant" role="status" title={issues.join(" · ") || "تقرير المدير المالي"}
-    className={hasDifferences ? "rounded-lg bg-red-50 px-2 py-1 text-xs text-red-900" : issues.length ? "rounded-lg bg-amber-100 px-2 py-1 text-xs text-amber-950" : "text-xs"}>
-    {after}{issues.length ? (after ? " · " : "")+"فئات تنبيهات المدير (" + issues.length + ")" : after ? "" : "تقرير اليوم"}
-  </Link></>
+  return <>
+    {failed && <Link to="/assistant" className="bg-red-50 text-red-900">تعذر تحديث التنبيهات</Link>}
+    {!!report?.differences && <Link to="/assistant?view=audit" className="bg-red-50 text-red-900">فروقات التدقيق ({report.differences})</Link>}
+    {!!report?.manager && <Link to="/assistant?view=manager" className="bg-amber-50 text-amber-950">تنبيهات المدير ({report.manager})</Link>}
+    {!!report?.custody && <Link className="bg-amber-50 text-amber-950" to="/cashier/custody">طلبات العهدة ({report.custody})</Link>}
+    <OwnerTransferAlerts compact property={property} />
+    <OwnerShiftInbox compact property={property} />
+    {report?.holds.map(h=><Link className={h.startsWith("ورديات مفتوحة")?"bg-white":"bg-amber-50"} key={h} to="/assistant?view=shifts">{h}</Link>)}
+    {!!report?.pending && <Link to="/assistant?view=advances" className="bg-white">مقدمات قائمة ({report.pending})</Link>}
+  </>
 }

@@ -35,7 +35,7 @@ export default function OwnerTransferAlerts({property, compact=false}:{property:
   if (!failed && !rows.length) return null
   const title = failed ? "تعذّر فحص الحوالات" : "حوالات معتمدة بلا ترحيل مؤكد (" + rows.length + ")"
   const style = "rounded-lg bg-red-50 px-2 py-1 text-xs text-red-900"
-  if (compact) return <Link to="/assistant" role="status" className={style}>{title}</Link>
+  if (compact) return <Link to="/assistant?view=transfers" role="status" className={style}>{title}</Link>
   return <section role="status" dir="rtl" className={style}>
     <strong>{title}</strong>
     {rows.map(r => <div key={r.review}>

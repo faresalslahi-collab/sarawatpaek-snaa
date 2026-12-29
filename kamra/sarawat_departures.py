@@ -1,6 +1,6 @@
 """Official departure desk. Scheduling snapshots never changes stays or payments."""
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import hashlib
 import json
@@ -224,13 +224,6 @@ def tick():
 	if now.hour<10:
 		return
 	day=now.date()
-	if now.hour in (10,11,12):
-		kind="desk-"+str(now.hour)
-		if not _events(day,kind):
-			_log(day,kind,single=True)
-			if _due(day):
-				from kamra.notifications import record
-				record(PROPERTY,"front-desk",_phase(now)+" · افتح متابعة المغادرات",route="/in-house?tab=in-house")
 	for kind,minute in (("noon",720),("escalation",750)):
 		if now.hour*60+now.minute<minute or _events(day,kind):
 			continue
@@ -251,7 +244,15 @@ def _shift(lock=False):
 def board(property: str):
 	_access(property)
 	now=_now()
-	result=dict(owner=_owner(),day=str(now.date()),phase=_phase(now),rows=_rows(now),shift=bool(_shift()))
+	shift = _shift()
+	# Never broadcast a departure reminder. The form opts in only when handing over.
+	previous = False
+	if shift and now.hour < 12:
+		day = frappe.db.get_value("Cashier Session", shift, "business_date")
+		previous = bool(day and getdate(day) == now.date() - timedelta(days=1))
+	result=dict(owner=_owner(),day=str(now.date()),phase=_phase(now),rows=_rows(now),
+		shift=bool(shift),handoverShift=shift if previous else None,
+		untilNoon=(12-now.hour)*3600-now.minute*60-now.second if previous else 0)
 	if result["owner"]:
 		for kind in ("noon","escalation"):
 			items=_events(now.date(),kind)

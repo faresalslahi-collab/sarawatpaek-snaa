@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
 
 type Row = {majlis?:boolean; id:string; unit:string; type:string; end:string; state:string; staff:string; gross:number|null; paid:number|null; due:number|null; late?:string; offer?:string; mine?:boolean}
-type Board = {owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
+type Board = {handoverShift?:string; untilNoon?:number; owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
 type Plan = {digest:string; message:string; action:string; id:string; target:string; fee:number}
 const money = (n:number|null) => n==null?"تحتاج مراجعة":Number(n).toLocaleString("en-US")
 async function rpc<T>(name:string,property:string,args:object={}) {
@@ -63,33 +63,42 @@ function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;prope
     <div role="status">{notice}</div>
   </div>
 }
-export default function DepartureWatch({property}:{property:string}){
+export default function DepartureWatch({property,closing}:{property:string;closing?:string}){
   const [board,setBoard]=useState<Board>()
+  const [eligible,allow]=useState(false)
   const [open,show]=useState(false)
   const [failed,fail]=useState(false)
   const [tick,reload]=useState(0)
   useEffect(()=>{
     let live=true,busy=false
+    let expire:number|undefined
     async function load(){
       if(document.hidden||busy)return
       busy=true
       try{
         const b=await rpc<Board>("board",property)
         if(!Array.isArray(b?.rows)) throw new Error("بيانات المغادرات غير مكتملة")
-        if(live){setBoard(b);fail(false)}
+        if(live){
+          setBoard(b);fail(false)
+          window.clearTimeout(expire)
+          const remind=!!closing && !!b.handoverShift && (closing==="handover"||closing===b.handoverShift) && !!b.untilNoon
+          allow(remind)
+          if(remind)expire=window.setTimeout(()=>allow(false),b.untilNoon!*1000)
+        }
       }catch{if(live){setBoard(undefined);fail(true)}}finally{busy=false}
     }
     void load()
     const t=setInterval(load,60000)
     document.addEventListener("visibilitychange",load)
-    return ()=>{live=false;clearInterval(t);document.removeEventListener("visibilitychange",load)}
-  },[property,tick])
+    return ()=>{live=false;window.clearTimeout(expire);clearInterval(t);document.removeEventListener("visibilitychange",load)}
+  },[property,tick,closing])
+  if(closing&&!open&&(!eligible||!board?.rows.some(r=>r.state==="مستحق"&&!r.late)))return null
   if(failed)return <button onClick={()=>reload(t=>t+1)}>تعذّر فحص المغادرات</button>
   if(!board)return null
   const count=board.rows.filter(r=>r.state==="مستحق"&&!r.late).length
   return <>
-    <button type="button" aria-live="polite" className={count&&board.phase?"rounded bg-amber-100 p-1 text-xs text-amber-950":"text-xs"} onClick={()=>show(true)}>
-      {count&&board.phase ? board.phase : "المغادرات"} ({count}) {board.owner&&board.noon?"· تقرير الظهر":""}
+    <button type="button" aria-live="polite" className={closing?"rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950":"text-sm"} onClick={()=>show(true)}>
+      {closing ? "راجع المغادرات قبل التسليم ("+count+")" : "متابعة المغادرات"}
     </button>
     {open&&createPortal(<div className="fixed inset-0 z-[100] overflow-auto overscroll-contain print:hidden bg-black/40 p-4" dir="rtl" role="dialog" aria-label="متابعة المغادرات">
       <div className="mx-auto max-w-3xl space-y-3 rounded-xl bg-white p-5 text-sm text-zinc-900 [&_button]:m-1 [&_button]:rounded [&_button]:border [&_button]:p-2 [&_button:disabled]:opacity-40 [&_input]:m-1 [&_input]:border">
