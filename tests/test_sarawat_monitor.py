@@ -16,6 +16,16 @@ class MonitorTests(unittest.TestCase):
 			throw=Mock(side_effect=PermissionError)))
 		exec(compile(tree, "monitor", "exec"), self.env)
 
+	def test_shift_identifiers_only_in_owner_detail(self):
+		report = dict(business_date="2026-12-29", sessions=[
+			dict(name="S1", status="Closed", cashier_id="A"),
+			dict(name="S2", status="Open", cashier_id="B", user="private")])
+		self.env["frappe"].db = SimpleNamespace(sql=Mock(return_value=[]))
+		with patch.dict("sys.modules", {"kamra.cashier":SimpleNamespace(shift_report=Mock(return_value=report))}):
+			self.assertNotIn("openShifts", self.env["_summary"]("hotel"))
+			self.assertEqual(self.env["_summary"]("hotel", include_open=True)["openShifts"],
+				[{"session":"S2", "cashier":"B"}])
+
 	def test_counts(self):
 		sessions = [dict(status="Closed", variance=2, ticket_sales={"matched":False}),
 			dict(status="Open", variance=3, ticket_sales={"matched":True})]

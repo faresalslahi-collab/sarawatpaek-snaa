@@ -53,7 +53,7 @@ def _carried_shifts(property, day):
 	]
 
 
-def _summary(property):
+def _summary(property, *, include_open=False):
 	from kamra.cashier import shift_report
 	report = shift_report(property)
 	reviews = frappe.db.sql("""
@@ -63,7 +63,13 @@ def _summary(property):
 			WHERE p.transfer_key = r.reference_key AND p.status = 'Posted')
 		GROUP BY r.status
 	""", (property,))
-	return {"date": report["business_date"], "counts": _counts(report["sessions"], reviews)}
+	summary = {"date": report["business_date"], "counts": _counts(report["sessions"], reviews)}
+	if include_open:
+		summary["openShifts"] = [
+			{"session": s["name"], "cashier": s.get("cashier_id") or s["cashier"]}
+			for s in report["sessions"] if s["status"] == "Open"
+		]
+	return summary
 
 
 def _provider(property):

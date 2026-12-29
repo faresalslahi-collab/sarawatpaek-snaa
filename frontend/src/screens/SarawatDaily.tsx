@@ -120,12 +120,20 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         <h3 className="font-semibold">مراجعة ما بعد التدقيق الليلي · ERPNext</h3>
         <p className="text-xs">يُفحص اليوم بعد إقفاله فقط. المقدمات مرتبطة بالإقامة وقد تظهر لأكثر من ليلة. لا تجمعها ولا تُعد التحصيل.</p>
         {!data.postAudit?.length && <p>بانتظار أول تدقيق مكتمل.</p>}
-        {data.postAudit?.map(r=><div key={r.day} role={r.issues.length || r.pending.length ? "alert":"status"} className={r.issues.length?"rounded-lg bg-red-50 p-3":r.pending.length?"rounded-lg bg-amber-50 p-3":"rounded-lg bg-emerald-50 p-3"}>
-          <strong>{r.day} · {r.issues.length?"تحتاج مراجعة":r.pending.length?"مقدمات بانتظار التسوية":"مطابق"}</strong>
+        {data.postAudit?.map(r=><div key={r.day} className="space-y-2 rounded-lg border p-3">
+          <strong>{r.day} · {r.issues.length?"تحتاج مراجعة":r.pending.length?"مقدمات لحجوزات قائمة":"مطابق"}</strong>
           {r.checked && <><p>إيراد كَمرا {num(r.revenue ?? null)} · الدفعات المقدمة {num(r.advances ?? null)} · ثبتت تسويتها {num(r.settled ?? null)} ريال</p>
             <p className="text-xs">وقت الفحص {r.checked}</p></>}
-          {r.issues.map((s,i)=><p key={i}>{s}</p>)}
-          {r.pending.map((s,i)=><p key={i}>بانتظار تسوية المقدم عند المغادرة · {s}</p>)}
+          {r.issues.length > 0 && <div role="alert" className="rounded-lg bg-red-50 p-3 text-red-950">
+            <strong>تحتاج مراجعة ({r.issues.length})</strong>
+            {r.issues.map((s,i)=><p key={i}>{s}</p>)}
+            <p>طابق السند والفاتورة مع قيد التسوية في ERPNext قبل أي إجراء. لا تكرر التحصيل.</p>
+          </div>}
+          {r.pending.length > 0 && <details className="rounded-lg bg-zinc-50 p-3">
+            <summary className="cursor-pointer">مقدمات لحجوزات قائمة ({r.pending.length}) · للمتابعة عند المغادرة</summary>
+            <p>هذه دفعات مسجلة. لا تطلبها من النزيل مرة أخرى.</p>
+            {r.pending.map((s,i)=><p key={i}>{s}</p>)}
+          </details>}
         </div>)}
       </section>
       {!day && !data.auto && <div className={data.holds.length ? "rounded-lg bg-amber-50 p-3" : "rounded-lg bg-green-50 p-3"}>
@@ -133,6 +141,7 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         <p>تستمر الورديات المفتوحة بتاريخها وعهدتها بعد مطابقة الحركات دون جرد أو استلام نقدي. يتوقف التحصيل عليها بعد انتقال يوم العمل.</p>
         <div role="alert">{data.holds.some(h=>!/^ورديات مفتوحة [(][0-9]+[)]$/.test(h)) ? "الإقفال معلّق حتى معالجة الموانع المالية" : data.holds.length ? "الورديات التالية تخضع للمطابقة عند الإقفال التلقائي." : "لا توجد فروقات مالية مانعة في التقرير. أكمل قائمة التدقيق قبل الاعتماد."}</div>
         {data.holds.map(h=><div key={h}>• {h}</div>)}
+        {data.openShifts?.map(s=><p key={s.session}>أمين الصندوق · <bdi>{s.cashier}</bdi> · الوردية <bdi>{s.session}</bdi></p>)}
         <Link className="underline" to={`/end-of-day/${encodeURIComponent(property)}`}>مراجعة التدقيق الليلي</Link>
       </div>}
       {data.auto && <p role="alert" className="rounded-lg bg-amber-50 p-3">إعداد التدقيق التلقائي في نظام الفندق مفعّل. لا ينفّذ المدير المالي إقفالًا أو ترحيلًا.</p>}
@@ -143,6 +152,10 @@ export default function SarawatDaily({ property, updated }: {property: string; u
         </div>
         {data.majlisPreview.rows.map(m=><p key={m.stay} className="mt-2 border-t pt-2">
           مجلس {m.unit} · <bdi>{m.stay}</bdi> · <ExpectedDue value={m.due} />
+          {m.end && <span className="block">موعد المغادرة بتوقيت اليمن · <bdi>{m.end} 04:00</bdi></span>}
+          {m.timing === "overdue" && <strong className="block text-red-800">تجاوز موعده في يوم سابق. لن يغادر تلقائيًا. تحقّق من الإخلاء وطابق الفاتورة والسند قبل اعتماد المغادرة.</strong>}
+          {m.timing === "review" && <strong className="block text-amber-900">حل موعد المغادرة وما زال المجلس مشغولًا في النظام. راجع تنبيهات المغادرة والرسوم قبل أي إجراء.</strong>}
+          {(!m.timing || m.timing === "unknown") && <span className="block">موعد المغادرة غير متاح. راجع الحجز.</span>}
         </p>)}
         <p className="mt-2 text-xs text-zinc-600">تقدير وقت العرض بعد خصم الدفعات المسجلة، يشمل الرسوم غير المثبتة ولا يضاف إلى الإيراد أو المقبوضات.</p>
       </section>}

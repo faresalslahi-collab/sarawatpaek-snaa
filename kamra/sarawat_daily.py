@@ -193,13 +193,31 @@ def _books(params, events=None):
 
 def _majlis_preview():
 	"""Live owner view only. Never feed estimates into revenue, receipts or holds."""
-	from kamra.sarawat_departures import _active_estimates
+	from kamra.sarawat_departures import _active_estimates, _now
 	names = frappe.db.sql("""
-		SELECT s.name FROM `tabReservation` s
+		SELECT s.name, s.check_out_date FROM `tabReservation` s
 		JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=s.property
 		WHERE s.property=%s AND s.status='Checked In' AND rt.room_type_code IN %s
 	""", (PROPERTY, tuple(sorted(MAJLIS_CODES))))
-	return _preview_summary(_active_estimates(row[0] for row in names))
+	ends = dict(names)
+	values = _active_estimates(ends)
+	now = _now()
+	for stay, row in values.items():
+		row.update(_majlis_timing(ends.get(stay), now))
+	return _preview_summary(values)
+
+
+def _majlis_timing(end, now):
+	if not end:
+		return dict(end=None, timing="unknown")
+	end = getdate(end)
+	if end < now.date():
+		state = "overdue"
+	elif end == now.date() and now.hour >= 4:
+		state = "review"
+	else:
+		state = "scheduled"
+	return dict(end=str(end), timing=state)
 
 
 def _preview_summary(values):
@@ -243,9 +261,10 @@ def _report(property, day, detail):
 	from kamra.sarawat_activity import activity
 	events = []
 	books = _books(params, events)
-	issues = holds(rows, books, _summary(property)["counts"]) if not day else []
+	summary = _summary(property, include_open=detail) if not day else {}
+	issues = holds(rows, books, summary["counts"]) if not day else []
 	return dict(activity=activity(params, books, events) if detail else None,
-		holds=issues, occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
+		holds=issues, openShifts=summary.get("openShifts", []), occupied=len({r.unit for r in rows if r.occupied and r.unit!="—"}), day=str(params["day"]), dates=dates, rows=rows, totals=_totals(rows),
 		books=books, auto=bool(int(get_setting(PROPERTY,"night_audit_auto") or 0)))
 
 

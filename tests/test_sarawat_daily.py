@@ -27,6 +27,16 @@ class Daily(unittest.TestCase):
             self.env["daily"]("test")
         self.assertFalse(self.db.mock_calls)
 
+    def test_majlis_timing_is_calendar_based(self):
+        from datetime import date, datetime
+        self.env["getdate"] = date.fromisoformat
+        timing = self.env["_majlis_timing"]
+        now = datetime(2026,12,30,0,36)
+        self.assertEqual(timing("2026-12-29", now)["timing"], "overdue")
+        self.assertEqual(timing("2026-12-30", now.replace(hour=3,minute=59))["timing"], "scheduled")
+        self.assertEqual(timing("2026-12-30", now.replace(hour=4,minute=0))["timing"], "review")
+        self.assertEqual(timing(None,now)["timing"], "unknown")
+
     def test_states(self):
         compare=self.env["_compare"]
         self.assertEqual(compare(150,150,True)["state"],"equal")

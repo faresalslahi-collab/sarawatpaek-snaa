@@ -4,7 +4,8 @@ export type Group = { amount: number; ledger: number | null; delta: number | nul
 export type Amounts = { received: number; refund: number; discount: number; allowance: number; due: number; credit: number }
 export type Stay = Amounts & { stay: string; unit: string; code: string; nightly: number | null; offered: number | null; rental: number; folios: number; discrepancies: number; occupied: number }
 export type Report = {
-  majlisPreview?: { total: number | null; rows: {stay:string; unit:string; due:number|null}[] }
+  openShifts?: {session:string; cashier:string}[]
+  majlisPreview?: { total: number | null; rows: {stay:string; unit:string; due:number|null; end?:string|null; timing?:"overdue"|"review"|"scheduled"|"unknown"}[] }
   postAudit?: {day:string;checked?:string;revenue?:number;advances?:number;settled?:number;issues:string[];pending:string[]}[]; activity: Activity; holds: string[]; day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
   books: { groups: Record<keyof typeof departments, Group>; verified: boolean; pending: number; unknown: number; other: number | null } }
 export const tenders = {Cash:"نقد", JIB:"جيب", KURAIMI:"الكريمي", ONE_CASH:"ون كاش", other:"أخرى / مراجعة"}
