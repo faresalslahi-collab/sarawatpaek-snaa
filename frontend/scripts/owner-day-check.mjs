@@ -12,7 +12,11 @@ export async function call(path){
  if(path.endsWith(".daily"))return {day:"2026-12-29",dates:["2026-12-29"],holds:[],activity:{receipts:{total:{total:12000}},revenue:18000},totals:{due:6000},rows:[{unit:"101",stay:"demo",due:6000}],openShifts:[{session:"S",cashier:"موظف تجريبي"}],books:{groups:{}},majlisPreview:{rows:[{unit:"102",end:"2026-12-28",timing:"overdue",stay:"M"}]},postAudit:[{day:"2026-12-28",issues:["103 · مراجعة تسوية مقدم"],pending:["104","105"]}]}
  throw Error(path)
 }
-export async function frappeFetch(path){
+export async function frappeFetch(path,options){
+ if(path.includes("owner_command") || path.includes("advisor") || path.includes("run_night_audit")){
+   window.calls.push([path,JSON.parse(options.body).day])
+   if(path.endsWith(".preview"))return {message:{day:"2026-12-29",tomorrow:"2026-12-30",occupied:1,reasons:["اختبار"],alerts:[]}}
+ }
  if(path.endsWith(".board"))return {message:{handoverShift:"yesterday",untilNoon:1,rows:[{state:"مستحق"}]}}
  throw Error(path)
 }`
@@ -29,7 +33,7 @@ window.start=closing=>root.render(<MemoryRouter key={closing||"home"} initialEnt
 </MemoryRouter>)
 window.start()
 `},plugins:[{name:"offline",setup(b){
- b.onResolve({filter:/\/(api|OwnerTransferAlerts|OwnerShiftInbox|ManagerDesk|OwnerClose|LateInvoices|PeriodActions)$/},a=>({path:a.path,namespace:"mock"}))
+ b.onResolve({filter:/\/(api|OwnerTransferAlerts|OwnerShiftInbox|ManagerDesk|LateInvoices|PeriodActions)$/},a=>({path:a.path,namespace:"mock"}))
  b.onLoad({filter:/.*/,namespace:"mock"},()=>({contents:mock}))
 }}]})
 const browser=await chromium.launch({executablePath:process.env.KAMRA_TEST_CHROMIUM})
@@ -48,7 +52,22 @@ try{
  await p.getByText("مقدمات قائمة (2)").click()
  await p.getByText("104",{exact:true}).waitFor()
  await p.getByText("اسأل ونفّذ").click()
- await p.getByLabel("سؤال المدير المالي").fill("افتح الورديات")
+ await p.evaluate(()=>window.calls=[])
+ const field=p.getByLabel("سؤال المدير المالي")
+ await field.fill("لم يُنفّذ أي إقفال. للمعاينة اكتب أقفل يوم 29-12-2026")
+ await p.getByText("اسأل داخل كامرا").click()
+ await p.getByText(/هذه رسالة إرشادية/).waitFor()
+ assert.equal(await field.inputValue(),"")
+ await field.fill("أقفل يوم 28-12-2026")
+ await p.getByText("اسأل داخل كامرا").click()
+ await p.getByText(/تعذرت مطابقة الطلب/).waitFor()
+ assert.deepEqual(await p.evaluate(()=>window.calls),[])
+ await p.getByRole("button",{name:"معاينة إقفال اليوم"}).click()
+ await p.getByText("مانع الإقفال · اختبار").waitFor()
+ await p.getByText("إلغاء المعاينة").click()
+ assert.equal(await field.inputValue(),"")
+ assert.deepEqual(await p.evaluate(()=>window.calls),[["/api/method/kamra.sarawat_owner_command.preview","2026-12-29"]])
+ await field.fill("افتح الورديات")
  await p.getByText("اسأل داخل كامرا").click()
  await p.getByText(/الورديات المفتوحة اليوم/).waitFor()
  await p.evaluate(()=>window.start("yesterday"))

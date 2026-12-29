@@ -81,6 +81,12 @@ export default function SarawatMonitor({ property }: { property: string }) {
       }
       const target=command.match(/^(?:افتح|أفتح|اعرض|عرض) (.+)$/)?.[1]
       if(target && Object.prototype.hasOwnProperty.call(routes,target)){ navigate(routes[target]); return }
+      // A copied hint is neither a dated report request nor approval.
+      if (/^لم يُنفّذ أي إقفال\. للمعاينة اكتب/.test(command)) {
+        setMessage("")
+        setAnswer("هذه رسالة إرشادية. اضغط «معاينة إقفال اليوم» لعرض الموانع دون إقفال.")
+        return
+      }
       if (/^اعتمد/.test(command)) {
         setAnswer("لم يُنفّذ الإقفال. اضغط معاينة إقفال اليوم ثم اكتب عبارة الاعتماد في خانة التأكيد داخل المعاينة.")
         return
@@ -89,7 +95,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
         const day=info?.date
         const match=command.match(/^(?:أقفل|اقفل|أغلق|اغلق|إقفال|اقفال|إغلاق|اغلاق)(?: (?:اليوم|يوم العمل|يوم))?(?: (\d{1,2}|\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2}))?$/)
         if (!day || !match || (match[1] && match[1]!==day && match[1]!==day.split("-").reverse().join("-") && Number(match[1])!==Number(day.slice(-2)))) {
-          setAnswer("لم يُنفّذ أي إقفال. للمعاينة اكتب أقفل يوم "+day)
+          setAnswer("تعذرت مطابقة الطلب مع يوم العمل الحالي. اضغط «معاينة إقفال اليوم» لعرض الموانع دون إقفال.")
           return
         }
         const {message:p}=await frappeFetch<{message:Proposal}>("/api/method/kamra.sarawat_owner_command.preview",{
@@ -132,7 +138,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
           {["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
             <button key={q} disabled={busy || !!plan} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
         </div>
-        {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>setPlan(undefined)} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
+        {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>{setPlan(undefined);setMessage("")}} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
           <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="جرّب «افتح العهدة» أو «اعرض المقدمات» أو «لماذا التحصيل أعلى من الإيراد؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
           {info.configured && <label className="flex items-start gap-2 text-sm">
