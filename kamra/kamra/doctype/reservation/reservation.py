@@ -1685,6 +1685,12 @@ class Reservation(Document):
 		post_remaining_nights(self)
 		# a no-op unless an advance reached the stay some other way
 		transfer_advances_to_guest(self.name)
+		# Final invariant after all checkout postings, before releasing the room.
+		from kamra.sarawat_current_till import enabled
+		if enabled(self.property):
+			from kamra.checkout import settlement_position
+			from kamra.sarawat_departures import require_settled
+			require_settled(self, settlement_position(self.name, for_update=True))
 		for room in self._occupied_rooms(checking_in=False):
 			hk, occ = frappe.db.get_value(
 				"Room", room, ["housekeeping_status", "occupancy_status"]) or (None, None)

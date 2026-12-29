@@ -38,12 +38,19 @@ class WalkInDay(unittest.TestCase):
         exec(compile(tree, str(api), "exec"), self.env)
         modules = {"kamra.crs": SimpleNamespace(assert_property_access=Mock()),
                    "kamra.localization": SimpleNamespace(pack_for=Mock(), payment_modes=Mock(), validate_id_type=Mock()),
+                   "kamra.sarawat_current_till": SimpleNamespace(require_reception_day=Mock()),
                    "kamra.sarawat_finance_scope": SimpleNamespace(
                        OFFICIAL="official", independent_finance=lambda p: p == "hotel"),
                    "kamra.business_date": SimpleNamespace(get_business_date=lambda p: self.day)}
         ctx = patch.dict(sys.modules, modules)
         ctx.start()
         self.addCleanup(ctx.stop)
+
+    def test_held_audit_blocks_even_matching_old_day(self):
+        sys.modules["kamra.sarawat_current_till"].require_reception_day.side_effect = ValueError
+        with self.assertRaises(ValueError):
+            self.env["walk_in"]("hotel", "DBL", "unit", self.day, "test", expected_business_date=self.day)
+        self.writer.assert_not_called()
 
     def test_dates(self):
         for self.kind in ("DBL", "MSUT", "LSUT", "PMJ-705", "VMJ-C"):

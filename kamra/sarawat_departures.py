@@ -157,13 +157,22 @@ def _phase(now):
 
 def _due(day, lock=False):
 	return _read("Reservation", filters={"property":PROPERTY,"status":"Checked In",
-		"check_out_date":["<=",day]}, fields=["name","check_out_date","is_day_use","planned_check_out_time"],
+		"check_out_date":["<=",day]}, fields=["name","room_type","check_out_date","is_day_use","planned_check_out_time"],
 		for_update=lock)
+
+
+def _majlis(row):
+	if not getattr(row,"room_type",None):
+		return False
+	from kamra.sarawat_majlis_close import _official_majlis
+	return _official_majlis({"property":PROPERTY,"room_type":row.room_type})
 
 
 def _deadline(row,now):
 	if getdate(row.check_out_date)<now.date():
 		return True
+	if _majlis(row):
+		return now.hour >= 4
 	if row.is_day_use and row.planned_check_out_time:
 		return _minutes(row.planned_check_out_time)<=now.hour*60+now.minute
 	return now.hour>=12
@@ -202,7 +211,7 @@ def _rows(now):
 		late=_late(next((e for e in history if e.kind=="late"),None),now)
 		staff=(_label(latest.actor) if latest else _label(doc.checked_in_by)) or "أنشأ الحجز "+(_label(doc.owner) or "—")
 		result.append(dict(id=name,unit=frappe.db.get_value("Room",doc.room,"room_number") if doc.room else "—",
-			type=doc.room_type,end=str(doc.check_out_date),state=state,staff=staff,late=late,
+			type=doc.room_type,majlis=_majlis(doc),end=str(doc.check_out_date),state=state,staff=staff,late=late,
 			offer=latest.name if latest and latest.kind=="offer" else None,
 			mine=bool(latest and latest.actor==frappe.session.user), **estimate(doc)))
 	return result
@@ -307,11 +316,17 @@ def _authorized(doc,action,target,value):
 def guard_time(doc,etd):
 	if not _official(doc.property) or doc.status!="Checked In":
 		return
+	if _majlis(doc):
+		_check(etd and _minutes(etd)==240,"موعد نهاية المجلس 4 فجرًا دون تمديد.")
+		return
 	if _minutes(etd or "12:00")>_minutes(doc.planned_check_out_time or "12:00"):
 		_check(_authorized(doc,"late",_minutes(etd or "12:00"),0),"تأخير المغادرة يحتاج موافقة فارس.")
 
 
 def validate_change(doc,old):
+	if doc.status=="Checked In" and (not old or old.status!="Checked In") and _official(doc.property):
+		from kamra.sarawat_current_till import require_reception_day
+		require_reception_day(doc.property)
 	if not old or old.status!="Checked In" or not _official(old.property):
 		return
 	_check(doc.property==old.property)
@@ -343,17 +358,15 @@ def record_change(doc,old):
 		_log(day,"extended",doc.name,{"original":str(old.check_out_date),"end":str(doc.check_out_date)})
 
 
-def allow_debt(doc,position):
+def require_settled(doc, position):
+	"""No owner/agent exception. Check each folio so credits cannot mask debt."""
 	if not _official(doc.property):
-		return False
-	owed=position["owed"]
+		return
 	_check(not position["to_city_ledger"] and not (position["group_bill"] or {}).get("owed"),
 		"تحتاج مديونية الشركات والمجموعات إلى مراجعة منفصلة من فارس.")
-	if not owed:
-		return False
-	_check(not doc.company and not doc.group_booking and not position["refund_due"]
-		and _authorized(doc,"debt","",owed),"المغادرة بمديونية تتطلب تأكيد فارس من شاشة المغادرات.")
-	return True
+	_check(not position["owed"] and not position["refund_due"]
+		and not any(float(row["balance"]) != 0 for row in position["folios"]),
+		"تعذرت المغادرة. راجع رصيد كل فاتورة والمقدمات والحوالات حتى يصبح الرصيد صفرًا. لا تكرر التحصيل.")
 
 
 def _stay(name,lock):
@@ -378,7 +391,8 @@ def guard_fee(folio):
 
 def _plan(doc,action,target,fee):
 	from kamra.api import amend_stay_preview
-	_check(action in ("extend","late","debt") and isinstance(target,str))
+	_check(not _majlis(doc),"لا تمديد ولا تأخير للمجالس. تنتهي الفترة الساعة 4 فجرًا.")
+	_check(action in ("extend","late") and isinstance(target,str))
 	fee=float(fee)
 	now=_now()
 	p=_position(doc)
@@ -394,28 +408,17 @@ def _plan(doc,action,target,fee):
 		message=f"تمديد حتى {target} · تغير السعر {quote['difference']:,.0f} · المتبقي المتوقع {remaining:,.0f} ريال"
 	else:
 		_check(_owner(),"هذا القرار لحساب فارس فقط.")
-		if action=="late":
-			_check(not doc.is_day_use and now.date()==getdate(doc.check_out_date) and doc.room)
-			_check(len(target)==5 and datetime.strptime(target,"%H:%M").strftime("%H:%M")==target
-				and _minutes(target)>max(720,now.hour*60+now.minute))
-			_check(isinstance(fee,(float,int)) and 0<=fee<=100000000 and int(fee)==fee)
-			_check(not _events(now.date(),"late",doc.name,True),"سبق اعتماد تأخير لهذه الإقامة.")
-			for arrival in _read("Reservation",filters={"property":PROPERTY,"room":doc.room,
-					"check_in_date":now.date(),"name":["!=",doc.name],"status":["not in",["Cancelled","No Show","Waitlist"]]},
-					fields=["planned_check_in_time"],for_update=True):
-				_check(arrival.planned_check_in_time and _minutes(arrival.planned_check_in_time)>=_minutes(target),
-					"تحقق من موعد وصول الحجز التالي.")
-			message=f"تأخير المغادرة حتى {target} برسوم {fee:,.0f} ريال قبل الضريبة. لن تمدد الإقامة تلقائيًا."
-		else:
-			_check(not target and due>0 and not p["credit"] and not doc.company and not doc.group_booking)
-			_check(not frappe.db.sql("""
-				SELECT name FROM `tabKamra Transfer Review` r WHERE r.source_reservation=%s
-				AND r.property=%s AND r.status IN ('Pending','Approved')
-				AND NOT EXISTS (SELECT 1 FROM `tabKamra Posting Record` p WHERE p.status='Posted'
-				 AND p.transfer_key=r.reference_key AND p.source_property=r.property) LIMIT 1 FOR UPDATE
-			""",(doc.name,PROPERTY)),"راجع الحوالات قبل تسجيل المغادرة بمديونية.")
-			amount=due
-			message=f"مغادرة فعلية مع إبقاء {due:,.0f} ريال دينًا مفتوحًا على حساب النزيل دون تسجيل سداد."
+		_check(not doc.is_day_use and now.date()==getdate(doc.check_out_date) and doc.room)
+		_check(len(target)==5 and datetime.strptime(target,"%H:%M").strftime("%H:%M")==target
+			and _minutes(target)>max(720,now.hour*60+now.minute))
+		_check(isinstance(fee,(float,int)) and 0<=fee<=100000000 and int(fee)==fee)
+		_check(not _events(now.date(),"late",doc.name,True),"سبق اعتماد تأخير لهذه الإقامة.")
+		for arrival in _read("Reservation",filters={"property":PROPERTY,"room":doc.room,
+				"check_in_date":now.date(),"name":["!=",doc.name],"status":["not in",["Cancelled","No Show","Waitlist"]]},
+				fields=["planned_check_in_time"],for_update=True):
+			_check(arrival.planned_check_in_time and _minutes(arrival.planned_check_in_time)>=_minutes(target),
+				"تحقق من موعد وصول الحجز التالي.")
+		message=f"تأخير المغادرة حتى {target} برسوم {fee:,.0f} ريال قبل الضريبة. لن تمدد الإقامة تلقائيًا."
 	plan=dict(id=doc.name,action=action,target=target,fee=fee,message=message)
 	state=[plan,amount,doc.modified,doc.room,p,now.date(),frappe.session.user]
 	plan["digest"]=hashlib.sha256(json.dumps(state,default=str,sort_keys=True).encode()).hexdigest()
@@ -432,7 +435,7 @@ def preview(property:str,id:str,action:str,target:str="",fee:float=0,digest:str=
 @frappe.whitelist(methods=["POST"])
 @require_perm("Reservation","handle_stays")
 def decide(property:str,id:str,action:str,target:str="",fee:float=0,digest:str=""):
-	from kamra.api import amend_stay, check_out, add_folio_charge
+	from kamra.api import amend_stay, add_folio_charge
 	_access(property)
 	doc=_stay(id,True)
 	day=_now().date()
@@ -447,9 +450,6 @@ def decide(property:str,id:str,action:str,target:str="",fee:float=0,digest:str="
 		if action=="extend":
 			change=amend_stay(id,str(doc.check_in_date),target,confirm_price=1)
 			_check(float(change["amount_after_tax"])==float(amount))
-		elif action=="debt":
-			check_out(id)
-			_check(_position(frappe.get_doc("Reservation",id))["due"]==amount)
 		else:
 			if fee:
 				bills=_read("Folio",filters=dict(property=PROPERTY,reservation=id,

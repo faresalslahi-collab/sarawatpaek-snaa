@@ -89,6 +89,75 @@ class MajlisClose(unittest.TestCase):
                        actual_check_out="2026-12-12 03:52:00")
         self.fr.get_doc.return_value = self.res
 
+    def official_setup(self):
+        self.fr.local.site = self.m.OFFICIAL
+        self.fr.throw = mock.Mock(side_effect=ValueError)
+        self.fr.db.get_value.return_value = "PMJ-A"
+        self.res.update(property=self.m.FINAL_PROPERTY, room="701", new=True, actual_check_out=None)
+        sys.modules["kamra.sarawat_reception_discount"] = types.SimpleNamespace(MAJLIS_CODES={"PMJ-A"})
+        sys.modules["kamra.sarawat_departures"] = types.SimpleNamespace(
+            _events=lambda *a, **kw: [], _now=lambda: self.clock)
+        sys.modules["kamra.folio"] = types.SimpleNamespace(_charge_posted=lambda *a: True)
+        self.preview.return_value["totals"].update(paid=10000,balance=0)
+
+    def test_official_single_slot(self):
+        self.official_setup()
+        for stamp,ok in [("2026-12-11 11:59",False),("2026-12-11 12:00",True),
+                         ("2026-12-12 03:59",True),("2026-12-12 04:00",False),
+                         ("2026-12-12 18:36",False)]:
+            self.clock=parse(stamp)
+            if ok:
+                self.m.set_slot_defaults(self.res)
+                self.assertEqual((self.res.planned_check_in_time,self.res.planned_check_out_time),("12:00","04:00"))
+            else:
+                self.assertRaises(ValueError,self.m.set_slot_defaults,self.res)
+        self.res.status="Confirmed"
+        for end in ("2026-12-11","2026-12-13"):
+            self.res.check_out_date=end
+            self.assertRaises(ValueError,self.m.set_slot_defaults,self.res)
+        self.res.update(check_out_date="2026-12-12",is_day_use=1)
+        self.assertRaises(ValueError,self.m.set_slot_defaults,self.res)
+
+    def test_official_scheduler_warns_then_checks_out_only_once(self):
+        self.official_setup()
+        self.fr.db.get_value.side_effect = lambda kind, *args: {
+            "Property": 0, "Room Type": "PMJ-A", "Room": "701"
+        }[kind]
+        self.out.side_effect = lambda name: self.res.update(status="Checked Out")
+        self.clock = self.clock.replace(hour=3, minute=30)
+        self.assertEqual(self.m.run_close(), [])
+        self.notice.assert_called_once()
+        self.out.assert_not_called()
+        self.clock = self.clock.replace(hour=4, minute=0)
+        self.assertEqual(self.m.run_close(), [self.res.name])
+        self.clock = self.clock.replace(minute=15)
+        self.assertEqual(self.m.run_close(), [])
+        self.out.assert_called_once_with(self.res.name)
+        self.fr.db.rollback.assert_not_called()
+
+    def test_official_stale_reservation_is_review_only(self):
+        self.official_setup()
+        self.assertFalse(self.m._review_official(self.res, self.clock.replace(day=13)))
+        self.notice.assert_called_once()
+        self.out.assert_not_called()
+
+    def test_official_expiry_without_manual_timestamp(self):
+        self.official_setup()
+        self.assertFalse(self.m._review_official(self.res,self.clock.replace(hour=3,minute=59)))
+        self.out.assert_not_called()
+        self.assertTrue(self.m._review_official(self.res,self.clock))
+        self.out.assert_called_once_with(self.res.name)
+        self.saves.assert_not_called()
+
+    def test_official_block_unpaid_or_unposted(self):
+        self.official_setup()
+        self.preview.return_value["totals"].update(paid=4000,balance=6000)
+        self.assertFalse(self.m._review_official(self.res,self.clock))
+        self.preview.return_value["totals"].update(paid=10000,balance=0)
+        sys.modules["kamra.folio"]._charge_posted=lambda *a: False
+        self.assertFalse(self.m._review_official(self.res,self.clock))
+        self.out.assert_not_called()
+
     def test_final_and_ordinary_rooms_unaffected(self):
         self.fr.local.site = "sarawatpark-final.frappe.cloud"
         self.assertEqual(self.m.run_close(), [])

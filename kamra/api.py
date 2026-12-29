@@ -2080,6 +2080,10 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			provider = evidence.get("provider") if isinstance(evidence, dict) else None
 		if provider != transfer_provider:
 			frappe.throw(_("The selected transfer provider does not match approved evidence."))
+	# Previously approved transfers must still reconcile while the audit is held.
+	if not live_provider:
+		from kamra.sarawat_current_till import require_reception_day
+		require_reception_day(doc.property)
 	native_individual_stay = False
 	if (individual_site
 		and frappe.conf.get("kamra_native_pos_room_enabled") == 1
@@ -5795,6 +5799,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 
 	check_in_date = nowdate()
 	if official:
+		from kamra.sarawat_current_till import require_reception_day
+		require_reception_day(property)
 		# Re-read under lock so a rollover cannot change the day mid-request.
 		check_in_date = str(frappe.db.get_value(
 			"Property", property, "business_date", for_update=True) or check_in_date)
@@ -6307,7 +6313,7 @@ def _assert_settled(doc, credit_override_reason: str | None = None,
 	checks each company once for everything the stay bills to it. Returns
 	the checks that warned or were overridden, for the desk to show.
 	"""
-	from kamra.sarawat_departures import _official, allow_debt
+	from kamra.sarawat_departures import _official, require_settled
 	if frappe.flags.allow_unsettled_checkout and not _official(doc.property):
 		return []
 	from kamra.checkout import settlement_position
@@ -6322,8 +6328,8 @@ def _assert_settled(doc, credit_override_reason: str | None = None,
 	position = settlement_position(doc.name, for_update=True)
 	owed, refund = position["owed"], position["refund_due"]
 	to_city_ledger = [(f, c) for f, c, _b in position["to_city_ledger"]]
-	approved_debt = allow_debt(doc, position)
-	if owed and not approved_debt:
+	require_settled(doc, position)
+	if owed:
 		frappe.throw(_("Cannot check out: {0}{1:,.2f} is still owed. Collect payment "
 		               "or transfer it to the city ledger before departure.").format(symbol, owed),
 		             title=_("Settle before check-out"))

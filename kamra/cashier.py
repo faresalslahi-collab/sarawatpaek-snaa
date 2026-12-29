@@ -471,6 +471,7 @@ def _open_session(property: str, opening_float, terminal, cashier_terminal):
 			reception.deny()
 		terminal = None
 	require_named_terminal(property, cashier_terminal)
+	shift_day.require_reception_day(property)
 	ensure_business_date(property)
 	user = frappe.session.user
 	term = None

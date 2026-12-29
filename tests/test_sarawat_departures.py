@@ -101,6 +101,16 @@ class Departures(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api.validate_change(self.new,self.doc)
 
+    def test_held_date_blocks_new_arrival_not_existing_stay(self):
+        guard=Mock(side_effect=ValueError)
+        with patch.dict("sys.modules",{"kamra.sarawat_current_till":N(require_reception_day=guard)}):
+            for previous in (None,N(status="Confirmed")):
+                with self.assertRaises(ValueError):
+                    self.api.validate_change(self.doc,previous)
+            guard.reset_mock()
+            self.api.validate_change(self.doc,self.doc)
+            guard.assert_not_called()
+
     def test_paid_extension_and_conflicts(self):
         self.g["_position"]=lambda d:dict(due=0,credit=15000 if d is self.doc else 0)
         self.api.validate_change(self.new,self.doc)
@@ -108,21 +118,17 @@ class Departures(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api.validate_change(self.new,self.doc)
 
-    def test_credit_checkout(self):
-        pos=dict(to_city_ledger=[],group_bill=None,owed=6000,refund_due=0)
-        with self.assertRaises(ValueError):
-            self.api.allow_debt(self.doc,pos)
-        self.f.session.user="owner"
-        with self.assertRaises(ValueError):
-            self.api.allow_debt(self.doc,pos)
-        self.api._consent.set(("R","debt","",6000))
-        self.assertTrue(self.api.allow_debt(self.doc,pos))
-        for change in ({"owed":7000},{"refund_due":1},{"group_bill":{"owed":8}}):
-            with self.assertRaises(ValueError):
-                self.api.allow_debt(self.doc,dict(pos,**change))
-        self.f.flags.kamra_agent_call=True
-        with self.assertRaises(ValueError):
-            self.api.allow_debt(self.doc,pos)
+    def test_checkout_requires_zero_even_for_owner_and_stale_consent(self):
+        pos=dict(to_city_ledger=[],group_bill=None,owed=0,refund_due=0,folios=[dict(balance=0)])
+        for user in ("clerk","owner"):
+            self.f.session.user=user
+            self.api._consent.set(("R","debt","",7250))
+            self.api.require_settled(self.doc,pos)
+            for change in ({"owed":7250},{"refund_due":1},{"group_bill":{"owed":8}},
+                           {"folios":[dict(balance=-7250),dict(balance=7250)]},
+                           {"to_city_ledger":[("bill","company",7250)]}):
+                with self.assertRaises(ValueError):
+                    self.api.require_settled(self.doc,dict(pos,**change))
 
     def test_alerts_and_private_snapshot_once(self):
         saved={}
@@ -167,6 +173,14 @@ class Departures(unittest.TestCase):
         till.name="T"
         with self.assertRaises(ValueError):self.api.guard_shift(till)
 
+    def test_majlis_clock_and_no_extension(self):
+        self.g["_majlis"]=lambda row:True
+        self.assertFalse(self.api._deadline(self.doc,self.now.replace(hour=3,minute=59)))
+        self.assertTrue(self.api._deadline(self.doc,self.now.replace(hour=4)))
+        self.f.session.user="owner"
+        for action in ("late","extend"):
+            self.assertRaises(ValueError,self.api._plan,self.doc,action,"2026-12-22",0)
+
     def test_staff_cannot_change_deadline(self):
         with self.assertRaises(ValueError):self.api.guard_time(self.doc,"14:00")
         self.f.session.user="owner"
@@ -174,15 +188,16 @@ class Departures(unittest.TestCase):
         self.api.guard_time(self.doc,"14:00")
         with self.assertRaises(ValueError):self.api.guard_time(self.doc,"14:10")
 
-    def test_approval_invalidated_on_new_amount(self):
+    def test_old_debt_action_refused_and_late_quote_bound_to_amount(self):
         self.f.session.user="owner"
         self.g["_position"]=lambda d:dict(due=6000,credit=0)
-        plan,_=self.api._plan(self.doc,"debt","",0)
-        self.g["_position"]=lambda d:dict(due=5000,credit=0)
-        later,_=self.api._plan(self.doc,"debt","",0)
-        self.assertNotEqual(plan["digest"],later["digest"])
-        self.f.db.sql.return_value=[("pending",)]
         with self.assertRaises(ValueError):self.api._plan(self.doc,"debt","",0)
+        self.g["_events"]=lambda *a:[]
+        self.g["_read"]=lambda *a,**kw:[]
+        plan,_=self.api._plan(self.doc,"late","14:00",0)
+        self.g["_position"]=lambda d:dict(due=5000,credit=0)
+        later,_=self.api._plan(self.doc,"late","14:00",0)
+        self.assertNotEqual(plan["digest"],later["digest"])
 
     def test_no_other_site(self):
         self.f.local.site="different"

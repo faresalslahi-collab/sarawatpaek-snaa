@@ -549,7 +549,7 @@ export default function AppShell() {
   const canBook = allowed("Reservation", "handle_stays", BOOKING_ROLES)
 
   const items = (currentApp?.items ?? []).filter(
-    (item) => itemVisible(item, roles, can),
+    (item) => !(officialSite && (item.to === "/groups" || item.to === "/recreation")) && itemVisible(item, roles, can),
   )
 
   const renderItem = (item: AppNavItem) =>
@@ -749,6 +749,7 @@ export default function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!kiosk && (
+        <>
         <header className="sticky top-0 z-40 flex min-w-0 items-center gap-2 border-b border-zinc-200 bg-white/90 px-4 py-2.5 backdrop-blur print:hidden">
           <button
             type="button"
@@ -801,9 +802,6 @@ export default function AppShell() {
             {user && window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" &&
               property === "فندق ومنتجع السروات بارك" && roles.some(r => ["Finance", "Hotel Admin", "Front Desk"].includes(r)) &&
               <RoomTransferBell key={user + property} property={property} />}
-            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && location.pathname !== "/assistant" && <OwnerAuditAlert key={property} property={property} />}
-            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && <OwnerDiscountAlert property={property} />}
-            {officialSite && property && user && (canBook || can?.["Sarawat Monitor"]?.includes("open")) && <DepartureWatch key={user+property} property={property} />}
             <NotificationBell property={property} />
             <LanguageToggle />
             {user ? <AccountMenu user={user} onSignOut={signOut} /> : null}
@@ -815,6 +813,15 @@ export default function AppShell() {
             )}
           </div>
         </header>
+        {officialSite && (
+          <div dir="rtl" role="region" aria-label="تنبيهات الوردية"
+            className="flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b border-zinc-200 bg-white px-4 py-2 empty:hidden print:hidden [&>*]:max-w-full [&>*]:whitespace-normal">
+            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && location.pathname !== "/assistant" && <OwnerAuditAlert key={property} property={property} />}
+            {officialSite && property && can?.["Sarawat Monitor"]?.includes("open") && <OwnerDiscountAlert property={property} />}
+            {officialSite && property && user && (canBook || can?.["Sarawat Monitor"]?.includes("open")) && <DepartureWatch key={user+property} property={property} />}
+          </div>
+        )}
+        </>
         )}
 
         <main

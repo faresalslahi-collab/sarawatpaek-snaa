@@ -1,12 +1,11 @@
 """Opt-in 04:00 close for explicitly listed private/VIP majlis at Sarawat.
 
-A rental deadline is not evidence of vacancy. Staff may record actual
-departure on the registration card; the scheduler completes the ordinary
-checkout only when the bill is already posted and settled.
+For the official daily slot, run ordinary checkout at expiry only on a
+posted and settled bill. Preserve any earlier recorded departure time.
 """
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from urllib.parse import urlencode
 
 import frappe
@@ -107,7 +106,35 @@ def booked_slot(res):
 	}}
 
 
+def _daily_slot(res):
+	from kamra.sarawat_departures import _now
+
+	old = None if res.is_new() else res.get_doc_before_save()
+	first, end = getdate(res.check_in_date), getdate(res.check_out_date)
+	entering = res.status == "Checked In" and (not old or old.status != "Checked In")
+	if old and old.status == "Checked In" and res.status == "Checked In" and (
+		getdate(old.check_in_date) != first or getdate(old.check_out_date) != end
+	):
+		frappe.throw("لا يمكن تمديد المجلس أو تغيير فترة الحجز بعد الدخول.")
+	if res.status in ("Checked Out", "No Show", "Cancelled"):
+		return
+	if not res.get("check_in_date") or not res.get("check_out_date") or res.get("is_day_use") or (
+		end != first + timedelta(days=1) or res.get("late_checkout")
+	):
+		frappe.throw("المجلس ليوم واحد فقط من 12 ظهرًا حتى 4 فجر اليوم التالي دون تمديد.")
+	if entering:
+		now = _now().replace(tzinfo=None)
+		if not datetime.combine(first,time(12)) <= now < datetime.combine(end,CLOSE):
+			frappe.throw("وقت الدخول خارج فترة المجلس. راجع تاريخ الحجز ويوم العمل.")
+	res.planned_check_in_time = START
+	res.planned_check_out_time = END
+
+
 def set_slot_defaults(res):
+	if getattr(frappe.local, "site", None) == OFFICIAL:
+		if _official_majlis(res, include_day_use=True):
+			_daily_slot(res)
+		return
 	if applies(res) and res.is_new() and res.get("check_out_date") and (
 	    getdate(res.check_out_date) > getdate(res.check_in_date)
 	):
@@ -207,10 +234,10 @@ def run_close():
 OFFICIAL = "sarawatpark-official.nvi.frappe.cloud"
 
 
-def _official_majlis(res):
+def _official_majlis(res, *, include_day_use=False):
 	from kamra.sarawat_reception_discount import MAJLIS_CODES
 
-	if res.get("property") != FINAL_PROPERTY or res.get("is_day_use") or not res.get("room_type"):
+	if res.get("property") != FINAL_PROPERTY or (res.get("is_day_use") and not include_day_use) or not res.get("room_type"):
 		return False
 	return frappe.db.get_value("Room Type", {
 		"property": FINAL_PROPERTY, "name": res.get("room_type")
@@ -265,10 +292,13 @@ def _review_official(res, now):
 		return False
 	if end == now.date() and now.time() < CLOSE:
 		if now.time() >= time(3, 30):
-			_desk_alert(res, "تنتهي المدة 04:00. تحقّق من الإخلاء وسجّل وقت المغادرة الفعلي فقط.")
+			_desk_alert(res, "تنتهي المدة 04:00. تحقّق من الإخلاء والسداد قبل المغادرة التلقائية.")
 		return False
 	if (end != now.date() or not res.room or res.get("late_checkout") or res.get("group_booking")
-	    or res.get("company") or not _departure_evidence(res, now_datetime())
+	    or res.get("company") or not res.get("actual_check_in")
+	    or not datetime.combine(getdate(res.check_in_date),time(12)) <= get_datetime(res.actual_check_in) < datetime.combine(end,CLOSE)
+	    or end != getdate(res.check_in_date) + timedelta(days=1)
+	    or (res.get("actual_check_out") and not _departure_evidence(res, now_datetime()))
 	    or _events(end, "late", res.name, lock=True)
 	    or frappe.db.exists("Allowance Request", {"property": FINAL_PROPERTY,
 	                       "reservation": res.name, "status": "Pending"})):
@@ -278,9 +308,10 @@ def _review_official(res, now):
 		_desk_alert(res, "راجع الرسوم والدفعات مع فارس قبل المغادرة. لا تكرر التحصيل.")
 		return False
 	from kamra.api import check_out, set_actual_times
-	departed = str(res.actual_check_out)
+	departed = res.get("actual_check_out")
 	check_out(res.name)
-	set_actual_times(res.name, actual_check_out=departed)
+	if departed:
+		set_actual_times(res.name, actual_check_out=str(departed))
 	return True
 
 

@@ -1,4 +1,7 @@
 """Official hotel collection boundary. No changes to a till or to historical records."""
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 import frappe
 
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
@@ -6,6 +9,23 @@ from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 
 def enabled(prop):
 	return prop == PROPERTY and getattr(frappe.local, "site", None) == OFFICIAL
+
+
+def _aden_now():
+	return datetime.now(ZoneInfo("Asia/Aden"))
+
+
+def require_reception_day(prop):
+	"""Lock before reading the clock. Never advance the day or rewrite a receipt."""
+	if not enabled(prop):
+		return
+	day = frappe.db.get_value("Property", prop, "business_date", for_update=True)
+	now = _aden_now()
+	today = now.date()
+	if str(day) == str(today) or (now.hour < 11 and str(day) == str(today - timedelta(days=1))):
+		return
+	frappe.throw(f"يوم العمل المسجّل {day or 'غير محدد'} وتاريخ اليمن {today}. "
+		"توقف عن إدخال عمليات جديدة وراجع إقفال اليوم السابق مع الإدارة. لا تكرر التحصيل.")
 
 
 def current(prop, session, *, payment=None):

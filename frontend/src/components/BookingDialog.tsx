@@ -195,9 +195,11 @@ export function BookingDialog(props: {
   // Keep the normal reservation draft intact. Wait for the property's open
   // day before requesting walk-in inventory or prices on the official site.
   const businessWalkIn = walkIn && officialSite
-  const form = businessWalkIn
+  const oneMajlis = officialSite && !!options?.majlis_booking_slots?.[draftForm.room_type]
+  const datedForm = businessWalkIn
     ? { ...draftForm, check_in_date: options?.walk_in_business_date ?? "" }
     : draftForm
+  const form = oneMajlis ? { ...datedForm, nights: 1 } : datedForm
 
   const [onBehalf, setOnBehalf] = useState(false)
   // explicit opt-in to promotional WhatsApp; never ticked by default
@@ -207,7 +209,7 @@ export function BookingDialog(props: {
   const [dayUsePicked, setDayUse] = useState(false)
   // a hotel can turn day use off (Settings > Stay policies); an older server
   // that does not send the flag still offers it
-  const dayUseOffered = options?.property?.offer_day_use !== 0
+  const dayUseOffered = !oneMajlis && options?.property?.offer_day_use !== 0
   const dayUse = dayUsePicked && dayUseOffered
   const [slot, setSlot] = useState({ from: "10:00", to: "18:00" })
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
@@ -331,6 +333,12 @@ export function BookingDialog(props: {
   // what is typed in the check-out box until it is a valid date after check-in;
   // null once it is (the nights then follow it)
   const [outDraft, setOutDraft] = useState<string | null>(null)
+  useEffect(() => {
+    if (oneMajlis) {
+      setOutDraft(null)
+      setDayUse(false)
+    }
+  }, [oneMajlis])
   const outError = outDraft !== null && parseDate(outDraft) !== null
   const slotArgs = dayUse
     ? { check_in_time: slot.from, check_out_time: slot.to }
@@ -1678,6 +1686,10 @@ export function BookingDialog(props: {
                         )}
                       </Field>
                     </div>
+                  ) : oneMajlis ? (
+                    <Field label="نهاية حجز المجلس">
+                      <div className={inputCls}>{checkOut} · 04:00</div>
+                    </Field>
                   ) : (
                     <>
                       <Field label={t("Check-out")}>
@@ -1739,6 +1751,7 @@ export function BookingDialog(props: {
 
                 {fixedMajlisSlot && (
                   <div className="grid grid-cols-2 gap-3 text-sm">
+                    {oneMajlis && <p className="col-span-2">حجز يوم واحد من 12 ظهرًا حتى 4 فجر اليوم التالي، دون تمديد.</p>}
                     <p>{t("Arrival time")}: <strong>{fixedMajlisSlot.from}</strong></p>
                     <p>{t("Departure time")}: <strong>{fixedMajlisSlot.to}</strong></p>
                   </div>
@@ -2223,7 +2236,7 @@ export function BookingDialog(props: {
                   <Plus className="size-4" aria-hidden />
                   {t("Add another room")}
                 </button>}
-                {!dayUse && !walkIn && (
+                {!officialSite && !dayUse && !walkIn && (
                   <button
                     type="button"
                     className="ml-3 text-sm font-medium text-brand-700 hover:underline"

@@ -23,6 +23,7 @@ class WalkInTest(unittest.TestCase):
                             throw=Mock(side_effect=ValueError)), cint=int, nowdate=lambda: "2026-01-01",
                    create_booking=self.book, record_advance=self.advance, _=str)
         self.enterContext(patch.dict(sys.modules, {
+            "kamra.sarawat_current_till": NS(require_reception_day=Mock()),
             "kamra.crs": NS(assert_property_access=Mock()),
             "kamra.localization": NS(pack_for=Mock(), payment_modes=lambda p: ["Bank Transfer", "Cash"], validate_id_type=Mock()),
             "kamra.sarawat_finance_scope": NS(OFFICIAL="official", independent_finance=lambda p: p=="P"),

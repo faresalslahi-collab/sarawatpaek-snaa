@@ -3,7 +3,7 @@ import { useEffect, useState, useRef } from "react"
 import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
 
-type Row = {id:string; unit:string; type:string; end:string; state:string; staff:string; gross:number|null; paid:number|null; due:number|null; late?:string; offer?:string; mine?:boolean}
+type Row = {majlis?:boolean; id:string; unit:string; type:string; end:string; state:string; staff:string; gross:number|null; paid:number|null; due:number|null; late?:string; offer?:string; mine?:boolean}
 type Board = {owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
 type Plan = {digest:string; message:string; action:string; id:string; target:string; fee:number}
 const money = (n:number|null) => n==null?"تحتاج مراجعة":Number(n).toLocaleString("en-US")
@@ -27,7 +27,7 @@ function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;prope
     setNotice("")
     try {
       const args={id:row.id,action,target,fee:cost,digest:confirm}
-      if (!confirm && ["extend","late","debt"].includes(action)) {
+      if (!confirm && ["extend","late"].includes(action)) {
         setPlan(await rpc<Plan>("preview",property,args))
       } else {
         await rpc("decide",property,args)
@@ -46,13 +46,15 @@ function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;prope
       <button disabled={busy} onClick={()=>setPlan(undefined)}>إلغاء</button>
     </div> : <>
       <Link to="/in-house?tab=in-house" className="underline" onClick={close}>المغادرة وتسوية الفاتورة</Link>
+      {row.majlis ? <p>ينتهي حجز المجلس الساعة 4 فجرًا دون تمديد.</p> : <>
       <div>تمديد حتى <input type="date" value={date} min={row.end} onChange={e=>setDate(e.target.value)}/>
         <button disabled={busy||date<=row.end} onClick={()=>void run("extend",date)}>عرض سعر التمديد</button></div>
       {board.owner && <>
         <div>المغادرة المتأخرة <input type="time" value={time} onChange={e=>setTime(e.target.value)}/>
           <input type="number" className="w-28" min="0" placeholder="الرسم بالريال" value={fee} onChange={e=>setFee(e.target.value)}/>
           <button disabled={busy||!time||fee===""} onClick={()=>void run("late",time,Number(fee))}>مراجعة التأخير</button></div>
-        {!!row.due && row.due>0 && <button disabled={busy} onClick={()=>void run("debt")}>مراجعة المغادرة بمديونية</button>}
+        {row.due != null && row.due > 0 && <p role="status">المتبقي المتوقع {money(row.due)} ريال. راجع الفاتورة قبل المغادرة ولا تكرر التحصيل.</p>}
+      </>}
       </>}
       {board.shift && !row.late && (row.offer ? (row.mine ? <span>بانتظار قبول التسليم من وردية أخرى</span> :
         <button disabled={busy} onClick={()=>void run("accept",row.offer)}>أستلم متابعة هذه الإقامة</button>) :
@@ -93,7 +95,7 @@ export default function DepartureWatch({property}:{property:string}){
       <div className="mx-auto max-w-3xl space-y-3 rounded-xl bg-white p-5 text-sm text-zinc-900 [&_button]:m-1 [&_button]:rounded [&_button]:border [&_button]:p-2 [&_button:disabled]:opacity-40 [&_input]:m-1 [&_input]:border">
         <button onClick={()=>show(false)}>إغلاق</button><button onClick={()=>reload(t=>t+1)}>تحديث</button>
         <h2>مغادرات {board.day} · توقيت اليمن · ريال يمني</h2>
-        <p>من الظهر يلزم تحديد المغادرة أو التمديد أو موافقة فارس على التأخير. يشمل المستحق رسوم الإقامة المتوقعة. لا تكرر التحصيل.</p>
+        <p>موعد مغادرة الغرف ظهرًا. المجالس من 12 ظهرًا حتى 4 فجر اليوم التالي دون تمديد. يشمل المستحق رسوم الإقامة المتوقعة. لا تكرر التحصيل.</p>
         {board.owner&&board.noon&&<details><summary>تقرير الظهر · {board.stamp} · {board.noon.length} إقامة</summary>
           <p>غادر {board.noon.filter(r=>r.state==="غادر").length} · مدّد {board.noon.filter(r=>r.state==="مدّد").length} · بانتظار قرار {board.noon.filter(r=>r.state==="مستحق"&&!r.late).length} · تأخير معتمد {board.noon.filter(r=>r.state==="مستحق"&&r.late).length}</p>
           {board.noon.map(r=><p key={r.id}>{r.unit} · {r.type} · {r.id} · {r.state} {r.late} · الإجمالي {money(r.gross)} · المقبوض {money(r.paid)} · المتبقي {money(r.due)} · {r.staff}</p>)}

@@ -57,6 +57,23 @@ class CurrentTill(unittest.TestCase):
         self.assertEqual(self.check(), "S")
         self.db.get_value.assert_not_called()
 
+    def test_new_reception_work_cutoff_in_aden(self):
+        check = self.guard.require_reception_day
+        for hour, minute, day, ok in [
+            (10,59,"2026-12-28",True), (11,0,"2026-12-28",False),
+            (18,35,"2026-12-28",False), (18,36,"2026-12-29",True),
+            (0,5,"2026-12-27",False), (1,0,None,False), (10,0,"2026-12-30",False)]:
+            self.day = day
+            with patch.object(self.guard,"_aden_now",return_value=datetime(2026,12,29,hour,minute)):
+                if ok:
+                    check(self.guard.PROPERTY)
+                else:
+                    self.assertRaises(ValueError,check,self.guard.PROPERTY)
+                self.assertTrue(self.db.get_value.call_args.kwargs["for_update"])
+        self.db.reset_mock()
+        check("unrelated")
+        self.db.get_value.assert_not_called()
+
     def test_notice_only_for_outstanding_day(self):
         notice = self.guard.morning_notice
         self.assertIsNone(notice(datetime(2026, 12, 29, 10, 59), self.day))
