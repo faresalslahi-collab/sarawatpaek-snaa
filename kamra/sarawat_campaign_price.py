@@ -6,7 +6,8 @@ before opening this narrow context. Default off; exact site and principal.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 import re
 import frappe
@@ -73,7 +74,13 @@ def website_price(*, property, room_type, first, last, reference, guests, base_t
     if ACTIVE.get() is not None or not isinstance(reference, str) or not re.fullmatch(prefix + r"[A-F0-9]{24}", reference):
         _deny()
     code = frappe.db.get_value("Room Type", {"name": room_type, "property": property}, "room_type_code")
-    if code not in CODES or not (date(2026, 12, 1) <= _date(first) <= date(2026, 12, 31) and _date(last) <= date(2027,1,1)):
+    if code not in CODES:
+        _deny()
+    if prefix == "SARAWAT-LIVE-":
+        # Official campaign continues until management disables the existing scope.
+        if _date(first) < datetime.now(ZoneInfo("Asia/Aden")).date():
+            _deny()
+    elif not (date(2026, 12, 1) <= _date(first) <= date(2026, 12, 31) and _date(last) <= date(2027,1,1)):
         _deny()
     base, total, guests = _integer(base_total), _integer(offered), _integer(guests)
     if guests > 100 or total * 100 < base * 35 or total > base:
