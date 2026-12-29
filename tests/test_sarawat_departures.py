@@ -36,6 +36,47 @@ class Departures(unittest.TestCase):
         self.new.amount_after_tax=30000
         self.g["_position"]=lambda d:dict(due=15000,credit=0,gross=15000,paid=0)
 
+    def test_invoice_preview_never_adds_posted_nights(self):
+        class Line(N):
+            def get(self, key):
+                return getattr(self, key, None)
+        def room(day, name=None):
+            return Line(name=name, posting_date=day, reservation="R", charge_type="Room",
+                        auto_posted=1, amount=10000, total=10000, reception_discount_amount=5000)
+        first, second = room("2026-12-27", "posted"), room("2026-12-28")
+        invoice = N(name="F", reservation="R", charges=[first])
+        preview = N(charges=[first, second, Line(name=None, charge_type="Laundry")])
+        pending = self.api._pending_nights
+        for _ in range(2):
+            self.assertEqual(pending(invoice, preview), [
+                dict(day="2026-12-28", before=15000, discount=5000, total=10000)])
+            self.assertEqual(invoice.charges, [first])
+        self.assertIsNone(pending(invoice, N(charges=[second, second])))
+        self.assertIsNone(pending(invoice, N(charges=[room(first.posting_date)])))
+        second.name = "posted2"
+        invoice.charges.append(second)
+        self.assertEqual(pending(invoice, preview), [])
+
+    def test_invoice_projects_once_and_isolates_split_bills(self):
+        bill = N(name="F", charges=[])
+        row = N(name="F", folio_type="Guest", grand_total=20000, payments_total=3000, balance=17000)
+        view = N(docs={"F":bill})
+        project = Mock(return_value=view)
+        rows = [row]
+        with patch.dict("sys.modules", {
+            "kamra.checkout_preview":N(project=project),
+            "kamra.deposit":N(deposit_state=lambda _:{}),
+            "kamra.checkout":N(_folio_positions=lambda *a, **k:rows),
+        }):
+            result = self.api._position(self.doc, invoice=bill)
+            project.assert_called_once_with(self.doc)
+            self.assertEqual((result["pending_nights"],result["due"]), ([],17000))
+            rows.append(N(name="G", folio_type="Extra", grand_total=500, payments_total=0, balance=500))
+            result = self.api._position(self.doc, invoice=bill)
+            self.assertTrue(result["multiple"])
+            self.assertNotIn("pending_nights",result)
+            self.assertEqual(result["due"],17500)
+
     def test_unpaid_partial_paid_and_deposit(self):
         for payment,held,due in [(0,0,15000),(5000,0,10000),(15000,0,0),(15000,5000,5000),(18000,0,0)]:
             r=N(folio_type="Guest",payments_total=payment,balance=15000-payment,grand_total=15000)

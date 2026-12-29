@@ -63,7 +63,7 @@ def _log(day, kind, stay="", data=None, single=False):
 		actor=frappe.session.user,payload=json.dumps(data,ensure_ascii=False,default=str))).insert(ignore_permissions=True)
 
 
-def _position(doc):
+def _position(doc, *, invoice=None):
 	from kamra.checkout_preview import project
 	from kamra.deposit import deposit_state
 	view = project(doc) if doc.status == "Checked In" else None
@@ -73,7 +73,33 @@ def _position(doc):
 	held = float(deposit_state(doc).get("held") or 0)
 	guest = [r for r in rows if r.folio_type=="Guest"]
 	_check(not held or len(guest)==1)
-	return _totals(rows,held)
+	result = _totals(rows,held)
+	if invoice is not None:
+		# The departure total covers the entire stay, even when split across bills.
+		result["multiple"] = len(rows) != 1 or rows[0].name != invoice.name
+		if not result["multiple"] and not doc.is_day_use:
+			result["pending_nights"] = _pending_nights(invoice, view.docs.get(invoice.name))
+	return result
+
+
+def _pending_nights(invoice, projected):
+	"""Display only unsaved room rows from the same checkout preview. Never post."""
+	if projected is None:
+		return []
+	def night(line):
+		return str(line.get("stay_date") or line.posting_date)
+	seen = {night(c) for c in invoice.charges if c.charge_type == "Room" and c.auto_posted}
+	pending = []
+	for c in projected.charges:
+		if c.name or c.charge_type != "Room" or not c.auto_posted or c.reservation != invoice.reservation:
+			continue
+		day = night(c)
+		if day in seen or c.total is None:
+			return None  # ambiguous preview, do not present duplicate nights
+		seen.add(day)
+		pending.append(dict(day=day, total=c.total, discount=c.get("reception_discount_amount") or 0,
+			before=round(float(c.amount) + float(c.get("reception_discount_amount") or 0), 2)))
+	return sorted(pending, key=lambda row: row["day"])
 
 
 def _totals(rows, held):
@@ -88,9 +114,9 @@ def _totals(rows, held):
 	return {k:round(v,2) for k,v in dict(gross=gross,paid=paid,due=due,credit=credit).items()}
 
 
-def estimate(doc):
+def estimate(doc, *, invoice=None):
 	try:
-		return _position(doc)
+		return _position(doc) if invoice is None else _position(doc, invoice=invoice)
 	except Exception:
 		return dict(gross=None,paid=None,due=None,credit=None)
 

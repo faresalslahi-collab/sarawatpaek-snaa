@@ -11,7 +11,7 @@ import {FolioSheet} from './src/components/SarawatInvoice'
 const root=createRoot(document.querySelector('#root'))
 window.show=(n=1)=>{
 const payments=[{mode:'Bank Transfer',amount:8000,serial_no:'202600005',payment_kind:'Advance'},{mode:'Cash',amount:2000,serial_no:'202600006'}].map(x=>({...x,posting_date:'2026-12-27',reference:'private@example.org'}))
-const data={folio:{invoice_number:'INV-فوا-26-00020',status:'Closed',payments,grand_total:10000,payments_total:10000,balance:0},document:{date:'2026-12-28',amount_in_words:'عشرة آلاف ريال يمني فقط'},stay:{reservation:'RES-2026-00036',room:'Test-513',arrival:'2026-12-27 22:47',departure:'2026-12-28 15:12',nights:1,pax:2},guest:{name:'عميل تجريبي',email:'private@example.org'},lines:Array(n).fill({posting_date:'2026-12-27',charge_type:'Room',qty:1,rate:10000,total:10000})}
+const data={folio:{charges:[],invoice_number:'INV-فوا-26-00020',status:'Closed',payments,grand_total:10000,payments_total:10000,balance:0},document:{date:'2026-12-28',amount_in_words:'عشرة آلاف ريال يمني فقط'},stay:{reservation:'RES-2026-00036',room:'Test-513',arrival:'2026-12-27 22:47',departure:'2026-12-28 15:12',nights:1,pax:2},guest:{name:'عميل تجريبي',email:'private@example.org'},lines:Array(n).fill({posting_date:'2026-12-27',charge_type:'Room',qty:1,rate:10000,total:10000})}
 root.render(<FolioSheet data={data} before={15000} discount={5000} extra={0}/>)}
 window.show()
 `},loader:{".css":"empty"},banner:{js:'var mockGlob=()=>({});'},define:{'import.meta.env.PROD':'true','import.meta.glob':'mockGlob','import.meta.env.DEV':'false'},bundle:true,jsx:'automatic',write:false}).outputFiles[0].text

@@ -35,6 +35,17 @@ try {
   }
   const invoice=message['kamra.api.folio_invoice']
   const till=message['kamra.cashier.my_till']
+  message['kamra.api.reservation_folios']=[{name,folio_type:'Guest',status:invoice.folio.status}]
+  const checkOptions=async()=>{
+    for(const label of ['تغيير الشركة','فاتورة لكل ضيف','فاتورة أولية','تقسيم الفاتورة','Split folio','Change company','Bill each guest','Proforma']){
+      assert.equal(await page.getByRole('button',{name:label,exact:true}).count(),0,label)
+    }
+    assert(await page.getByRole('button',{name:'طباعة الفاتورة',exact:true}).isVisible())
+    if(open){
+      assert(await page.getByRole('button',{name:/^(إغلاق وإنشاء فاتورة|Close & generate invoice)$/}).isVisible())
+      assert(await page.getByRole('button',{name:'تحصيل',exact:true}).isVisible())
+    }
+  }
   if(open){
    invoice.departureEstimate={gross:10500,paid:10000,due:500,credit:0}
    invoice.folio.payments[0].amount=10000
@@ -111,6 +122,7 @@ try {
     assert.equal(await page.getByRole('button',{name:'عرض سند القبض'}).count(),1)
     assert.equal(await sheet.getByRole('checkbox').count(),open&&expanded?2:0)
     if(expanded){
+     await checkOptions()
      assert.equal(await sheet.locator('.sv-actions button').count(),open?3:0)
      if(open){
       await page.getByText('طلب خصم الإقامة',{exact:true}).waitFor()
@@ -122,6 +134,52 @@ try {
      assert.match(await sheet.innerText(),/202600011/)
      await page.emulateMedia({media:'screen'})
     }
+   }
+   if(open){
+    const bill=invoice.folio
+    Object.assign(invoice.stay,{room:'TEST-512',nights:2,check_in:'2026-12-27',check_out:'2026-12-29'})
+    const first={...bill.charges[0],reception_discount_amount:5000}
+    Object.assign(bill,{charges:[first],payments:[],payments_total:0,grand_total:10000,charges_total:10000,balance:10000})
+    invoice.departureEstimate={gross:20000,paid:0,due:20000,credit:0,
+      pending_nights:[{day:'2026-12-28',total:10000,before:15000,discount:5000}]}
+    await page.reload()
+    await sheet.locator('.sv-night').waitFor()
+    assert.match(await sheet.locator('.sv-night').innerText(),/2026-12-28.*لم تُسجّل بعد/s)
+    assert.match(await sheet.locator('.sv-metrics').innerText(),/10,000/)
+    assert.match(await sheet.locator('.sv-estimate').innerText(),/20,000/)
+    assert.equal(await sheet.locator('tbody tr').count(),1)
+    for(const width of [360,1280]){
+      await page.setViewportSize({width,height:1024})
+      assert(await sheet.evaluate(n=>n.scrollWidth<=n.clientWidth))
+    }
+    message['kamra.api.whoami'].roles=['System Manager']
+    await page.reload()
+    await sheet.waitFor()
+    await more.click()
+    await checkOptions()
+    await more.click()
+    if(process.env.INVOICE_PREVIEW)await sheet.screenshot({path:process.env.INVOICE_PREVIEW})
+    await page.emulateMedia({media:'print'})
+    assert.doesNotMatch(await sheet.innerText(),/لم تُسجّل بعد|20,000/)
+    await page.emulateMedia({media:'screen'})
+    for(const [paid,due,credit,expected] of [[7000,13000,0,'13,000'],[20000,0,0,'0'],[23000,0,3000,'3,000']]){
+      Object.assign(bill,{payments:[{amount:paid,posting_date:'2026-12-27',mode:'Cash'}],payments_total:paid,balance:10000-paid})
+      Object.assign(invoice.departureEstimate,{paid,due,credit})
+      await page.reload()
+      await sheet.locator('.sv-stay-amount').waitFor()
+      assert.equal(await sheet.locator('.sv-stay-amount').innerText(),expected+' ريال')
+      assert.match(await sheet.locator('.sv-stay-top').innerText(),credit?/رصيد لصالح النزيل/:/المتبقي على النزيل/)
+    }
+    Object.assign(bill,{payments:[],payments_total:0})
+    Object.assign(invoice.departureEstimate,{paid:0,due:20000,credit:0})
+    bill.charges.push({...first,name:'c3',posting_date:'2026-12-28'})
+    Object.assign(bill,{grand_total:20000,charges_total:20000,balance:20000})
+    invoice.departureEstimate.pending_nights=[]
+    await page.reload()
+    await sheet.waitFor()
+    assert.equal(await sheet.locator('.sv-estimate').count(),0)
+    assert.equal(await sheet.locator('.sv-posted').count(),2)
+    assert.match(await sheet.locator('.sv-metrics').innerText(),/20,000/)
    }
    assert.deepEqual(errors,[])
    assert.deepEqual(methods.filter(m=>/void_folio|move_folio|split_folio|post_allowance|record_folio|post_payment|add_folio_payment|live_room_transfer|close_folio/.test(m)),[])

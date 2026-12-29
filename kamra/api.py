@@ -4279,7 +4279,7 @@ def folio_invoice(folio: str):
 	estimate = None
 	if independent and frappe.local.site == OFFICIAL and res and res.status == "Checked In" and doc.status == "Open" and doc.folio_type == "Guest":
 		from kamra.sarawat_departures import estimate as departure_estimate
-		estimate = departure_estimate(res)
+		estimate = departure_estimate(res, invoice=doc)
 	from kamra.sarawat_receipts import decorate_folio
 	return {
 		"departureEstimate": estimate,

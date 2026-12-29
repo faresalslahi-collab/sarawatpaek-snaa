@@ -27,8 +27,8 @@ function details(pairs:Pair[]) {
 
 export function InvoiceSheet({title,number,date,facts,items,payments,total,discount,paid,balance,words,notes,provisional,footer,movePanel,collectButton,collection}:Sheet) {
   const status=provisional?"أولية":balance==null?"":balance<0?"رصيد دائن":balance>0?"مستحق":total>0?"مسدد بالكامل":"لا يوجد رصيد"
-  const metrics:[string, number|undefined][]=[["صافي الفاتورة",total],["الخصم",discount],["صافي المدفوع",paid],
-    [balance!=null&&balance<0?"لصالح العميل":"المتبقي",balance==null?undefined:Math.abs(balance)]]
+  const metrics:[string, number|undefined][]=[[collection?"المسجّل بعد الخصم":"صافي الفاتورة",total],[collection?"الخصم المسجّل":"الخصم",discount],[collection?"المدفوع":"صافي المدفوع",paid],
+    [balance!=null&&balance<0?"لصالح العميل":collection?"المتبقي الآن":"المتبقي",balance==null?undefined:Math.abs(balance)]]
   return <article className="sv-sheet" dir="rtl" lang="ar" data-hall-print="invoice">
     <HallBrand/>
     <div className="sv-head"><h1>{title}</h1><bdi dir="ltr">{digits(number).split("-").map((part,i)=><span key={i}>{i>0&&"-"}<bdi>{part}</bdi></span>)}</bdi><bdi>{digits(date)}</bdi>
@@ -60,10 +60,21 @@ export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,mana
   const majlis=f.payments.some(p=>p.receipt_activity==="إيجار مجلس")||/(PMJ|VMJ)-/.test(s?.room_type||"")
   const unit=majlis?"المجلس":"الغرفة"
   const who=data.bill_to?.name||data.guest?.name||f.guest_name
-  const items=(data.lines??f.charges.map(c=>({...c,row:c.name,qty:1,rate:c.amount}))).map(c=>({
-    name:c.charge_type==="Room"&&room?(majlis?"إيجار مجلس ":"إقامة • غرفة ")+room:
-      [c.charge_type==="Allowance"?"خصم":t(c.charge_type),c.description && !c.description.includes("@")?c.description:null].filter(Boolean).join(" · "),
-    controls:actionsFor?.(c.row),date:c.posting_date,qty:c.qty,rate:c.rate,total:c.total}))
+  const charges = new Map(f.charges.map(c=>[c.name,c]))
+  const items=(data.lines??f.charges.map(c=>({...c,row:c.name,qty:1,rate:c.amount}))).map(c=>{
+    const row = charges.get(c.row)
+    const off = Number(row?.reception_discount_amount || 0)
+    const posted = c.charge_type==="Room" && !!row?.auto_posted && !row.reversal_of && !row.voided_by
+    return {
+      name:c.charge_type==="Room"&&room?(majlis?"إيجار مجلس ":"إقامة • غرفة ")+room:
+        [c.charge_type==="Allowance"?"خصم":t(c.charge_type),c.description && !c.description.includes("@")?c.description:null].filter(Boolean).join(" · "),
+      controls:<>{posted && <>
+        <small className="sv-posted">مرحّلة</small>
+        {off>0 && <small>قبل الخصم {receiptMoney(Number(row.amount)+off)} · خصم {receiptMoney(off)}</small>}
+      </>}{actionsFor?.(c.row)}</>,
+      date:row?.stay_date||c.posting_date,qty:c.qty,rate:c.rate,total:c.total
+    }
+  })
   const payments=f.payments.map(p=>({serial:p.serial_no,date:p.posting_date,amount:p.amount,
     mode:method(p.mode)+(p.payment_kind==="Advance"?" · مقدّم":p.payment_kind==="Security Deposit"?" · تأمين":p.amount<0?" · استرداد":""),
     action:<>{p.serial_no&&<SlipButton slip={{number:p.serial_no,day:p.posting_date,amount:p.amount,who:data.guest?.name||f.guest_name,
@@ -72,7 +83,7 @@ export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,mana
       {managing && !!p.fx_amount && <small className="sv-private"><bdi>{p.currency} {p.fx_amount} × {p.exchange_rate}</bdi></small>}
     </>}))
   const notes:Pair[]=[]
-  if(discount) notes.push(["الإيجار قبل خصم الاستقبال",receiptMoney(before)],["خصم الاستقبال",receiptMoney(discount)])
+  if(discount && !data.departureEstimate) notes.push(["الإيجار قبل خصم الاستقبال",receiptMoney(before)],["خصم الاستقبال",receiptMoney(discount)])
   if(extra) notes.push(["خصم إضافي",receiptMoney(extra)])
   if(f.tax_total) notes.push(["الضريبة",receiptMoney(f.tax_total)])
   return <InvoiceSheet title={f.invoice_number?"فاتورة":"فاتورة أولية"} provisional={!f.invoice_number||f.status==="Open"}

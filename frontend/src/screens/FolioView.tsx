@@ -1,3 +1,4 @@
+import { DepartureSummary } from "../components/DepartureSummary"
 import { useCollectionTill } from "../lib/useCollectionTill"
 import { FolioSheet } from "../components/SarawatInvoice"
 import { SlipButton, receiptMoney } from "../components/SarawatPaymentSlip"
@@ -39,7 +40,10 @@ const inr = (n: unknown) =>
   fmtAmount(n ?? 0)
 
 export interface InvoiceData {
-  departureEstimate?: {gross:number|null;paid:number|null;due:number|null;credit:number|null} | null
+  departureEstimate?: {gross:number|null;paid:number|null;due:number|null;credit:number|null
+    multiple?:boolean
+    pending_nights?:{day:string;total:number;before:number;discount:number}[]|null
+  } | null
   booking_discount_only: boolean
   independent_finance?: boolean
   independent_transfer_providers?: string[]
@@ -55,6 +59,7 @@ export interface InvoiceData {
     guest_name: string
     charges: {
       name: string
+      stay_date?: string | null
       posting_date: string
       charge_type: string
       /** shared by an extra's charge and its levy line */
@@ -547,6 +552,8 @@ export default function FolioView() {
   const compactReceptionFolio = sarawatFolioPresentation && folio.folio_type === "Guest"
     && roles.includes("Front Desk") && !isAdministrator
     && !roles.some((role) => ["Finance", "Hotel Admin", "System Manager", "Administrator", "Revenue Manager"].includes(role))
+
+  const showBillingOptions = !officialSite && !compactReceptionFolio
 
   // Both layouts share a single set of guarded actions. Only one layout mounts.
   type Charge = InvoiceData["folio"]["charges"][number]
@@ -1288,20 +1295,8 @@ export default function FolioView() {
   )
   const paymentVisible = !!sessionKey && collecting === sessionKey
   const estimate = data.departureEstimate
-  const delta = estimate && [
-    ["الإجمالي المتوقع",estimate.gross,folio.grand_total],
-    ["صافي المقبوض",estimate.paid,folio.payments_total],
-    ["المتبقي المتوقع",estimate.due,Math.max(0,folio.balance)],
-    ["رصيد دائن",estimate.credit,Math.max(0,-folio.balance)],
-  ].filter(([,value,posted]) => value!=null && value!==posted)
   const collection = branded && open ? <>
-    {estimate && (estimate.due==null || !!delta?.length || !folio.charges.length) &&
-      <div className="sv-estimate print:hidden">
-        {estimate.due==null ? "تعذّر تقدير المتبقي حتى المغادرة. راجع الرسوم قبل التحصيل." :
-          !!delta?.length && <div>تقدير حتى المغادرة، لا يُضاف إلى الفاتورة · {delta.map(([label,v])=>
-            <span key={label}>{label} <bdi>{receiptMoney(Number(v))}</bdi> </span>)}</div>}
-        {!folio.charges.length && <div>لم يُسجّل رسم الإقامة بعد. لا يعني ذلك سداد الإقامة.</div>}
-      </div>}
+    {estimate && <DepartureSummary estimate={estimate} folio={folio}/>}
     {paymentVisible && <section className="sv-collection print:hidden" aria-label="تسجيل دفعة">
       <div className="flex items-center justify-between mb-2">
         <strong>تسجيل دفعة</strong>
@@ -1400,7 +1395,7 @@ export default function FolioView() {
           </p>
         </section>
       )}
-      <div hidden={branded&&!managing} className={branded?"print:hidden mx-auto max-w-[1020px] rounded-xl border bg-white p-3 mb-3":""}>
+      <div hidden={branded&&!managing} className={branded?"sv-tools print:hidden mx-auto max-w-[1020px] rounded-xl border bg-white p-3 mb-3":""}>
       <div className={simple?"hidden":"mb-4 flex flex-wrap gap-2 items-center justify-between print:hidden"}>
         {!branded && (
           <Link
@@ -1486,7 +1481,7 @@ export default function FolioView() {
               {t("Payment link")}
             </Button>
           )}
-          {!compactReceptionFolio && open && (
+          {showBillingOptions && open && (
             <Button
               variant="outline"
               disabled={busy}
@@ -1504,7 +1499,7 @@ export default function FolioView() {
               {t("Split folio")}
             </Button>
           )}
-          {!compactReceptionFolio && open && siblings.find((s) => s.folio_type === "Guest" && s.status === "Open")?.name === folio.name && (
+          {showBillingOptions && open && siblings.find((s) => s.folio_type === "Guest" && s.status === "Open")?.name === folio.name && (
             <Button
               variant="outline"
               disabled={busy}
@@ -1519,7 +1514,7 @@ export default function FolioView() {
               {t("Bill each guest")}
             </Button>
           )}
-          {!compactReceptionFolio && open && data.stay.reservation && (
+          {showBillingOptions && open && data.stay.reservation && (
             <Button variant="outline" disabled={busy}
               onClick={() => setPanel(panel === "company" ? null : "company")}>
               {t("Change company")}
@@ -1543,7 +1538,7 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
-          {!compactReceptionFolio && <Button variant="outline" disabled={busy} onClick={() =>
+          {showBillingOptions && <Button variant="outline" disabled={busy} onClick={() =>
               act(async () => {
                 await call("kamra.ledger.generate_proforma", { folio: folio.name })
                 printAs(fileName)
