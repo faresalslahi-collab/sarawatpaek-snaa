@@ -21,7 +21,7 @@ function shiftTime(value:string|undefined, day:string) {
   if (!value) return "—"
   const [date,time] = value.split(/[ T]/)
   if (!time) return date.slice(0,5)
-  return (date===day ? "" : date.slice(5).replace("-","/")+" ") + time.slice(0,5)
+  return (date===day ? "" : date.slice(8,10)+"/"+date.slice(5,7)+" · ") + time.slice(0,5)
 }
 
 const tone = {
@@ -138,7 +138,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
     <div className="flex items-center justify-between gap-2">
       <div>
         <h1 className="text-lg font-bold">تسليم العهدة</h1>
-        <p className="text-xs text-zinc-600">التسليم نقدًا بالريال اليمني · التاريخ ليوم العمل والوقت بنظام 24 ساعة</p>
+        <p className="text-xs text-zinc-600">التسليم نقدًا بالريال اليمني · الحوالات منفصلة</p>
       </div>
       <button type="button" className="rounded-lg border px-3 py-1.5" disabled={busy} onClick={refresh}>تحديث</button>
     </div>
@@ -164,7 +164,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
             <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 hover:bg-zinc-50 sm:grid-cols-[1.6fr_1.3fr_1fr_auto]">
               <span className="min-w-0 break-words">
                 <strong><bdi>{r.cashier}</bdi> · وردية {r.shift_no ?? "—"}</strong>
-                <bdi className="ms-1 text-xs text-zinc-600">{r.day}</bdi>
+                <span className="text-xs text-zinc-600"> · <bdi>{r.day}</bdi></span>
                 <span className="block text-xs text-zinc-600">
                   من <bdi dir="ltr">{shiftTime(r.opened,r.day)}</bdi> {r.closed ? <>إلى <bdi dir="ltr">{shiftTime(r.closed,r.day)}</bdi></> : "حتى الآن"}
                 </span>
