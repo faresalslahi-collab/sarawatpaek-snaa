@@ -46,18 +46,93 @@
         balance_details.df.fields.find(field => field.fieldname === 'mode_of_payment').read_only = 1;
         balance_details.df.data = context.modes.map(mode_of_payment => ({mode_of_payment}));
         balance_details.grid.refresh();
+
+        // Frappe v16 dialog currency controls may refresh value || null, losing a
+        // typed zero. Record only real edits on this dialog's original row objects,
+        // before the native change handler reformats the input. Never infer a zero
+        // from static grid text, initial/default values, or an empty field.
+        const entered = new WeakMap();
+        const editedRow = event => {
+            const input = event.target;
+            if (!event.isTrusted || input?.dataset?.fieldname !== 'opening_amount') return;
+            const gridRow = $(input.closest('.grid-row')).data('grid_row');
+            const row = gridRow?.doc;
+            if (row && gridRow.grid === balance_details.grid && balance_details.df.data.includes(row)) return gridRow;
+        };
+        balance_details.wrapper.addEventListener('keydown', event => {
+            // If native refresh already hid a zero, Delete/Backspace on that
+            // visibly empty field is still an explicit request to clear it.
+            const gridRow = editedRow(event);
+            if (gridRow && ['Delete', 'Backspace'].includes(event.key) && !String(event.target.value ?? '').trim()) {
+                entered.set(gridRow.doc, null);
+            }
+        }, true);
+        balance_details.wrapper.addEventListener('input', event => {
+            const gridRow = editedRow(event);
+            if (!gridRow) return;
+            const row = gridRow.doc;
+            const input = event.target;
+            entered.set(row, null); // a cleared or invalid edit revokes an earlier entry
+            const raw = String(input.value ?? '').trim();
+            if (!raw) return;
+            try {
+                const field = gridRow.get_field('opening_amount');
+                const format = field.get_number_format();
+                const {decimal_str: decimal, group_sep: group} = get_number_format_info(format);
+                const parts = decimal ? raw.split(decimal) : [raw];
+                if (parts.length > 2 || (parts.length === 2 && !/^\d*$/.test(parts[1]))) return;
+                const groups = group ? parts[0].split(group) : [parts[0]];
+                if (groups.length === 1) {
+                    if (!/^\d*$/.test(groups[0])) return;
+                } else {
+                    const indian = format === '#,##,###.##';
+                    const firstGroup = indian ? /^\d{1,2}$/ : /^\d{1,3}$/;
+                    const middleGroup = indian ? /^\d{2}$/ : /^\d{3}$/;
+                    if (!firstGroup.test(groups[0]) || !/^\d{3}$/.test(groups.at(-1))
+                            || groups.slice(1, -1).some(g => !middleGroup.test(g))) return;
+                }
+                const normalized = strip_number_groups(raw, format);
+                if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) return;
+                const typed = Number(normalized);
+                if (!Number.isFinite(typed) || typed < 0) return;
+                if (typed === 0) {
+                    if (parts.every(part => /^0+$/.test(part))) {
+                        entered.set(row, 0);
+                    }
+                } else {
+                    // Keep the existing native currency precision/parsing for a
+                    // positive count; refuse stale or rounded-to-zero model values.
+                    const amount = field.get_parsed_value(raw);
+                    if (Number.isFinite(amount) && amount > 0) entered.set(row, amount);
+                }
+            } catch {
+                // Unknown control/format is not evidence of an opening count.
+            }
+        }, true);
+
         const submitNative = dialog.primary_action;
         dialog.enable_primary_action();
         dialog.set_primary_action(__('تأكيد رصيد الافتتاح وفتح الوردية'), async values => {
             const rows = values.balance_details || [];
-            if (rows.length !== context.modes.length || rows.some((row, i) => row.mode_of_payment !== context.modes[i]
-                    || row.opening_amount == null || String(row.opening_amount).trim() === ''
-                    || !Number.isFinite(Number(row.opening_amount)) || Number(row.opening_amount) < 0)) {
+            if (values.company !== context.company || values.pos_profile !== context.profile
+                    || rows.length !== context.modes.length || rows.some((row, i) => {
+                if (row.mode_of_payment !== context.modes[i] || !entered.has(row)) return true;
+                const count = entered.get(row);
+                if (count === null) return true;
+                const blank = row.opening_amount == null || String(row.opening_amount).trim() === '';
+                // Only a genuinely typed zero may repair a missing native value.
+                if (blank) return count !== 0;
+                return !Number.isFinite(Number(row.opening_amount)) || Number(row.opening_amount) < 0
+                    || Number(row.opening_amount) !== count;
+            })) {
                 frappe.msgprint(__('أدخل الرصيد الفعلي لكل طريقة دفع. اكتب 0 إذا لم يكن لها رصيد افتتاحي.'));
                 return;
             }
             dialog.disable_primary_action();
-            try { await submitNative.call(dialog, values); }
+            // Pass numeric zero to ERPNext only for a verified explicit zero.
+            const nativeValues = {...values, balance_details: rows.map(row => entered.get(row) === 0
+                ? {...row, opening_amount: 0} : row)};
+            try { await submitNative.call(dialog, nativeValues); }
             finally { dialog.enable_primary_action(); }
         });
     }
