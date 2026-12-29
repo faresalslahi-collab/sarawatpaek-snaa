@@ -6,6 +6,7 @@ type WalletRow = {
   amount:number; currency:string; phase:"pending"|"approved"|"posted"|"rejected"|"review"
 }
 type Row = {
+  shift_no?:number; opened?:string
   collection?:Collection
   transfers?:WalletRow[]
   session: string; cashier: string; day: string; account: string | null; closed: string
@@ -16,6 +17,28 @@ type Row = {
 type Report = { rows: Row[]; main: string; pin: boolean }
 const labels = { empty: "لا توجد عهدة نقدية", corrected: "عُكس قبض غير مستلم · لا تسليم نقدي", open: "وردية مفتوحة", pending: "بانتظار التسليم", review: "تحتاج مطابقة", conflict: "راجع قيد التسليم", received: "تم الاستلام" }
 const money = (value: number | null) => value == null ? "—" : value.toLocaleString("en-US", {maximumFractionDigits: 2})
+function shiftTime(value:string|undefined, day:string) {
+  if (!value) return "—"
+  const [date,time] = value.split(/[ T]/)
+  if (!time) return date.slice(0,5)
+  return (date===day ? "" : date.slice(5).replace("-","/")+" ") + time.slice(0,5)
+}
+
+const tone = {
+  pending:"bg-amber-50 text-amber-900", review:"bg-red-50 text-red-800", conflict:"bg-red-50 text-red-800",
+  received:"bg-emerald-50 text-emerald-900", open:"bg-sky-50 text-sky-900",
+  corrected:"bg-zinc-100 text-zinc-700", empty:"bg-zinc-100 text-zinc-700"
+}
+function hasTransferAlert(row:Row) {
+  return row.transfers?.some(t=>["review","pending","approved"].includes(t.phase))
+}
+function priority(row:Row) {
+  if (row.state==="review" || row.state==="conflict") return 0
+  if (row.state==="pending") return 1
+  if (hasTransferAlert(row)) return 2
+  return row.state==="open" ? 3 : 4
+}
+
 async function live<T>(method: "overview" | "receive" | "mine" | "request_handover" | "statement", data: Record<string,string>) {
   const res = await frappeFetch<{message: T}>("/api/method/kamra.sarawat_custody." + method,
     {method: "POST", body: JSON.stringify(data)})
@@ -110,57 +133,90 @@ export default function OwnerCustody({property,employee=false}: {property: strin
       refresh(); lock.current = false; setBusy(false)
     }
   }
-  return <section dir="rtl" className="mx-auto max-w-5xl rounded-xl border bg-white p-5 text-sm">
+  return <section dir="rtl" className="mx-auto max-w-5xl rounded-xl border border-zinc-200 bg-white p-3 text-sm sm:p-4">
     {printData && (!employee || !Array.isArray(printData)) && <PrintShift data={printData} property={property} employee={employee} />}
-    <h1 className="text-xl font-semibold">تسليم العهدة</h1>
-    <div className="mt-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <p>التسليم للنقد فقط بالريال اليمني بعد الإقفال. تُعرض الحوالات للمتابعة وتتحدّث كل ١٥ ثانية.</p>
-        <button type="button" className="rounded-lg border px-3 py-2" disabled={busy} onClick={refresh}>تحديث</button>
+    <div className="flex items-center justify-between gap-2">
+      <div>
+        <h1 className="text-lg font-bold">تسليم العهدة</h1>
+        <p className="text-xs text-zinc-600">التسليم نقدًا بالريال اليمني · التاريخ ليوم العمل والوقت بنظام 24 ساعة</p>
       </div>
+      <button type="button" className="rounded-lg border px-3 py-1.5" disabled={busy} onClick={refresh}>تحديث</button>
+    </div>
+    <div className="mt-2 space-y-2">
       {notice && <p role="status" className="rounded-lg bg-amber-50 p-3">{notice}</p>}
       {failed ? <p role="alert">تعذرت قراءة العهد. تحقق من الاتصال والصلاحية.</p> : !report ? <p>جارٍ التحقق…</p> : <>
-        {employee ? <p>عهدتي · أرسل طلب التسليم بعد إغلاق ورديتك. يؤكد فارس استلام النقد بعد تسلّمه فعليًا.</p> : <p>وجهة التحويل · {report.main}</p>}
-        {Array.from(new Set(report.rows.map(r=>r.day))).sort().reverse().map(day=>{
-          const rows=report.rows.filter(r=>r.day===day)
-          return <DaySummary key={day} rows={rows} employee={employee} onPrint={employee ? undefined : ()=>{ printRequest.current++; setPrintData([...rows]) }}/>
-        })}
+        {employee && <p className="text-xs">أرسل طلب التسليم بعد إغلاق ورديتك. يؤكد فارس الاستلام بعد تسلّم النقد.</p>}
         {!report.rows.length && <p>لا توجد عهد نقدية.</p>}
-        {report.rows.map(r => <article key={r.session} className="space-y-3 rounded-xl border p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong>{r.cashier} · <bdi>{r.day}</bdi> · <bdi>{r.session}</bdi></strong>
-            <span className={r.state === "received" ? "text-emerald-800" : "text-amber-800"}>{r.state === "pending" && r.requested ? "بانتظار تأكيد فارس" : labels[r.state]}</span>
+        {!!report.rows.length && <details className="text-zinc-700">
+          <summary className="cursor-pointer py-1 font-medium text-emerald-900">ملخص التحصيل حسب اليوم والحوالات</summary>
+          <div className="space-y-2 py-2">
+            {Array.from(new Set(report.rows.map(r=>r.day))).sort().reverse().map(day=>{
+              const rows=report.rows.filter(r=>r.day===day)
+              return <DaySummary key={day} rows={rows} employee={employee} onPrint={employee ? undefined : ()=>{ printRequest.current++; setPrintData([...rows]) }}/>
+            })}
           </div>
-          <p>{r.account || "تحقق من ربط الصندوق"} {r.voucher && <bdi> · {r.voucher}</bdi>}</p>
-          {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
-          <h3 className="font-semibold">العهدة النقدية</h3>
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {([["المتوقع", r.expected], ["المعدود",r.closed ? r.counted : null], ["الفرق",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>
-              <div key={key}><dt className="text-zinc-600">{key}</dt><dd dir="ltr" className="text-right font-semibold">{money(v)}</dd></div>)}
-          </dl>
-          {r.collection && <ShiftSummary value={r.collection} />}
-          <WalletList items={r.transfers} />
-          {["review","conflict"].includes(r.state) && <p>راجع الربط والعد وسندات الصندوق. التحويل متوقف لحين المطابقة.</p>}
-          {r.requested && <p>طلب التسليم · <bdi>{r.requested}</bdi></p>}
-          {r.received_at && <p>تاريخ الاستلام · <bdi>{r.received_at}</bdi></p>}
-          {r.closed && <button type="button" disabled={busy} className="me-3 rounded-lg border px-4 py-2" onClick={()=>void printShift(r.session)}>طباعة تقرير الوردية</button>}
-          {employee && r.state === "pending" && !r.requested &&
-            <button type="button" disabled={busy} className="rounded-lg bg-emerald-900 px-4 py-2 text-white" onClick={()=>request(r)}>إرسال طلب التسليم إلى فارس</button>}
-          {!employee && r.state === "pending" && r.needs_request && !r.requested && <p>بانتظار طلب الموظف</p>}
-          {!employee && r.state === "pending" && (!r.needs_request || r.requested) && (selected?.session !== r.session ?
-            <button type="button" disabled={busy} className="rounded-lg border px-4 py-2" onClick={()=>choose(r)}>مراجعة الاستلام</button> :
-            <div className="space-y-3 rounded-lg bg-zinc-50 p-4">
-              <p>سيُنقل {money(r.remaining)} من {r.account} إلى {report.main} بقيد داخلي واحد. لا تُعِد قبض المبلغ من النزيل.</p>
-              <label className="block">المبلغ المستلم فعليًا
-                <input disabled={busy} className="mt-1 block w-full rounded-lg border bg-white p-2" dir="ltr" inputMode="decimal" value={value} onChange={e=>setValue(e.target.value)} />
-              </label>
-              {value.trim() && !validAmount && <p role="alert" className="text-red-700">اكتب المبلغ بالأرقام مطابقًا للمتبقي، مثل {money(r.remaining)}.</p>}
-              {report.pin && <label>رمز الصندوق<input type="password" autoComplete="off" value={pin} onChange={e=>setPin(e.target.value)} /></label>}
-              <label className="block"><input type="checkbox" disabled={busy} checked={checked} onChange={e=>setChecked(e.target.checked)} /> أؤكد أنني استلمت كامل النقد من {r.cashier} لهذه الوردية وأنه لم يُسلّم سابقًا.</label>
-              <button type="button" className="rounded-lg bg-emerald-900 px-4 py-2 text-white disabled:opacity-40" disabled={!ready || busy} onClick={receive}>تأكيد الاستلام والتحويل للخزينة</button>
-              <button type="button" className="mx-4" disabled={busy} onClick={()=>choose()}>إلغاء</button>
-            </div>)}
+        </details>}
+        <div className="divide-y divide-zinc-200">
+        {[...report.rows].sort((a,b)=>priority(a)-priority(b)).map(r => <article key={r.session}>
+          <details className="group" onToggle={e=>{
+            if (!e.currentTarget.open && selected?.session===r.session && !busy) choose()
+          }}>
+            <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 hover:bg-zinc-50 sm:grid-cols-[1.6fr_1.3fr_1fr_auto]">
+              <span className="min-w-0 break-words">
+                <strong><bdi>{r.cashier}</bdi> · وردية {r.shift_no ?? "—"}</strong>
+                <bdi className="ms-1 text-xs text-zinc-600">{r.day}</bdi>
+                <span className="block text-xs text-zinc-600">
+                  من <bdi dir="ltr">{shiftTime(r.opened,r.day)}</bdi> {r.closed ? <>إلى <bdi dir="ltr">{shiftTime(r.closed,r.day)}</bdi></> : "حتى الآن"}
+                </span>
+              </span>
+              <span className="col-span-2 row-start-2 flex flex-wrap items-center gap-1 text-xs sm:col-span-1 sm:row-start-auto">
+                <span className={"rounded-md px-2 py-1 font-medium "+tone[r.state]}>
+                  {r.state==="pending" ? (r.requested ? "بانتظار تأكيد فارس" : employee ? "أرسل طلب التسليم" : r.needs_request ? "بانتظار طلب الموظف" : "مراجعة الاستلام") : labels[r.state]}
+                </span>
+                {!!r.variance && r.closed && <span className="text-red-800">فرق <bdi dir="ltr">{money(r.variance)}</bdi> ريال</span>}
+                {hasTransferAlert(r) && <span className="text-amber-900">راجع الحوالات</span>}
+              </span>
+              <span className="text-end tabular-nums">
+                <span className="me-1 text-xs text-zinc-600">{r.state==="received"?"استُلم":r.state==="open"?"تقديري":r.state==="review"?"المعدود":r.state==="pending"?"للتسليم":""}</span>
+                <strong><bdi>{money(r.state==="received"?r.received:r.state==="review"?r.counted:r.state==="conflict"||r.state==="corrected"?null:r.remaining)}</bdi></strong>
+              </span>
+              <span aria-hidden="true" className="px-1 text-emerald-900 group-open:rotate-180">⌄</span>
+            </summary>
+            <div className="space-y-2 rounded-lg bg-zinc-50 p-3">
+              <p className="text-xs text-zinc-600">معرّف الوردية <bdi>{r.session}</bdi>{!employee && <> · وجهة التحويل {report.main}</>}</p>
+              <p>{r.account || "تحقق من ربط الصندوق"} {r.voucher && <bdi> · {r.voucher}</bdi>}</p>
+              {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
+              <h3 className="font-semibold">العهدة النقدية</h3>
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                {([["المتوقع", r.expected], ["المعدود",r.closed ? r.counted : null], ["الفرق",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>
+                  <div key={key}><dt className="text-zinc-600">{key}</dt><dd dir="ltr" className="text-right font-semibold">{money(v)}</dd></div>)}
+              </dl>
+              {r.collection && <ShiftSummary value={r.collection} />}
+              <WalletList items={r.transfers} />
+              {["review","conflict"].includes(r.state) && <p>راجع الربط والعد وسندات الصندوق. التحويل متوقف لحين المطابقة.</p>}
+              {r.requested && <p>طلب التسليم · <bdi>{r.requested}</bdi></p>}
+              {r.received_at && <p>تاريخ الاستلام · <bdi>{r.received_at}</bdi></p>}
+              {r.closed && <button type="button" disabled={busy} className="me-3 rounded-lg border px-4 py-2" onClick={()=>void printShift(r.session)}>طباعة تقرير الوردية</button>}
+              {employee && r.state === "pending" && !r.requested &&
+                <button type="button" disabled={busy} className="rounded-lg bg-emerald-900 px-4 py-2 text-white" onClick={()=>request(r)}>إرسال طلب التسليم إلى فارس</button>}
+              {!employee && r.state === "pending" && r.needs_request && !r.requested && <p>بانتظار طلب الموظف</p>}
+              {!employee && r.state === "pending" && (!r.needs_request || r.requested) && (selected?.session !== r.session ?
+                <button type="button" disabled={busy} className="rounded-lg border px-4 py-2" onClick={()=>choose(r)}>مراجعة الاستلام</button> :
+                <div className="space-y-3 rounded-lg bg-zinc-50 p-4">
+                  <p>سيُنقل {money(r.remaining)} من {r.account} إلى {report.main} بقيد داخلي واحد. لا تُعِد قبض المبلغ من النزيل.</p>
+                  <label className="block">المبلغ المستلم فعليًا
+                    <input disabled={busy} className="mt-1 block w-full rounded-lg border bg-white p-2" dir="ltr" inputMode="decimal" value={value} onChange={e=>setValue(e.target.value)} />
+                  </label>
+                  {value.trim() && !validAmount && <p role="alert" className="text-red-700">اكتب المبلغ بالأرقام مطابقًا للمتبقي، مثل {money(r.remaining)}.</p>}
+                  {report.pin && <label>رمز الصندوق<input type="password" autoComplete="off" value={pin} onChange={e=>setPin(e.target.value)} /></label>}
+                  <label className="block"><input type="checkbox" disabled={busy} checked={checked} onChange={e=>setChecked(e.target.checked)} /> أؤكد أنني استلمت كامل النقد من {r.cashier} لهذه الوردية وأنه لم يُسلّم سابقًا.</label>
+                  <button type="button" className="rounded-lg bg-emerald-900 px-4 py-2 text-white disabled:opacity-40" disabled={!ready || busy} onClick={receive}>تأكيد الاستلام والتحويل للخزينة</button>
+                  <button type="button" className="mx-4" disabled={busy} onClick={()=>choose()}>إلغاء</button>
+                </div>)}
+            </div>
+          </details>
         </article>)}
+        </div>
       </>}
     </div>
   </section>
@@ -209,7 +265,7 @@ function PrintShift({data:d,property,employee}:{data:Statement|SummaryRow[];prop
       }`}</style>
     {Array.isArray(d)?<><h2>{property} · ملخص التحصيل اليومي</h2><DaySummary rows={d} employee={employee}/></>:<>
     <h2>{property} · تقرير الوردية</h2>
-    <p>{d.cashier} · يوم العمل <bdi>{d.day}</bdi> · رقم الوردية <bdi>{d.name}</bdi> · ريال يمني</p>
+    <p>{d.cashier} · يوم العمل <bdi>{d.day}</bdi> · رقم الوردية <bdi>{r?.shift_no ?? "—"}</bdi> · ريال يمني</p>
     <p>من <bdi>{d.opened}</bdi> إلى <bdi>{d.closed}</bdi></p>
     <strong>{r?.state==="received" ? <>تم استلام النقد وتحويله للخزينة · قيد <bdi>{r.voucher}</bdi> · <bdi>{r.received_at}</bdi></> :
       r?.state==="empty" ? "لا توجد عهدة نقدية" : <>لم يُؤكد استلام النقد · {r && labels[r.state]}</>}</strong>

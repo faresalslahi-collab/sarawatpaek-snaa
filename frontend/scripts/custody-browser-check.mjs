@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 const browser = await chromium.launch({executablePath: process.env.KAMRA_TEST_CHROMIUM})
 const base="http://127.0.0.1:5959"
-const root="../kamra/public/frontend/"
+const root=process.env.KAMRA_TEST_BUILD || "../kamra/public/frontend/"
 try {
  for (const actor of ["ABDO","AYMEN"]) for (const owner of [true,false]) {
   let sent=false
@@ -25,9 +25,9 @@ try {
    if(path.startsWith("/api/method/")){
     const name=path.split("/").pop()
     calls.push(name)
-    const row={session:"s1",cashier:actor,day:"2026-12-27",closed:"13:00",expected:100,counted:100,received:0,variance:0,state:"pending",remaining:100,requested:sent?"13:02":undefined}
+    const row={session:"s1",shift_no:2,opened:"2026-12-27 09:11:12",cashier:actor,day:"2026-12-27",closed:"13:00",expected:100,counted:100,received:0,variance:0,state:"pending",remaining:100,requested:sent?"13:02":undefined}
     row.collection={cash:100,JIB:0,KURAIMI:0,ONE_CASH:0,total:100,due:100,pending:0,approved:0}
-    const active={...row,collection:{...row.collection,JIB:402,total:502,pending:400,approved:401},session:"open",state:"open",closed:"",transfers:
+    const active={...row,collection:{...row.collection,JIB:402,total:502,pending:400,approved:401},session:"open",shift_no:3,state:"open",closed:"",transfers:
       ["pending","approved","posted","rejected"].map((phase,i)=>({phase,id:"w"+i,source:"stay",room:"101",
         reference:"sample-"+i,provider:"JIB",amount:400+i,currency:"YER"}))}
     if(name==="kamra.sarawat_custody.request_handover")sent=true
@@ -53,6 +53,21 @@ try {
   await page.goto(base+"/kamra/cashier/custody")
   const card=page.locator("article").filter({hasText:"sample-0"})
   await card.waitFor({timeout:30000})
+  assert.equal(await page.locator("article details[open]").count(),0)
+  assert.equal(await page.locator("article").first().locator("summary").innerText().then(t=>t.includes(actor)),true)
+  assert.equal(await page.locator("tfoot").first().isVisible(),false)
+  await page.setViewportSize({width:375,height:740})
+  const pending=page.locator("article").first().locator("summary")
+  assert.ok(await pending.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  const label=await pending.innerText()
+  for (const token of ["وردية 2","09:11","13:00"]) assert.ok(label.includes(token),label)
+  assert.ok(!label.includes("s1"))
+  assert.ok((await card.locator("summary").innerText()).includes("حتى الآن"))
+  await pending.click()
+  assert.ok(await page.getByText("s1",{exact:true}).isVisible())
+  await page.setViewportSize({width:1320,height:830})
+  await card.locator("summary").click()
+  await page.getByText("ملخص التحصيل حسب اليوم والحوالات").click()
   const content=await card.innerText()
   for(const label of ["بانتظار اعتماد فارس","معتمدة بانتظار الترحيل","مرحّلة","مرفوضة","101","جيب","403"])assert.ok(content.includes(label),label)
   assert.equal(await card.locator("button").count(),0)
@@ -81,6 +96,7 @@ try {
    assert.ok((await link.boundingBox()).x>660)
    await page.getByText("إرسال طلب التسليم إلى فارس").click()
    await page.getByText("بانتظار تأكيد فارس").waitFor()
+   if (!await page.getByText("طباعة تقرير الوردية").isVisible()) await pending.click()
    assert.equal(await page.getByText("مراجعة الاستلام").count(),0)
    assert.equal(await page.getByText("إرسال طلب التسليم إلى فارس").count(),0)
    assert.equal(calls.filter(x=>x.endsWith("request_handover")).length,1)

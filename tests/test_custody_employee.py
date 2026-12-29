@@ -159,3 +159,22 @@ class CollectionSummary(unittest.TestCase):
         rows[0]["transfers"].append(transfer("r","posted",80))
         self.assertIsNone(calc(rows,tx,{"5"})[0]["collection"]["due"])
         self.assertEqual(rows[0]["collection"]["total"],100)
+
+
+class DailyShiftLabels(unittest.TestCase):
+    def test_employee_business_day_order_independent_of_display(self):
+        label = functions("sarawat_custody", ["_shift_labels"])._shift_labels
+        sessions = [Row(user=user, name=name, business_date=day, opened_at="2026-12-29 "+time)
+                    for user, name, day, time in [
+                        ("A", "third", "2026-12-28", "12:00"),
+                        ("A", "first", "2026-12-28", "02:00"),
+                        ("B", "other", "2026-12-28", "05:00"),
+                        ("A", "second", "2026-12-28", "06:30"),
+                        ("A", "today", "2026-12-29", "13:00")]]
+        for ordered in (sessions, sessions[::-1]):
+            rows = [dict(session=s.name, remaining=100) for s in ordered]
+            label(ordered, rows)
+            self.assertEqual({r["session"]: r["shift_no"] for r in rows},
+                             dict(first=1, second=2, third=3, other=1, today=1))
+            self.assertEqual([r["opened"] for r in rows], [s.opened_at for s in ordered])
+            self.assertTrue(all(r["remaining"] == 100 for r in rows))

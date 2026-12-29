@@ -113,6 +113,16 @@ def _row(s, source):
     return dict(row, state="pending")
 
 
+def _shift_labels(sessions, rows):
+    """Display only. Number by employee and business day before UI sorting."""
+    counts = {}
+    for session, row in sorted(zip(sessions, rows), key=lambda pair: (
+            str(pair[0].opened_at or ""), pair[0].name)):
+        key = (session.user or session.cashier, str(session.business_date))
+        counts[key] = counts.get(key, 0) + 1
+        row.update(shift_no=counts[key], opened=str(session.opened_at or ""))
+
+
 def _snapshot(scope=None):
     mapping = _mapping()
     sessions = frappe.get_all("Cashier Session", filters={**(scope or {}), "property": PROPERTY,
@@ -142,6 +152,7 @@ def _snapshot(scope=None):
             if (q.source_account != r["account"] or _money(q.amount) != _money(r["expected"])
                     or (q.voucher and q.voucher != r["voucher"])):
                 r.update(state="conflict", remaining=None)
+    _shift_labels(sessions, rows)
     return rows
 
 
