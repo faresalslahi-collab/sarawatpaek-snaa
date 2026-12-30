@@ -146,7 +146,7 @@ function OpenERPPointOfSale({ url, activity }: { url: string; activity: string }
 /** Gate for the app shell: redirects to /login (remembering where you were)
  *  whenever there's no session, so the URL always matches the auth state. */
 function RequireAuth() {
-  const { status, erpCounter, roles } = useAuth()
+  const { status, erpCounter, roles, can, signOut, user } = useAuth()
   const location = useLocation()
   if (status === "loading") return <Splash />
   if (status === "anon")
@@ -157,6 +157,15 @@ function RequireAuth() {
         state={{ from: location.pathname + location.search }}
       />
     )
+  if (window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" && roles.includes("Sarawat Outlet Cashier")) {
+    const activity = can?.["Own Outlet"]?.[0]
+    if (activity !== "grocery" && activity !== "shisha") return <div dir="rtl" className="p-6">راجع الإدارة لمطابقة صلاحية المنفذ والجهاز. <button onClick={signOut}>خروج</button></div>
+    if (location.pathname !== "/pos/" + activity) return <Navigate replace to={"/pos/" + activity} />
+    return <div dir="rtl">
+      <div className="mx-auto flex max-w-2xl justify-between px-5 pt-4 text-sm print:hidden"><strong>{user}</strong><button onClick={signOut}>تسجيل الخروج</button></div>
+      <CounterSale activity={activity} title={activity === "grocery" ? "البقالة" : "الشيش"} />
+    </div>
+  }
   if (limitedDesk(roles) && !receptionPath(location.pathname)) return <Navigate to="/" replace />
   if (erpCounter && (location.pathname === "/" || location.pathname === "/pos" || location.pathname.startsWith("/pos/"))) {
     if (location.pathname.startsWith("/pos/") && location.pathname !== "/pos/" + erpCounter) {

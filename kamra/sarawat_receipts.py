@@ -1,7 +1,7 @@
 """One public number per original payment, independent of accounting mirrors."""
 import frappe
 
-from kamra.authz import require_perm
+from kamra.sarawat_outlet import personal_or_permission
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 from kamra.sarawat_hall_serial import REGISTRY, _allocate, _lock
 
@@ -132,7 +132,7 @@ def recreation_number(doc):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_perm("Cashier Session", "view_tills")
+@personal_or_permission("view_tills")
 def order_slip(order: str, invoice: int = 0):
 	"""Read an existing paid order only. No free-form reference, user or guest data."""
 	from kamra.sarawat_room_alerts import is_monitor_owner

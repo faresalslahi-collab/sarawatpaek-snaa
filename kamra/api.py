@@ -16,6 +16,7 @@ from frappe.utils import add_days, cint, flt, formatdate, get_datetime, getdate,
 from kamra.authz import act_as, assert_property_access, require_it_admin, require_perm, require_roles
 from kamra.day_use import hhmm
 from kamra.install import AGENT_EMAIL
+from kamra.sarawat_outlet import personal_or_permission
 
 # The apps a property actually runs. The launcher and the sidebar read
 # this so a serviced-apartment operator never sees an empty restaurant.
@@ -77,6 +78,17 @@ def whoami():
 		"roles": frappe.get_roles(user),
 	}
 	if user != "Guest":
+		from kamra.sarawat_outlet import limited as outlet_only, assignment
+		if user == "Administrator":
+			from kamra.sarawat_outlet import ROLE
+			out["roles"] = [role for role in out["roles"] if role != ROLE]
+		if outlet_only():
+			out["can"] = {}
+			try:
+				out["can"]["Own Outlet"] = [assignment().activity]
+			except frappe.PermissionError:
+				frappe.clear_messages()
+			return out
 		out["can"] = my_permissions()
 		from kamra.sarawat_reception import limited, filter_can
 		if limited():
@@ -10081,7 +10093,7 @@ def release_room_block(name: str):
 
 
 @frappe.whitelist()
-@require_perm("Cashier Session", "use_pin")
+@personal_or_permission("use_pin")
 def cashier_pin_status(property: str):
 	"""Does this property demand a PIN on money actions, and does the
 	signed-in user have one set yet? Includes unlock / lockout state."""
@@ -10090,7 +10102,7 @@ def cashier_pin_status(property: str):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_perm("Cashier Session", "use_pin")
+@personal_or_permission("use_pin")
 def set_cashier_pin(pin: str, current_pin: str | None = None):
 	"""Set or change your own cashier PIN (4-8 digits). Changing an existing
 	PIN needs the current one — unless must_reset was set by an admin."""
@@ -10154,7 +10166,7 @@ def reset_cashier_pin(user: str):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_perm("Cashier Session", "use_pin")
+@personal_or_permission("use_pin")
 def verify_cashier_pin(property: str, pin: str):
 	"""PinPad unlock: validate PIN and open a 15-minute sliding window."""
 	from kamra.authz import unlock_cashier_session

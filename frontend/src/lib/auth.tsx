@@ -10,7 +10,7 @@ import {
 import { useNavigate } from "react-router-dom"
 
 import { officialSite } from "./officialWallets"
-import { isNetworkError, logout, whoami } from "./api"
+import { isNetworkError, logout, whoami, setCurrentProperty } from "./api"
 import { hasPerm, type Can } from "./can"
 import type { ERPDirectCounter } from "./sarawatRetail"
 
@@ -66,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setRoles([])
         setERPCounter(null)
       } else {
+        if (officialSite && w.roles.includes("Sarawat Outlet Cashier")) setCurrentProperty("فندق ومنتجع السروات بارك")
         setStatus("authed")
         setUser(w.full_name || w.user)
         setIsAdministrator(w.user === "Administrator")

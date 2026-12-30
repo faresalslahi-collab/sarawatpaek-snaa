@@ -189,6 +189,10 @@ def _require_outlet_session(property: str, outlet: str, session: str | None = No
 		if session and session != ctx.session:
 			frappe.throw("الوردية غير مطابقة.")
 		return till("admission", ctx.session).name
+	from kamra.sarawat_outlet import PROPERTY, limited, require_session, check
+	if limited():
+		check(property == PROPERTY)
+		return require_session(outlet, session)
 	from kamra.authz import assert_pos_access
 	assert_pos_access("POS Outlet", outlet, property)
 	filters = {"property": property, "outlet": outlet, "status": "Open",

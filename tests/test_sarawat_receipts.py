@@ -43,6 +43,7 @@ class Receipts(TestCase):
         self.f.db.sql = lambda query,params:sql(query.replace('%(prop)s',':prop'),params)
         self.f.whitelist = lambda **kwargs: lambda f:f
         self.f.session = N(user='clerk')
+        self.f.get_roles = lambda user: []
         self.f.flags = {}
         self.f.PermissionError = PermissionError
         self.f._dict = lambda p:N(**p)

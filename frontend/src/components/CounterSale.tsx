@@ -8,7 +8,7 @@ import { officialSite, walletNames } from "../lib/officialWallets"
 import { useWalletCheck, OutletLookup, ApprovedWallet } from "./WalletCheck"
 
 type Ticket = { ticket:string; hall:string; qr_image:string }
-type State = {setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
+type State = {personal?:boolean;ownShift?:string;setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
   items:{name:string;item_name:string;price:number;blocked?:string}[];providers:string[]
   rows:{name:string;own:boolean;status:string;collector:string;item_name:string;qty:number;amount:number;reference:string;provider:string;business_date:string}[] }
 type Result = {pending?:boolean;order?:string;tickets?:Ticket[];prepared?:boolean}
@@ -56,6 +56,21 @@ function Counter({title,activity}:{title:string;activity:string}){
     }catch(e){setError(String(e))}
     finally{await load();lock.current=false;setBusy(false)}
   }
+  async function shift(){
+    if(lock.current||!state?.personal)return
+    const session=state.ownShift
+    const counted=session?prompt("أدخل النقد المعدود فعليًا بالريال اليمني"):""
+    if(counted===null)return
+    if(session&&!/^[0-9]{1,12}$/.test(counted)){setError("أدخل النقد المعدود بالأرقام");return}
+    if(!confirm(session?"تأكيد إغلاق ورديتك بمبلغ "+counted+" ريال؟":"فتح وردية "+title+" برصيد افتتاحي صفر؟"))return
+    lock.current=true;setBusy(true);setError("");setResult(undefined)
+    try{
+      await ensureUnlocked()
+      await call("personal_shift",{activity,action:session?"close":"open",session:session||"",counted})
+      setItem("");setRef("");setQty(1)
+    }catch(e){setError(String(e))}
+    finally{await load();lock.current=false;setBusy(false)}
+  }
   const ready=state?.ready&&!!state.session&&!busy
   return <main dir="rtl" className="mx-auto max-w-2xl space-y-4 p-5 text-sm">
     <header className="flex items-center justify-between print:hidden"><h1 className="text-xl font-semibold">{title}</h1>
@@ -70,6 +85,7 @@ function Counter({title,activity}:{title:string;activity:string}){
     </section>}
     <section className="space-y-3 rounded-xl border bg-white p-4 print:hidden">
       <p>{state?.day} · {activity==="admission"?"صندوق الاستقبال":"صندوق المنفذ"} {state?.cashier} {state?.session}</p>
+      {state?.personal&&<button type="button" className={btn} disabled={busy} onClick={shift}>{state.ownShift?"عدّ النقد وإغلاق ورديتي":"فتح ورديتي"}</button>}
       {state?.setup && <div className="space-y-1 rounded-lg bg-stone-50 p-3 text-sm">
         <strong>جاهزية {title} · فحص المالك</strong>
         <p>أصناف متاحة {state.setup.menu} · مرتبطة بنظام ERPNext {state.setup.linked} · بسعر مطابق {state.setup.priced}</p>
@@ -111,7 +127,7 @@ function Counter({title,activity}:{title:string;activity:string}){
         <button className={btn} disabled={blocked||!ready||r.business_date!==state.day}
           onClick={()=>run("sell",{session:state.session,review:r.name,request_id:key.current})}>تحصيل الحوالة المعتمدة</button>}</ApprovedWallet>}
     </section>)}
-    {activity === "admission"
+    {state?.personal ? null : activity === "admission"
       ? <Link to="/" className="block underline print:hidden">العودة إلى الاستقبال</Link>
       : <Link to="/pos" className="block underline print:hidden">نقاط البيع</Link>}
   </main>
