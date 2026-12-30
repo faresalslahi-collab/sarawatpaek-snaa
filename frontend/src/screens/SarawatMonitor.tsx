@@ -135,12 +135,12 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
-          {["أولويات اليوم","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
+          {["أولويات اليوم","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام","تحصيل أمس","مقارنة الأسبوع","مقارنة الشهر","حالة واتساب","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
             <button key={q} disabled={busy || !!plan} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
         </div>
         {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>{setPlan(undefined);setMessage("")}} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
-          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="جرّب «افتح العهدة» أو «اعرض المقدمات» أو «لماذا التحصيل أعلى من الإيراد؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
+          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="اسأل مثلًا «ليش فرق أيمن؟» أو «كم حصلنا أمس؟» أو «هل عبدالواحد سلّم؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
           {info.configured && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={smart} disabled={busy} onChange={e=>setSmart(e.target.checked)}/>
             استخدام OpenAI لاختيار التقرير عند إرسال سؤالي. يُرسل نص السؤال فقط وقد تُحتسب تكلفة. تجنّب البيانات الشخصية والأسرار.
@@ -152,6 +152,14 @@ export default function SarawatMonitor({ property }: { property: string }) {
               <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
+            {answer && <nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
+              {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
+              {/سند|مطابق|فرق/.test(answer) && <Link to="/assistant?view=shifts">سندات الورديات</Link>}
+              {/مقدم|تسوية|تدقيق/.test(answer) && <Link to="/assistant?view=audit">فحص التسوية</Link>}
+              {/غرفة|فاتورة|مغادرة/.test(answer) && <Link to="/assistant?view=invoices">متابعة المغادرات</Link>}
+              {/خصم/.test(answer) && <Link to="/allowances">مراجعة الخصم</Link>}
+              {/الفترة|إيراد|تحصيل/.test(answer) && <Link to="/assistant?view=report">تفاصيل التقرير</Link>}
+            </nav>}
             {answer && answer.split("\n\n").map((part,i)=>{
               const [title,...body]=part.split("\n")
               const priority=title==="أولويات المراجعة"

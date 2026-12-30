@@ -75,7 +75,7 @@ class Advisor(unittest.TestCase):
     def test_due(self):
         self.assertIn("753",self.ask("غرفة ١٢٣"))
         self.assertNotIn("753",self.ask("غرفة ١٢٤"))
-        self.assertIn("للفترات",self.ask("كم حصلنا امس"))
+        self.assertIn("2026-01-01",self.ask("كم حصلنا امس"))
 
     def test_unavailable(self):
         self.period.side_effect=RuntimeError("private")
@@ -145,3 +145,25 @@ class Advisor(unittest.TestCase):
         self.assertTrue(ledger_alerts(dict(verified=False),{}))
         self.assertTrue(ledger_alerts(self.result["books"],{}))
         self.assertFalse(ledger_alerts(self.result["books"],self.result["payments"]))
+
+
+    def test_daily(self):
+        row = dict(cashier="AYMEN", session="a", day="2026-01-01", closed="12:00",
+                   state="review", variance=-1, opening=1, closing_expected=48001, counted=48000,
+                   received=0, voucher="", transfers=[],
+                   collection=dict(review=False, total=48000,cash=48000,due=None))
+        sys.modules["kamra.sarawat_custody"].overview = lambda p:dict(rows=[row,dict(row, cashier="ABDO",
+            day=self.day,state="pending",variance=0)])
+        answer = self.ask("أداء الاستقبال أمس")
+        self.assertIn("48,001",answer)
+        self.assertIn("ABDO · لا توجد وردية",answer)
+        self.assertNotIn("AYMEN",self.ask("اخطاء عبده اليوم"))
+        self.assertIn("بانتظار تسليم",self.ask("أداء عبده اليوم"))
+        self.assertIn("48,001",self.ask("ليش مطابقة أيمن غير مكتملة"))
+        self.sender.assert_not_called()
+
+    def test_dates(self):
+        from kamra.sarawat_followup import windows
+        self.assertEqual(windows("مقارنه الاسبوع",self.day),[("2025-12-27",self.day),("2025-12-20","2025-12-26")])
+        with self.assertRaises(ValueError):
+            windows("٣١/٢/٢٠٢٥",self.day)

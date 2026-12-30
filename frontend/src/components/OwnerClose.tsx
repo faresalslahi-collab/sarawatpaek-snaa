@@ -8,6 +8,16 @@ export type Proposal = {
 }
 type Receipt = { audit:string; business_date:string; next_business_date:string; amount_posted:number; already_ran?:boolean }
 
+const guidance:Record<string,string> = {
+  open_tills:"صناديق مفتوحة. راجع مطابقة الورديات وشروط ترحيلها.",
+  departures_due:"مغادرات معلّقة. تحقق من الإخلاء والفاتورة قبل أي إجراء.",
+  arrivals_pending:"وصول معلّق. راجع حالة الحجز.",
+  open_pos_bills:"فواتير نقاط بيع مفتوحة. طابقها مع المسؤول.",
+  "Balances on departed stays":"أرصدة بعد المغادرة. طابق المقدم والسند والفاتورة قبل طلب أي مبلغ.",
+  "Vacant rooms":"غرف شاغرة. راجع حالة الغرف مع الاستقبال.",
+  "Departures still in house":"مغادرات مستحقة ما زالت مسجلة داخل الفندق."
+}
+
 export default function OwnerClose({plan,property,dismiss,done}:{
   plan:Proposal;property:string;dismiss:()=>void;done:(text:string)=>void
 }) {
@@ -34,8 +44,8 @@ export default function OwnerClose({plan,property,dismiss,done}:{
     <h3 className="font-bold">معاينة إقفال {plan.day} وفتح {plan.tomorrow}</h3>
     <p>الغرف المشغولة {plan.occupied} · لم يُنفذ الإقفال بعد. قد يرحّل التدقيق رسوم الإقامة ويعالج عدم الحضور.</p>
     {tills.map(till=><p key={till.session} className="rounded border bg-white p-2">الصندوق {till.cashier} · الوردية <bdi>{till.session}</bdi> · يوم {till.date} · الافتتاحي {till.opening.toLocaleString("en-US")} ريال · الحركات {till.transactions} · النقد المحصّل {till.cash.toLocaleString("en-US")} ريال · المتوقع {till.expected.toLocaleString("en-US")} ريال</p>)}
-    {plan.alerts.map(a=><p key={a}>للمراجعة · {a}</p>)}
-    {plan.reasons.map(r=><p className="text-red-800" key={r}>مانع الإقفال · {r}</p>)}
+    {plan.alerts.map(a=><p key={a}>للمراجعة · {guidance[a] || a}</p>)}
+    {plan.reasons.map(r=><p className="text-red-800" key={r}>مانع الإقفال · {guidance[r] || r}</p>)}
     {plan.token && phrase && !plan.reasons.length && <>
       {tills.length>0 && <p>ستبقى الورديات المعروضة ({tills.length}) مفتوحة بأرصدتها ومتحصلاتها وتواريخها الأصلية دون جرد أو تأكيد استلام العهدة. يُوثّق الاستثناء باسمك.</p>}
       <label className="block">للتأكيد خلال ثلاث دقائق اكتب <strong className="block select-all break-words" dir="rtl">{phrase}</strong>

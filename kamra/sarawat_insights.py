@@ -86,15 +86,19 @@ def shift_priorities(rows, day):
             continue
         state = row["state"]
         who = f"{row['cashier']} · {row['day']}"
+        if row.get("shift_no"):
+            who += f" · وردية {row['shift_no']}"
         c = row["collection"]
         duplicate = any(t["phase"] != "rejected" and refs[t["reference"]] > 1 for t in row["transfers"])
         if duplicate or c["review"] or state in ("review", "conflict"):
             issue = "مرجع متكرر" if duplicate else "مطابقة غير مكتملة"
+            if row.get("variance"):
+                issue += f" · فرق {show(row['variance'])} ريال · افتتاحي {show(row['opening'])} · المتوقع {show(row['closing_expected'])} · المعدود {show(row['counted'])}"
             urgent.append(f"{who} · {issue}. راجع السندات دون إعادة التحصيل.")
         if c.get("approved") or c.get("pending"):
             urgent.append(f"{who} · بانتظار الاعتماد {show(c['pending'])} · بانتظار الترحيل {show(c['approved'])}. تحقق من المحفظة والقيد.")
         if state == "pending" and c["due"] is not None:
-            task = "طابق النقد فعليًا قبل تأكيد الاستلام" if row.get("requested") else "تابع طلب التسليم"
+            task = "طابق النقد فعليًا قبل تأكيد الاستلام" if row.get("requested") else ("بانتظار طلب الموظف" if row.get("needs_request") else "راجع استلام العهدة")
             urgent.append(f"{who} · {task} · {show(c['due'])} ريال.")
         if state == "open" and c["due"] is not None:
             later.append(f"{who} · عند انتهاء الوردية طابق النقد. المطلوب تقديريًا {show(c['due'])} ريال.")

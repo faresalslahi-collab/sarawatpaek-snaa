@@ -120,7 +120,9 @@ def _shift_labels(sessions, rows):
             str(pair[0].opened_at or ""), pair[0].name)):
         key = (session.user or session.cashier, str(session.business_date))
         counts[key] = counts.get(key, 0) + 1
-        row.update(shift_no=counts[key], opened=str(session.opened_at or ""))
+        row.update(shift_no=counts[key], opened=str(session.opened_at or ""),
+                   opening=getattr(session, "opening_float", None),
+                   closing_expected=getattr(session, "expected_cash", None))
 
 
 def _snapshot(scope=None):

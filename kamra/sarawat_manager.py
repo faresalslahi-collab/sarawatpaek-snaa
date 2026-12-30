@@ -202,6 +202,8 @@ def tick():
     if not day:
         return
     now = _now()
+    from kamra.sarawat_digest import schedule
+    _safe(schedule, now)
     today = now.date()
     hr = _safe(_staff, today.replace(day=1), today)
     devices = _safe(_devices)

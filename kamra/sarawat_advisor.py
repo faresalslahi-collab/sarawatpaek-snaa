@@ -1,5 +1,6 @@
 """One owner, read-only live reports. No model-generated figures, SQL or actions."""
 import re
+from kamra.sarawat_followup import attention, performance, staff, windows, selected_rows, exceptions, red_flags
 from decimal import Decimal
 
 import frappe
@@ -18,10 +19,10 @@ STATES = {"open": "مفتوحة والتسليم تقديري", "received": "ت�
 PHASES = {"posted": "مرحّلة", "pending": "بانتظار الاعتماد", "approved": "بانتظار الترحيل",
           "rejected": "مرفوضة", "review": "تحتاج مطابقة"}
 TOPICS = {
-    "money": "تحصيل|حصل|مقدم|دفعه|دفعات|ايراد|كم معنا|كم جبنا|مقبوض|دخل|مصروف|مصاريف|صرف|ربح|ارباح|خسار|مبيعات|جمعنا",
+    "money": "مقارنه|قارن|جبنا|دخلنا|حصلنا|تحصيل|حصل|مقدم|دفعه|دفعات|ايراد|كم معنا|كم جبنا|مقبوض|دخل|مصروف|مصاريف|صرف|ربح|ارباح|خسار|مبيعات|جمعنا",
     "audit": "خطر|مخاطر|ملاحظات|مخالفات|سرقه|خلل|عجز|ناقص|نصيحه|توصي|مشاكل|اخطاء|مشكله|تدقيق|دقق|اغلق|اقفل|موانع|راجع|مطابق|طابق|فرق|فروق|ترحيل|اقفال|اغلاق|معلق|تكرار|مكرر|تلاعب|erp",
-    "custody": "عهد|وردي|قبض|متسلم|صندوق|استلم|تسليم|ايمن|عبد ?الواحد|حوال|تحويل|جيب|كريمي|كاش|نقد|abdo|aymen|قيد",
-    "rooms": "غرف|سكن|اشغال|نزلاء|نزيل|خصم|خصومات|حجز|حجوز|اقام|متبقي|باقي|رصيد|ارصد|ديون|مديون",
+    "custody": "اداء|فارس|عبده|عبدو|سلم|عهد|وردي|قبض|متسلم|صندوق|استلم|تسليم|ايمن|عبد ?الواحد|حوال|تحويل|جيب|كريمي|كاش|نقد|abdo|aymen|قيد",
+    "rooms": "غادر|مغادر|عليه|غرف|سكن|اشغال|نزلاء|نزيل|خصم|خصومات|حجز|حجوز|اقام|متبقي|باقي|رصيد|ارصد|ديون|مديون",
     "hr": "حضور|غياب|دوام|بصم|حضر|تاخير|موظف|موارد|اجازات",
 }
 
@@ -74,14 +75,14 @@ def _finance(report):
             f"إيراد الأنشطة المثبت في كامرا {_number(report['activity']['revenue'])} · لا يُضاف إلى التحصيل"]
 
 
-def _ledger(day):
+def _ledger(day, last=None):
     rows = frappe.db.sql("""
         SELECT a.root_type, SUM(g.debit-g.credit)
         FROM `tabGL Entry` g JOIN `tabAccount` a ON a.name=g.account AND a.company=g.company
-        WHERE g.company=%s AND g.posting_date=%s AND g.is_cancelled=0
+        WHERE g.company=%s AND g.posting_date BETWEEN %s AND %s AND g.is_cancelled=0
           AND a.root_type IN ('Income','Expense') AND g.voucher_type!='Period Closing Voucher'
         GROUP BY a.root_type
-    """, (COMPANY, day))
+    """, (COMPANY, day, last or day))
     amounts = dict(rows)
     income, cost = -amounts.get("Income", 0), amounts.get("Expense", 0)
     return [f"دفتر ERPNext حتى الآن · إيراد {_number(income)} · مصروف {_number(cost)}",
@@ -107,17 +108,39 @@ def _audit(report):
     return lines
 
 
-def _shifts(rows, day, text):
+def _shifts(rows, day, text, bounds=None, prop=None):
     from collections import Counter
     refs = Counter(t["reference"] for row in rows for t in row["transfers"]
                    if t["phase"] != "rejected" and t["reference"])
     lines = []
-    selected = {code for code, pattern in (("AYMEN","ايمن|aymen"),("ABDO","عبد ?الواحد|abdo")) if re.search(pattern,text)}
-    for row in rows:
-        if row["day"] != day or (selected and row["cashier"] not in selected):
-            continue
+    chosen = selected_rows(rows, day, text, bounds)
+    if re.search("اداء|احصاء|تقييم|اخطاء|غلط|اغلاط", text):
+        names = staff(text) or {"ABDO", "AYMEN"}
+        if not bounds and "كل الايام" not in text:
+            chosen = [r for r in chosen if r["day"] == day]
+        chosen = [r for r in chosen if r["cashier"] in names]
+        lines.append("أداء الاستقبال المالي · الفروقات للمراجعة ولا تثبت مسؤولية الموظف.")
+        for name in sorted(names):
+            group = [r for r in chosen if r["cashier"] == name]
+            lines.append(f"{name} · {performance(group)}")
+        chosen = [r for r in chosen if attention(r) or r["state"] == "corrected"
+                  or any(t["phase"] == "rejected" for t in r["transfers"])]
+    inspected = 0
+    for row in chosen:
         c = row["collection"]
-        lines.append(f"{row['cashier']} · {STATES[row['state']]} · {row['session']}")
+        lines.append(f"{row['cashier']} · {row['day']} · وردية {row.get('shift_no','—')} · {STATES[row['state']]}")
+        if row.get("variance"):
+            lines.append(f"فرق العدّ {_number(row['variance'])} ريال · افتتاحي {_number(row.get('opening'))} · المتوقع مع الافتتاحي {_number(row.get('closing_expected'))} · المعدود {_number(row.get('counted'))}. راجع الرصيد الافتتاحي والعدّ.")
+        if prop and row.get("closed") and row["state"] in ("review","conflict") and inspected<5:
+            inspected += 1
+            try:
+                from kamra.sarawat_shift_reports import inbox
+                receipts = inbox(prop,row["session"])["receipts"]
+                for item in receipts:
+                    lines.append(f"{item['source']} · {_number(item['amount'])} · {item['voucher']} · {item['state']}")
+            except Exception:
+                lines.append("تعذرت قراءة السندات. افتح تقرير الوردية للمراجعة.")
+
         lines.append(f"التحصيل {_number(c['total'])} · نقد محصل {_number(c['cash'])} · استلمت {_number(row['received'])} · مطلوب تسليمه {_number(c['due'])}")
         if c.get("approved") or c.get("pending"):
             lines.append(f"خارج التحصيل · بانتظار الاعتماد {_number(c['pending'])} · بانتظار الترحيل {_number(c['approved'])}")
@@ -131,8 +154,8 @@ def _shifts(rows, day, text):
             if t["phase"] != "rejected" and refs[t["reference"]] > 1:
                 lines.append("مرجع متكرر بين الطلبات المعروضة بالمنظومة. تحقق من السندات دون إعادة القبض.")
             lines.append(f"{TENDERS.get(t['provider'],'أخرى')} · {t['room'] or t['source']} · {_number(t['amount'])} {t['currency']} · {PHASES[t['phase']]} · مرجع {t['reference'] or 'غير متاح'}")
-    return (["العهد · الحوالات المعلقة خارج التحصيل والتسليم نقدي فقط"] + lines
-            if lines else ["لم أجد وردية مطابقة في يوم العمل الحالي."])
+    return (["العهد حسب يوم العمل · الحوالات المعلقة خارج التحصيل والتسليم نقدي فقط"] + lines
+            if lines else ["لا توجد وردية مطابقة ضمن النطاق المحدد."])
 
 
 def _rooms(report, text):
@@ -179,8 +202,9 @@ def inquiry(property: str, message: str, smart: int = 0):
     if not isinstance(message, str) or not 1 <= len(message.strip()) <= 500 or "sk-" in message.lower():
         frappe.throw("اكتب سؤالًا دون أسرار.")
     text = _normalize(message)
-    if re.search(r"امس|البارح|اسبوع|شهر|السابق|الماضي|\d+[/-]\d+[/-]\d+", text):
-        return "الأسئلة تخص يوم العمل الحالي. استخدم تقرير من تاريخ إلى تاريخ للفترات الأخرى."
+    if "واتساب" in text or "واتس اب" in text:
+        from kamra.sarawat_digest import status
+        return status()
     topics = _topics(text)
     lines = []
     if smart == 1:
@@ -191,12 +215,42 @@ def inquiry(property: str, message: str, smart: int = 0):
         topics.update(extra)
         if not extra:
             lines.append("تعذر اختيار تقرير عبر OpenAI، استخدمت البحث المحلي.")
+    if re.search("اداء|احصاء|تقييم|اخطاء|غلط|اغلاط", text) and (staff(text) or re.search("موظف|استقبال|وردي", text)):
+        topics = {"custody"}
+    if not topics and re.search("امس|البارح|شهر|اسبوع",text):
+        topics.add("money")
     if not topics:
         return "اختر تقريرًا أو اسأل عن التحصيل أو التدقيق أو العهد أو الغرف أو الحضور. لم أنفذ أي إجراء."
     day = frappe.db.get_value("Property", property, "business_date")
     if not day:
         frappe.throw("تعذر تحديد يوم العمل")
     day = str(day)
+    try:
+        ranges = windows(text, day)
+    except ValueError:
+        return "تحقق من التاريخين. اختر فترة لا تتجاوز 366 يومًا وتنتهي في يوم العمل أو قبله."
+    if ranges:
+        parts = ["الفترة حسب يوم العمل · ريال يمني · قراءة فقط"]
+        try:
+            for first,last in ranges:
+                parts.append(f"الفترة {first} إلى {last}")
+                if topics & {"money","audit"} and not (staff(text) and "custody" in topics):
+                    report = period(property,first,last)
+                    if report["current"]!=day:
+                        return "تغيّر يوم العمل. أعد السؤال."
+                    parts.extend(_finance(report)+_ledger(first,last)+_audit(report))
+                if "custody" in topics:
+                    from kamra.sarawat_custody import overview
+                    parts.extend(_shifts(overview(property)["rows"],day,text,(first,last),property))
+                if topics & {"rooms","audit"}:
+                    parts.extend(red_flags(property,first,last))
+                if not topics & {"money","custody","audit"}:
+                    parts.append("للتفاصيل التاريخية افتح تقارير الفترة. أرصدة الغرف تعرض الحالة الحالية فقط.")
+        except frappe.PermissionError:
+            raise
+        except Exception:
+            return "تعذرت قراءة الفترة كاملة. راجع تقارير الفترة قبل الاعتماد."
+        return "\n".join(parts)
     brief = bool(re.search("اولويات|ماذا افعل|ماذا اراجع|ايش اعمل|بماذا تنصح|ايش المطلوب", text))
     explain = bool(re.search("فرق|فسر|ليش|لماذا|مقدم|دفعات", text) and "money" in topics)
     critical, followup, details = [], [], []
@@ -230,11 +284,11 @@ def inquiry(property: str, message: str, smart: int = 0):
         from kamra.sarawat_custody import overview
         def shifts():
             rows = overview(property)["rows"]
-            if not re.search("ايمن|aymen|عبد ?الواحد|abdo", text):
+            if not staff(text) and not re.search("اداء|اخطاء|غلط|تقييم",text):
                 urgent, later = shift_priorities(rows, day)
                 critical.extend(urgent)
                 followup.extend(later)
-            return [] if brief else _shifts(rows, day, text)
+            return [] if brief and not staff(text) else _shifts(rows, day, text, prop=property)
         section("العهد والحوالات", shifts)
     if "rooms" in topics or ("audit" in topics and not explain):
         def stays():
@@ -256,6 +310,11 @@ def inquiry(property: str, message: str, smart: int = 0):
                 return [line for line in result if not line.startswith("غرفة ")]
             return result
         section("الإقامات والإقفال", stays)
+    if ("audit" in topics or re.search("مقدم|مغادر|غادر|خصم|تكرار|مكرر",text)) and not staff(text):
+        def review():
+            critical.extend(exceptions(property,day))
+            critical.extend(red_flags(property,day,day))
+        section("مراجعة المغادرات والمقدمات والخصومات",review)
     if "hr" in topics:
         section("الحضور", lambda: _staff(panel(property)))
     if str(frappe.db.get_value("Property", property, "business_date")) != day:
