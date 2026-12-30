@@ -80,6 +80,7 @@ const RateCalendar = lazy(() => import("./screens/RateCalendar"))
 const RevenueReports = lazy(() => import("./screens/RevenueReports"))
 const OpsSLA = lazy(() => import("./screens/OpsSLA"))
 const Dashboard = lazy(() => import("./screens/Dashboard"))
+const RetailSales = lazy(() => import("./screens/RetailSales"))
 const OwnerCustody = lazy(() => import("./components/OwnerCustody"))
 const Owner = lazy(() => import("./screens/Owner"))
 const CRS = lazy(() => import("./screens/CRS"))
@@ -432,6 +433,7 @@ export default function App() {
           <Route path="all-properties" element={<AllProperties />} />
           <Route path="pos" element={<SalesCounterRoute />} />
           {window.location.hostname === "sarawatpark-official.nvi.frappe.cloud" && <>
+            <Route path="retail-sales" element={<OwnerAudit><RetailSales /></OwnerAudit>} />
             <Route path="majlis-tickets" element={<CounterSale activity="admission" title="تذاكر المجالس" />} />
             <Route path="pos/admission" element={<Navigate replace to="/majlis-tickets" />} />
             <Route path="pos/shisha" element={<CounterSale activity="shisha" title="الشيش" />} />

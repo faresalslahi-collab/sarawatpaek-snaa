@@ -139,6 +139,7 @@ export const APPS: AppDef[] = [
       { to: "/", label: "Today", icon: Home },
       { to: "/assistant", label: officialSite ? "المدير المالي" : "Kamra Agent", icon: Sparkles, featured: !officialSite,
         keywords: ["AI", "Assistant", "Copilot", "Ask"] },
+      ...(officialSite ? [{ to: "/retail-sales", label: "نقاط البيع", icon: Store, keywords: ["البقالة", "الشيش", "مبيعات الموظفين"] }] : []),
       ...(officialSite ? [{ to: "/cashier/custody", label: "تسليم العهدة", icon: Banknote }] : []),
       { to: "/in-house", label: "In House", icon: BedDouble,
         keywords: ["Arrivals", "Departures", "In-house guests", "Who is in", "Due out"] },
@@ -524,6 +525,7 @@ export const appPerm = (id: string) => `app_${id.replace(/-/g, "_")}`
 /** Is this menu item for this user? Its permission, else its role list. */
 export function itemVisible(item: AppNavItem, roles: string[], can: Can = null): boolean {
   if (limitedDesk(roles) && (!item.to || !receptionPath(item.to))) return false
+  if (item.to === "/retail-sales") return officialSite && can?.["Sarawat Monitor"]?.includes("open") === true
   if (item.to === "/cashier/custody")
     return officialSite && (limitedDesk(roles) ? roles.includes("Front Desk") : can?.["Sarawat Monitor"]?.includes("open") === true)
   if (officialSite && (item.to === "/end-of-day" || item.to === "/night-audit" || item.to === "/assistant" || item.to === "/agents"))
