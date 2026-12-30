@@ -1,0 +1,13 @@
+{
+ "doctype":"DocType","name":"Sarawat Retail Policy","module":"Kamra","engine":"InnoDB",
+ "autoname":"field:activity","creation":"2026-12-31 02:00:00","modified":"2026-12-31 02:00:00",
+ "field_order":["activity","credit","partial","new_customer","discount_cap","return_cap"],
+ "fields":[
+  {"fieldname":"activity","fieldtype":"Data","label":"Outlet","reqd":1,"unique":1},
+  {"fieldname":"credit","fieldtype":"Check","label":"Credit sales","default":"1"},
+  {"fieldname":"partial","fieldtype":"Check","label":"Partial payments"},
+  {"fieldname":"new_customer","fieldtype":"Check","label":"Create customers"},
+  {"fieldname":"discount_cap","fieldtype":"Int","label":"Maximum discount percent"},
+  {"fieldname":"return_cap","fieldtype":"Int","label":"Maximum cash refund per shift"}
+ ],"track_changes":1,"permissions":[{"role":"System Manager","read":1}],"links":[],"actions":[],"states":[],"sort_field":"modified","sort_order":"DESC"
+}

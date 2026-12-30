@@ -57,14 +57,17 @@ def sales(day: str = ""):
             INNER JOIN `tabPOS Order` o ON o.name=c.pos_order AND o.property=c.property
             LEFT JOIN `tabUser` u ON u.name=c.posted_by
             WHERE c.property=%s AND c.business_date=%s AND o.outlet=%s
-              AND c.kind IN ('Payment','Refund') AND o.paid=1 AND o.status!='Cancelled'
+              AND c.kind IN ('Payment','Refund') AND (o.paid=1 OR (o.notes='Retail:Credit' AND o.status='Delivered')) AND o.status!='Cancelled'
               AND c.docstatus<2 AND o.docstatus<2
             ORDER BY c.posted_at DESC, c.name DESC
         """, (PROPERTY, selected, outlet), as_dict=True)
         # Invoiced separately. Never add these to a till or count a future room payment twice.
         charges = frappe.db.sql("""
             SELECT o.name AS pos_order, o.owner AS posted_by, u.full_name AS employee,
-                o.creation AS posted_at, o.order_total AS amount, 'Payment' AS kind,
+                o.creation AS posted_at, o.order_total - CASE WHEN o.notes='Retail:Credit'
+                    THEN COALESCE((SELECT SUM(t.amount) FROM `tabCashier Transaction` t
+                        WHERE t.pos_order=o.name AND t.property=o.property AND t.kind='Payment'
+                        AND t.docstatus<2),0) ELSE 0 END AS amount, 'Payment' AS kind,
                 CASE WHEN o.posted_to_folio=1 THEN 'على الغرفة'
                      WHEN o.notes='Retail:Advance' THEN 'رصيد دائن' ELSE 'آجل' END AS mode
             FROM `tabPOS Order` o LEFT JOIN `tabUser` u ON u.name=o.owner

@@ -68,3 +68,11 @@ class RetailReport(unittest.TestCase):
         self.assertEqual(r['net'],4600)
         a=next(x for x in r['outlets'][0]['employees'] if x['employee']=="First")
         self.assertEqual((a['cash'],a['credit'],a['advance'],a['room']),(700,500,500,500))
+
+    def test_partial_counted_once(self):
+        self.db.execute("INSERT INTO `tabPOS Order` VALUES ('E','P','P-البقالة',0,'Delivered',0,'one','',500,0,'Retail:Credit','2026-12-30',0)")
+        self.db.execute("INSERT INTO `tabCashier Transaction` VALUES (88,'one','E','Payment','Cash',200,'','P','2026-12-30',0)")
+        report=self.sales()
+        self.assertEqual(report['net'],3600)
+        a=next(x for x in report['outlets'][0]['employees'] if x['employee']=="First")
+        self.assertEqual((a['cash'],a['credit'],a['count']),(900,300,2))

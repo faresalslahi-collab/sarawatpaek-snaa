@@ -1,3 +1,4 @@
+import { RetailTools, Lock, type Tools } from "./RetailTools"
 import { matchesProduct, scanProduct } from "../lib/productSearch"
 import { SaleInvoice } from "./SarawatInvoice"
 import { SlipButton } from "./SarawatPaymentSlip"
@@ -9,8 +10,8 @@ import { officialSite, walletNames } from "../lib/officialWallets"
 import { useWalletCheck, OutletLookup, ApprovedWallet } from "./WalletCheck"
 
 type Ticket = { ticket:string; hall:string; qr_image:string }
-type State = {totals?:{bills:number;net:number;expected:number;cash:number};personal?:boolean;ownShift?:string;setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
-  items:{name:string;item_name:string;price:number;item_code?:string;barcodes?:string[];image?:string;available_qty?:number;blocked?:string}[];providers:string[]
+type State = {tools?:Tools;totals?:{bills:number;net:number;expected:number;cash:number};personal?:boolean;ownShift?:string;setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
+  items:{name:string;item_name:string;price:number;item_code?:string;barcodes?:string[];unit?:string;image?:string;available_qty?:number;blocked?:string}[];providers:string[]
   rows:{summary?:string;name:string;own:boolean;status:string;collector:string;item_name:string;qty:number;amount:number;reference:string;provider:string;business_date:string}[] }
 type Result = {message?:string;pending?:boolean;order?:string;tickets?:Ticket[];prepared?:boolean}
 async function call<T>(method:string,args:object) {
@@ -33,6 +34,10 @@ function Counter({title,activity}:{title:string;activity:string}){
   const [item,setItem]=useState("")
   const retail=activity==="grocery"||activity==="shisha"
   const [query,setQuery]=useState("")
+  const [table,setTable]=useState(false)
+  const [discount,setDiscount]=useState(0)
+  const [partial,setPartial]=useState(0)
+  const [stockOnly,setStockOnly]=useState(false)
   const [cart,setCart]=useState<Map<string,number>>(new Map())
   const [category,setCategory]=useState("")
   const [target,setTarget]=useState("")
@@ -44,11 +49,12 @@ function Counter({title,activity}:{title:string;activity:string}){
   type Product=State["items"][number]
   const categoryOf=(p:Product)=>productGroup(p.item_name,activity)
   const groups=Array.from(new Set(products.map(categoryOf)))
-  const visible=retail ? products.filter(i=>matchesProduct(i,query)&&(!category||categoryOf(i)===category)) : products
+  const visible=retail ? products.filter(i=>(!stockOnly||Number(i.available_qty)>0)&&matchesProduct(i,query)&&(!category||categoryOf(i)===category)) : products
   const lines=products.filter(p=>cart.has(p.name)).map(p=>({...p,qty:cart.get(p.name)!}))
   const short=lines.some(p=>activity==="grocery"&&Number(p.available_qty||0)<p.qty)
   function change(p:Product,delta:number){
     if(provider==="Advance"&&receipt){setReceipt("")}
+    setDiscount(0);setPartial(0)
     setCart(old=>{
       const next=new Map(old), n=(old.get(p.name)||0)+delta
       if(n<=0) next.delete(p.name)
@@ -74,7 +80,12 @@ function Counter({title,activity}:{title:string;activity:string}){
   const wallet=!account&&provider!=="Cash"
   const check=useWalletCheck(wallet,ref)
   const selected=state?.items.find(i=>i.name===item)
-  const total=retail?lines.reduce((sum,p)=>sum+Number(p.price)*p.qty,0):Number(selected?.price||0)*qty
+  const gross=retail?lines.reduce((sum,p)=>sum+Number(p.price)*p.qty,0):Number(selected?.price||0)*qty
+  const total=gross-discount
+  function restore(next:Map<string,number>){
+    setCart(next);setReceipt("");setTarget("");setStay("");setRef("");setProvider("Cash");setDiscount(0);setPartial(0);setQuery("");setResult(undefined)
+    setHint(Array.from(next.keys()).some(k=>!products.some(p=>p.name===k))?"صنف لم يعد متاحًا. راجع السلة قبل البيع.":"")
+  }
   async function load(){
     try{setState(await call<State>("state",{activity}))}
     catch(e){setState(undefined);setError(String(e))}
@@ -82,12 +93,12 @@ function Counter({title,activity}:{title:string;activity:string}){
   useEffect(()=>{void load()},[activity])
   async function run(method:string,args:object){
     if(lock.current)return
-    if(method==="sell"&&!confirm(account&&!("review" in args)?("تأكيد "+({Room:"التحميل على الغرفة",Credit:"البيع الآجل للعميل",Advance:"استخدام رصيد العميل"}[provider])+" "+target+" بمبلغ "+price(total)+" دون تحصيل جديد؟"):wallet&&!('review' in args)?"إرسال طلب اعتماد الحوالة؟":"تأكيد التحصيل مرة واحدة؟"))return
+    if(method==="sell"&&!confirm(partial&&!("review" in args)?"قبض "+price(partial)+" نقدًا والباقي "+price(total-partial)+" على "+target+"؟":account&&!("review" in args)?("تأكيد "+({Room:"التحميل على الغرفة",Credit:"البيع الآجل للعميل",Advance:"استخدام رصيد العميل"}[provider])+" "+target+" بمبلغ "+price(total)+" دون تحصيل جديد؟"):wallet&&!('review' in args)?"إرسال طلب اعتماد الحوالة؟":"تأكيد التحصيل مرة واحدة؟"))return
     lock.current=true;setBusy(true);setError("")
     try{
       if(method==="sell")await ensureUnlocked()
       const data=await call<Result>(method,method==="prepare_admission"?{}:{activity,...args})
-      if(method==="sell"&&!("review" in args)){setCart(new Map());setHint("");setTarget("");setStay("");setReceipt("");setProvider("Cash");setQuery("")}
+      if(method==="sell"&&!("review" in args)){setDiscount(0);setPartial(0);setCart(new Map());setHint("");setTarget("");setStay("");setReceipt("");setProvider("Cash");setQuery("")}
       setResult(data);setItem("");setQty(1);setRef("");key.current=crypto.randomUUID()
     }catch(e){setError(String(e))}
     finally{await load();lock.current=false;setBusy(false)}
@@ -107,10 +118,14 @@ function Counter({title,activity}:{title:string;activity:string}){
     }catch(e){setError(String(e))}
     finally{await load();lock.current=false;setBusy(false)}
   }
-  const ready=state?.ready&&!!state.session&&!busy
+  if(state?.tools?.locked)return <Lock activity={activity} refresh={()=>void load()}/>
+  const policy=state?.tools?.policy
+  const ready=state?.ready&&!!state.session&&!busy&&(!retail||navigator.onLine)
+  const invalid=discount<0||partial<0||!Number.isInteger(discount)||!Number.isInteger(partial)||discount*100>gross*(policy?.discount_cap||0)||partial>=total||(provider==="Credit"&&!policy?.credit)
   return <main dir="rtl" className={retail?"mx-auto max-w-screen-2xl space-y-2 p-2 sm:p-4 text-sm":"mx-auto max-w-2xl space-y-4 p-5 text-sm"}>
     <header className="flex items-center justify-between print:hidden"><h1 className="text-xl font-semibold">{title}</h1>
       <button disabled={busy} className="underline" onClick={()=>{setError("");void load()}}>تحديث</button></header>
+    {state?.tools&&<RetailTools tools={state.tools} cashier={state.cashier||activity} activity={activity} session={state.session} cart={cart} restore={restore} refresh={()=>void load()} busy={busy}/>}
     {error&&<div className="rounded-lg bg-red-50 p-3 text-red-900" role="alert">{error}</div>}
     {result&&<section className="rounded-xl border bg-white p-4">
       <strong>{result.message?result.message:result.prepared?"تم تجهيز المجلس والتذاكر":result.pending?"بانتظار الاعتماد المالي":result.order?"تم التحصيل":"حُفظ القرار"} {result.order}</strong>
@@ -145,27 +160,34 @@ function Counter({title,activity}:{title:string;activity:string}){
               className="min-w-0 grow rounded-lg border border-emerald-800 p-3" disabled={busy} value={query}
               onChange={e=>{setQuery(e.target.value);setCategory("");setHint("")}}
               onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(!e.repeat)scan()}}}/>
+            <button className="rounded-lg border p-2" onClick={()=>setTable(!table)}>{table?"بطاقات":"جدول"}</button>
+            {activity==="grocery"&&<button aria-pressed={stockOnly} className="rounded-lg border p-2" onClick={()=>setStockOnly(!stockOnly)}>{stockOnly?"كل الكميات":"المتوفر فقط"}</button>}
             <span>{visible.length} / {products.length}</span>
           </div>
           {groups.length>0&&<div className="flex gap-1 overflow-x-auto pb-1">{["",...groups].map(g=>
             <button key={g} className={"shrink-0 rounded-full border px-3 py-1.5 "+(category===g?"bg-emerald-900 text-white":"")} onClick={()=>setCategory(g)}>{g||"الكل"}</button>)}</div>}
           <div role="status" className="text-xs text-emerald-950">{hint||(!visible.length?"لا توجد أصناف مطابقة":"اختر الصنف أو امسح كوده لإضافته. المسح المتكرر يزيد الكمية.")}</div>
-          <div className="grid max-h-[42vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:max-h-[calc(100dvh-21rem)] xl:grid-cols-4">
+          {table?<div className="max-h-[47dvh] overflow-auto">
+            <table className="w-full text-right text-xs"><thead className="sticky top-0 bg-emerald-50"><tr>{["الصنف","الكود","السعر","المتاح","الوحدة"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead>
+            <tbody>{visible.map(p=><tr className="border-b hover:bg-emerald-50" key={p.name}>
+              <td><button className="w-full p-2 text-start font-semibold text-emerald-900" disabled={busy} onClick={()=>change(p,1)}>＋ {p.item_name}</button></td>
+              <td>{p.item_code}</td><td>{price(p.price)}</td><td><Stock qty={p.available_qty}/></td><td>{p.unit}</td>
+            </tr>)}</tbody></table></div>:<div className="grid max-h-[42vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:max-h-[calc(100dvh-24rem)] xl:grid-cols-4">
             {visible.map(p=><div key={p.name} className="flex flex-col"><button key={p.name} disabled={busy} onClick={()=>change(p,1)}
               className={"grow rounded-xl border p-2 text-start hover:border-emerald-800 "+(cart.has(p.name)?"border-emerald-700 bg-emerald-50":"bg-stone-50")}>
               <ProductImage name={p.item_name} image={p.image} activity={activity}/>
               <strong className="block">{p.item_name}</strong>
               <span className="block break-words text-xs text-slate-600">الكود <bdi>{p.item_code}</bdi></span>
               <span className="font-bold text-emerald-900">{price(p.price)}</span>
-              {activity==="grocery"&&<span className="block text-xs text-stone-600">المتاح {p.available_qty??0}</span>}
+              {activity==="grocery"&&<Stock qty={p.available_qty}/>}
             </button>
             {(state.admin||state.setup)&&p.item_code&&<a className="text-center text-xs underline" href={"/desk/item/"+encodeURIComponent(p.item_code)} target="_blank" rel="noopener noreferrer">تعديل صورة الصنف</a>}</div>)}
-          </div>
+          </div>}
         </section>
-        <aside className="flex min-w-0 flex-col rounded-xl bg-stone-50 p-2 lg:sticky lg:top-3 lg:self-start lg:max-h-[calc(100dvh-15rem)]">
+        <aside className="flex min-w-0 flex-col rounded-xl bg-stone-50 p-2 lg:sticky lg:top-3 lg:self-start lg:max-h-[calc(100dvh-20rem)]">
           <div className="min-h-0 space-y-2 overflow-y-auto pb-2">
           <div className="flex justify-between"><strong>سلة البيع · {lines.reduce((a,p)=>a+p.qty,0)}</strong>
-            {!!cart.size&&<button disabled={busy} onClick={()=>{setCart(new Map());setReceipt("");setHint("")}}>تفريغ السلة</button>}</div>
+            {!!cart.size&&<button disabled={busy} onClick={()=>{restore(new Map())}}>تفريغ السلة</button>}</div>
           <div className="max-h-[18vh] space-y-2 overflow-y-auto">
             {!lines.length&&<p className="py-4 text-center text-stone-600">السلة فارغة</p>}
             {lines.map(p=><div key={p.name} className="rounded-lg bg-white p-2">
@@ -179,7 +201,9 @@ function Counter({title,activity}:{title:string;activity:string}){
 
           <div className="grid grid-cols-2 gap-1">{Object.entries({Cash:"نقدًا",...walletNames,Room:"على الغرفة",Credit:"آجل للعميل",Advance:"رصيد دائن"}).map(([k,v])=>
             <button key={k} disabled={busy} aria-pressed={provider===k} className={"rounded-lg border p-2 "+(provider===k?"bg-emerald-900 text-white":"bg-white")}
-              onClick={()=>{if(provider===k)return;setProvider(k);setTarget("");setStay("");setReceipt("");setRef("")}}>{v}</button>)}</div>
+              onClick={()=>{if(provider===k)return;setPartial(0);setDiscount(0);setProvider(k);setTarget("");setStay("");setReceipt("");setRef("")}}>{v}</button>)}</div>
+          {provider==="Cash"&&!!policy?.discount_cap&&<label>خصم بالريال · الحد {policy.discount_cap}%<input className={field} type="number" min="0" max={Math.floor(gross*policy.discount_cap/100)} value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}/></label>}
+          {provider==="Credit"&&!!policy?.partial&&<label>المقبوض نقدًا الآن · الباقي آجل {price(total-partial)}<input className={field} type="number" min="0" max={total-1} value={partial||""} onChange={e=>setPartial(Number(e.target.value))}/></label>}
           {wallet&&<><input className={field} placeholder="رقم الحوالة" value={ref} onChange={e=>setRef(e.target.value)}/>{check.feedback}</>}
           {account&&(state.personal?<Picker key={provider} kind={provider} activity={activity} total={total}
             choose={(t,s,r)=>{setTarget(t);setStay(s);setReceipt(r)}}/>:<p>اختيار النزيل والعميل من حساب موظف المنفذ فقط.</p>)}
@@ -187,9 +211,9 @@ function Counter({title,activity}:{title:string;activity:string}){
           <div className="sticky bottom-0 z-10 shrink-0 space-y-1 border-t bg-white p-2">
           {short&&<p className="text-xs text-amber-900">الكمية غير كافية في المخزن</p>}
           <div className="flex items-center justify-between gap-1"><strong>الإجمالي · {price(total)}</strong>
-          <button className={btn} disabled={!ready||short||!total||(provider==="Room"&&!stay)||cart.size!==lines.length||check.blocked||(wallet&&!state.providers.includes(provider))||(account&&!target.trim())||(provider==="Advance"&&!receipt.trim())}
-            onClick={()=>run("sell",{session:state.session,lines_json:JSON.stringify(lines.map(p=>({menu_item:p.name,qty:p.qty,rate:p.price}))),expected:String(total),provider,reference:ref.trim(),target:target.trim(),receipt:receipt.trim(),stay,request_id:key.current})}>
-            {wallet?"إرسال للاعتماد":account?"تأكيد بدون تحصيل":"تحصيل نقدي"}</button>
+          <button className={btn} disabled={!ready||invalid||short||!total||(provider==="Room"&&!stay)||cart.size!==lines.length||check.blocked||(wallet&&!state.providers.includes(provider))||(account&&!target.trim())||(provider==="Advance"&&!receipt.trim())}
+            onClick={()=>run("sell",{session:state.session,lines_json:JSON.stringify(lines.map(p=>({menu_item:p.name,qty:p.qty,rate:p.price}))),expected:String(total),provider,reference:ref.trim(),target:target.trim(),receipt:receipt.trim(),stay,partial,discount,request_id:key.current})}>
+            {wallet?"إرسال للاعتماد":partial?"تأكيد الدفع الجزئي":account?"تأكيد بدون تحصيل":"تحصيل نقدي"}</button>
           </div></div>
         </aside>
       </div>:<>
@@ -295,4 +319,9 @@ function Picker({kind,activity,total,choose}:{kind:string;activity:string;total:
           onClick={()=>{setReference(x.name);choose(selected.name,"",x.name)}}>{x.name} · {price(x.amount)}</button>)}</>}
     </div>:customers.map(c=><button key={c.name} className={row+"bg-white"} onClick={()=>{select(c);choose(c.name,"","")}}>{c.title} · {c.name} {c.ending&&" · …"+c.ending}</button>)}
   </div>
+}
+
+function Stock({qty}:{qty?:number}){
+  if(qty===undefined)return <span>خدمة</span>
+  return <span className={"mx-1 inline-block rounded-lg px-2 py-1 text-xs font-bold "+(qty<=0?"bg-rose-100 text-rose-900":qty<=5?"bg-amber-100 text-amber-950":"bg-emerald-100 text-emerald-900")}>المتاح {qty}</span>
 }

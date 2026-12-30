@@ -1,3 +1,4 @@
+import { Controls } from "../components/RetailTools"
 import { useEffect, useState } from "react"
 import { frappeFetch } from "../lib/api"
 
@@ -48,6 +49,7 @@ export default function RetailSales(){
             <strong className="text-lg text-emerald-900">{money(o.net)}</strong>
           </div>
           <p className="mt-1 text-gray-600">المكلّف بالمنفذ {o.assigned||"غير محدد"} · عدد فواتير البيع {o.count}</p>
+          <Controls activity={o.title==="البقالة"?"grocery":"shisha"}/>
           {!o.employees.length&&<p className="mt-4 rounded-lg bg-gray-50 p-3">لا توجد مبيعات أو مرتجعات مسجلة في هذا اليوم.</p>}
           {o.employees.map((e,i)=><div key={i} className="mt-4 space-y-2 border-t pt-3">
             <div className="flex justify-between font-bold"><span>{e.employee}</span><span>الصافي {money(e.net)}</span></div>
