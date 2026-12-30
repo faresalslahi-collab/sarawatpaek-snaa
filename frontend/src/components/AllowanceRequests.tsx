@@ -16,6 +16,7 @@ import { useT, t as translate } from "../lib/i18n"
 import { Button } from "./ui/button"
 
 interface Req {
+  cash_review?: { receipt: string; room: string; blocker?: string; proof?: string; voucher?: string }
   name: string
   serial: string | null
   kind?: "Allowance" | "Write Off" | "Closed Folio Correction" | null
@@ -68,6 +69,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
   const [approvers, setApprovers] = useState<Approver[] | null>(null)
   const [sup, setSup] = useState("")
   const [pin, setPin] = useState("")
+  const [signed, setSigned] = useState({ id: "", pin: "", confirmed: false })
 
   const load = useCallback(() => {
     call<{ requests: Req[]; can_decide: boolean }>("kamra.api.allowance_requests", {
@@ -84,6 +86,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
   },[showStay,status,load])
 
   async function decide(req: string, params: Record<string, unknown>, ownPin: boolean) {
+    setSigned({ id: "", pin: "", confirmed: false })
     setBusy(true)
     setError(null)
     try {
@@ -128,7 +131,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
               )}
               {r.kind === "Closed Folio Correction" && <span className="mx-1 rounded bg-blue-100 px-1 text-xs">تصحيح فاتورة مغلقة</span>}
               {r.reason}
-              {officialSite && canDecide && r.status === "Pending" && r.kind === "Allowance" && !r.reason?.includes("عكس قبض غير مستلم") && (
+              {officialSite && r.folio_status !== "Closed" && canDecide && r.status === "Pending" && r.kind === "Allowance" && !r.reason?.includes("عكس قبض غير مستلم") && (
                 <span dir="rtl" className="mt-1 block text-xs text-amber-900">
                   موافقة المالك على خصم الإقامة تثبت رسم الليلة المستحقة إن لم يُسجّل، وتسوّي المقدم المطابق دون تحصيل جديد. لا تغلق الوردية.
                 </span>
@@ -163,7 +166,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                       })
                     : t("Posted without approval"))
                 : t("Rejected by {who}: {why}", { who: r.decided_by ?? "", why: r.decision_note ?? "" })}
-              {r.kind === "Closed Folio Correction" && r.status === "Approved" && r.decision_note && <span> · {r.decision_note}</span>}
+              {(r.kind === "Closed Folio Correction" || r.decision_note?.startsWith("تصحيح قبض")) && r.status === "Approved" && r.decision_note && <span> · {r.decision_note}</span>}
               {r.serial && (
                 <>
                   {" · "}
@@ -178,7 +181,27 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
           )}
           {r.status === "Pending" && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {canDecide ? (
+              {canDecide && r.cash_review ? (
+                <section className="w-full rounded-lg border border-amber-300 bg-white p-3" dir="rtl">
+                  <strong>تصحيح قبض غير مستلم · غرفة {r.cash_review.room} · سند {r.cash_review.receipt}</strong>
+                  {r.cash_review.proof && !r.cash_review.blocker ? <>
+                    <p>سند ERPNext {r.cash_review.voucher} · ينقص النقد المتوقع في الوردية والإيراد بمقدار {money(r.amount)} لكل منهما. يبقى المقدم والفاتورة الأصلية محفوظين، دون صرف أو تحصيل.</p>
+                    <label className="my-2 block">
+                      <input type="checkbox" disabled={busy} checked={signed.id === r.name && signed.confirmed}
+                        onChange={e => setSigned({id:r.name,pin:"",confirmed:e.target.checked})} />
+                      {" "}تأكدت أن نقد السند {r.cash_review.receipt} لم يُستلم وأوافق على عكسه مع الخصم مرة واحدة
+                    </label>
+                    {signed.id === r.name && signed.confirmed && <div className="flex flex-wrap gap-2">
+                      <input className={inputCls+" w-32"} type="password" inputMode="numeric" autoComplete="off" placeholder="رمز المالك" aria-label="رمز المالك"
+                        disabled={busy} value={signed.pin} onChange={e=>setSigned({...signed,pin:e.target.value.replace(/\D/g,"").slice(0,8)})}/>
+                      <Button disabled={busy || !signed.pin} onClick={()=>void decide(r.name,{approve:1,pin:signed.pin,receipt_confirmation:r.cash_review?.proof},false)}>
+                        اعتماد العكس والخصم · {r.cash_review.room}
+                      </Button>
+                    </div>}
+                  </> : <p className="text-rose-800">{r.cash_review.blocker || "تعذرت مطابقة السند. لا تكرر الدفع."}</p>}
+                  <Button variant="ghost" disabled={busy} onClick={()=>setRejecting(r.name)}>{t("Reject")}</Button>
+                </section>
+              ) : canDecide ? (
                 <>
                   <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off"
                     value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
@@ -216,7 +239,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                   )}
                 </>
               )}
-              {r.kind !== "Write Off" && r.kind !== "Closed Folio Correction" && r.folio_status === "Closed" && (
+              {!r.cash_review && r.kind !== "Write Off" && r.kind !== "Closed Folio Correction" && r.folio_status === "Closed" && (
                 <span className="text-xs text-rose-700">{t("This bill is settled now. Reject it and pass the allowance on an open bill.")}</span>
               )}
             </div>

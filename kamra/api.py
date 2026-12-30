@@ -3937,7 +3937,8 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 def decide_allowance(allowance_request: str, approve: int = 1,
                      note: str = "", pin: str | None = None,
                      supervisor: str | None = None,
-                     supervisor_pin: str | None = None):
+                     supervisor_pin: str | None = None,
+                     receipt_confirmation: str | None = None):
 	"""Approve or reject a pending allowance. The approver is the signed-in
 	manager, or, on the spot at the desk, a manager who picks their name
 	and types their own PIN (supervisor + supervisor_pin). Approving posts
@@ -3988,7 +3989,14 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	if self_approval:
 		note = "اعتماد المالك لطلب خصمه برمز PIN" + (" / " + note if note else "")
 	early_room = None
-	if cint(approve) and req.get("kind") == "Closed Folio Correction":
+	if receipt_confirmation:
+		if not self_approval or not isinstance(receipt_confirmation, str):
+			frappe.throw("التصحيح يتطلب اعتماد المالك الشخصي.", frappe.PermissionError)
+		from kamra_erpnext_integration.closed_room_cash import post as correct_receipt
+		note = correct_receipt(req, receipt_confirmation)
+		req.serial = _allowance_serial(req.property)
+		req.status = "Approved"
+	elif cint(approve) and req.get("kind") == "Closed Folio Correction":
 		from kamra_erpnext_integration.closed_folio_correction import post
 		journal = post(req, approver)
 		note = (note + " / " if note else "") + "ERPNext: " + journal
@@ -4094,6 +4102,12 @@ def allowance_requests(property: str, status: str = "Pending",
 		         bill_to_name=f.get("bill_to_name"),
 		         decided_by_name=u.get("full_name"),
 		         decided_by_title=u.get("kamra_job_title"))
+	from kamra.sarawat_stay_allowance import signed_owner
+	if status == "Pending" and signed_owner(property, frappe.session.user) and _may_approve_allowance(property):
+		from kamra_erpnext_integration.closed_room_cash import CASES, preview
+		for row in rows:
+			if row.folio_status == "Closed" and row.folio in CASES:
+				row.cash_review = preview(frappe.get_doc("Allowance Request", row.name))
 	from kamra.credit import _is_agent
 	return {"requests": rows,
 	        "can_decide": not _is_agent() and _may_approve_allowance(property)}

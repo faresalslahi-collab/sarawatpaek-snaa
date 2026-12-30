@@ -107,3 +107,43 @@ class OwnerPin(unittest.TestCase):
         self.decide('R',pin='1234')
         self.writer.assert_called_once()
         self.assertEqual(self.req.decision_note,'')
+
+
+class ClosedCash(unittest.TestCase):
+    setUp = OwnerPin.setUp
+    denied = OwnerPin.denied
+    def test_correction_requires_request_and_pin(self):
+        self.bill.status = 'Closed'
+        bridge = Mock(return_value='تصحيح قبض / J1')
+        self.decide.__globals__['_allowance_serial'] = lambda prop: 'one'
+        with patch.dict(sys.modules, {'kamra_erpnext_integration.closed_room_cash':NS(post=bridge)}):
+            self.denied(receipt_confirmation='proof')
+            self.denied(pin='1234')
+            self.denied(pin='1234', supervisor='owner', receipt_confirmation='proof')
+            bridge.assert_not_called()
+            self.decide('R',pin='1234',receipt_confirmation='proof')
+            self.assertEqual(self.req.status,'Approved')
+            with self.assertRaises(PermissionError):
+                self.decide('R',pin='1234',receipt_confirmation='proof')
+            bridge.assert_called_once_with(self.req,'proof')
+            self.writer.assert_not_called()
+
+    def test_pending_guard(self):
+        self.other="pending"
+        from kamra.sarawat_stay_allowance import guard_pending_cash
+        self.bill.is_new=lambda:False
+        self.bill.name='F'
+        self.bill.get_doc_before_save=lambda:Record(status='Open',payments=[])
+        self.bill.payments=[Record(name='cash',mode='Cash',amount=100)]
+        with self.assertRaises(PermissionError):
+            guard_pending_cash(self.bill)
+        self.other=None
+        guard_pending_cash(self.bill)
+        self.other="pending"
+        self.bill.payments=[]
+        guard_pending_cash(self.bill)
+        self.bill.status='Closed'
+        with self.assertRaises(PermissionError):
+            guard_pending_cash(self.bill)
+        self.f.local.site='other'
+        guard_pending_cash(self.bill)

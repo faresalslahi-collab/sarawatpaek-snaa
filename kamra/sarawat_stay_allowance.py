@@ -159,3 +159,22 @@ def verify_early_approval(req, context):
 	invoice.reload()
 	_ensure(invoice.outstanding_amount is not None and not _money(invoice.outstanding_amount))
 	frappe.db.set_value("Kamra Posting Record", marker.name, "status", "Posted")
+
+
+def guard_pending_cash(doc):
+	"""Serialize new guest cash or closure with the signed discount decision."""
+	if not scoped(doc.property) or doc.folio_type != "Guest" or not doc.reservation or doc.is_new():
+		return
+	old = doc.get_doc_before_save()
+	if not old or old.status != "Open":
+		return
+	existing = {p.name for p in old.payments}
+	if doc.status != "Closed" and not any(
+		p.name not in existing and p.mode == "Cash" and _money(p.amount) > 0
+		for p in doc.payments
+	):
+		return
+	frappe.db.get_value("Folio", doc.name, "name", for_update=True)
+	if frappe.db.get_value("Allowance Request", dict(property=PROPERTY, folio=doc.name,
+			status="Pending", kind="Allowance"), "name", for_update=True):
+		frappe.throw("يوجد خصم معلّق. اطلب من المالك حسمه قبل تسجيل النقد أو المغادرة. لا تسجّل مبلغًا لم تستلمه.")

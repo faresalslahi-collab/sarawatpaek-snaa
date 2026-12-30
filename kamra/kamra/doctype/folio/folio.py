@@ -22,6 +22,8 @@ class Folio(Document):
 	def validate(self):
 		self.guard_client_edit()
 		self.guard_closed()
+		from kamra.sarawat_stay_allowance import guard_pending_cash
+		guard_pending_cash(self)
 		from kamra.sarawat_late_invoice import guard
 		guard(self)
 		self.stamp_payment_currency()

@@ -87,7 +87,11 @@ def _stays(params):
 		for row in rows:
 			if row.stay == pair["stay"]:
 				row.received = _money(row.received) - pair["amount"]
-				row.refund = _money(row.refund) - pair["amount"]
+				if pair.get("room_pair"):
+					row.rental = _money(row.rental) - pair["amount"]
+					row.allowance = _money(row.allowance) + pair["amount"]
+				else:
+					row.refund = _money(row.refund) - pair["amount"]
 	for stay, amount in _room_allowances(params):
 		for row in rows:
 			if row.stay == stay:
@@ -162,7 +166,7 @@ def _books(params, events=None):
 	missing = dict.fromkeys(accounts, 0)
 	unknown = 0
 	for pair in _corrections(day, params["last"]):
-		values["majlis"] -= pair["amount"]
+		values["rooms" if pair.get("room_pair") else "majlis"] -= pair["amount"]
 	sources = {}
 	for line in lines:
 		if line.code not in ROOM_CODES and line.code not in MAJLIS_CODES:
