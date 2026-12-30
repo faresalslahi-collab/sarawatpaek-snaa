@@ -167,3 +167,15 @@ class Advisor(unittest.TestCase):
         self.assertEqual(windows("مقارنه الاسبوع",self.day),[("2025-12-27",self.day),("2025-12-20","2025-12-26")])
         with self.assertRaises(ValueError):
             windows("٣١/٢/٢٠٢٥",self.day)
+
+    def test_independent_comparison(self):
+        summary = Mock(side_effect=[self.result["activity"], ValueError()])
+        self.db.sql.side_effect = [[("Income",-900),("Expense",100)],[("Income",-600)]]
+        daily = sys.modules["kamra.sarawat_daily"]
+        daily._books = Mock(return_value={})
+        daily.ROOM_CODES = ["DBL"]
+        with patch.dict(sys.modules,{"kamra.sarawat_activity":Obj(activity=summary)}):
+            result = self.ask("مقارنة الأسبوع")
+        self.assertIn("صافي الدفتر 200", result)
+        self.assertIn("تعذرت قراءة أنشطة", result)
+        self.assertEqual(result.count("تحصيل الأنشطة"), 1)

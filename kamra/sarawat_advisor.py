@@ -75,7 +75,7 @@ def _finance(report):
             f"إيراد الأنشطة المثبت في كامرا {_number(report['activity']['revenue'])} · لا يُضاف إلى التحصيل"]
 
 
-def _ledger(day, last=None):
+def _ledger_values(day, last=None):
     rows = frappe.db.sql("""
         SELECT a.root_type, SUM(g.debit-g.credit)
         FROM `tabGL Entry` g JOIN `tabAccount` a ON a.name=g.account AND a.company=g.company
@@ -85,8 +85,54 @@ def _ledger(day, last=None):
     """, (COMPANY, day, last or day))
     amounts = dict(rows)
     income, cost = -amounts.get("Income", 0), amounts.get("Expense", 0)
+    return income, cost
+
+
+def _ledger(day, last=None):
+    income, cost = _ledger_values(day, last)
     return [f"دفتر ERPNext حتى الآن · إيراد {_number(income)} · مصروف {_number(cost)}",
             f"صافي الدفتر المؤقت {_number(income-cost)} · يتأثر بالقيود غير المرحلة والتدقيق الليلي"]
+
+
+def _comparison(prop, ranges):
+    """Compare posted GL and PMS activity independently of voucher matching."""
+    from kamra.sarawat_daily import _books, ROOM_CODES
+    from kamra.sarawat_activity import activity
+    from datetime import date
+    result = ["مقارنة الفترات · ريال يمني · قراءة فقط · المطابقة التفصيلية في تقرير التدقيق"]
+    values = []
+    for first, last in ranges:
+        result.append(f"من {first} إلى {last}")
+        item = {}
+        try:
+            income, expense = _ledger_values(first, last)
+            item.update({"إيراد الدفتر":income, "المصروف":expense, "صافي الدفتر":income-expense})
+        except frappe.PermissionError:
+            raise
+        except Exception:
+            result.append("تعذرت قراءة دفتر الأستاذ لهذه الفترة.")
+        try:
+            params = dict(prop=prop, company=COMPANY, day=date.fromisoformat(first),
+                          last=date.fromisoformat(last), rooms=tuple(sorted(ROOM_CODES)))
+            events = []
+            books = _books(params, events)
+            data = activity(params, books, events)
+            item["تحصيل الأنشطة"] = Decimal(str(data["receipts"]["total"]["total"]))
+            item["إيراد الأنشطة"] = Decimal(str(data["revenue"]))
+        except frappe.PermissionError:
+            raise
+        except Exception:
+            result.append("تعذرت قراءة أنشطة كامرا لهذه الفترة.")
+        values.append(item)
+        if item:
+            result.append(" · ".join(f"{k} {_number(v)}" for k,v in item.items()))
+    if len(values) == 2:
+        current, previous = values
+        diff = [f"{k} {_number(v-previous[k])}" for k,v in current.items() if k in previous]
+        if diff:
+            result.append("التغيّر عن الفترة السابقة · " + " · ".join(diff))
+    result.append("التحصيل مستقل عن الإيراد. الفترة الجارية تشمل ما سُجل حتى الآن.")
+    return "\n".join(result)
 
 
 def _audit(report):
@@ -229,6 +275,11 @@ def inquiry(property: str, message: str, smart: int = 0):
         ranges = windows(text, day)
     except ValueError:
         return "تحقق من التاريخين. اختر فترة لا تتجاوز 366 يومًا وتنتهي في يوم العمل أو قبله."
+    if len(ranges) == 2 and topics == {"money"}:
+        result = _comparison(property, ranges)
+        if str(frappe.db.get_value("Property", property, "business_date")) != day:
+            return "تغيّر يوم العمل. أعد السؤال."
+        return result
     if ranges:
         parts = ["الفترة حسب يوم العمل · ريال يمني · قراءة فقط"]
         try:
@@ -249,6 +300,8 @@ def inquiry(property: str, message: str, smart: int = 0):
         except frappe.PermissionError:
             raise
         except Exception:
+            if topics == {"money"}:
+                return _comparison(property, ranges) + "\nتعذرت مطابقة السندات التفصيلية."
             return "تعذرت قراءة الفترة كاملة. راجع تقارير الفترة قبل الاعتماد."
         return "\n".join(parts)
     brief = bool(re.search("اولويات|ماذا افعل|ماذا اراجع|ايش اعمل|بماذا تنصح|ايش المطلوب", text))
