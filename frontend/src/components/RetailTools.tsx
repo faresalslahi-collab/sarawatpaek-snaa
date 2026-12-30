@@ -1,3 +1,4 @@
+import {PauseCircle, Files, ReceiptText, Undo2, History, UserPlus, Printer, LockKeyhole} from "lucide-react"
 import { useState,useEffect } from "react"
 import { frappeFetch } from "../lib/api"
 import { SaleInvoice } from "./SarawatInvoice"
@@ -45,7 +46,7 @@ export function Lock({activity,refresh}:{activity:string;refresh:()=>void}){
 }
 type Draft={id:string;time:string;lines:[string,number][]}
 type Props={activity:string;tools:Tools;session?:string;cart:Map<string,number>;restore:(v:Map<string,number>)=>void;refresh:()=>void;busy:boolean;cashier:string}
-export function RetailTools({activity,tools,session,cart,restore,refresh,busy,cashier}:Props){
+export function RetailTools({empty,activity,tools,session,cart,restore,refresh,busy,cashier}:Props&{empty:boolean}){
   const storage="kamra-drafts-"+activity+"-"+cashier
   const [drafts,update]=useState<Draft[]>(()=>{try{return JSON.parse(localStorage.getItem(storage)||"[]")}catch{return []}})
   const [page,open]=useState(""),[data,load]=useState<History>(),[err,error]=useState(""),[query,search]=useState("")
@@ -76,14 +77,14 @@ export function RetailTools({activity,tools,session,cart,restore,refresh,busy,ca
     }catch(e){error(String(e))}finally{code("");wait(false)}
   }
   return <>
-  <div className="flex flex-wrap items-center gap-1 text-xs">
+  <div className={empty?"market-tools":"market-tools compact"}>
     <span className={online?"text-emerald-800":"text-red-800"}>{online?"● متصل":"غير متصل"} · {tools.store||"خدمات"} {tools.opened&&" · "+Math.floor(minutes/60)+" س "+minutes%60+" د"}</span>
     <button className="rounded-lg bg-amber-100 px-3 py-2" disabled={!cart.size||busy||drafts.length>=20} onClick={()=>{
       if(save([{id:crypto.randomUUID(),time:new Date().toLocaleString("ar"),lines:Array.from(cart)},...drafts]))restore(new Map())
-    }}>تعليق السلة</button>
-    {["المسودات","سجل الفواتير","المرتجعات","سجل الورديات","عميل جديد","الطابعة"].map(p=>
-      <button key={p} disabled={busy||waiting} className="rounded-lg border px-2 py-2" onClick={()=>show(p)}>{p}{p==="المسودات"?" ("+drafts.length+")":""}</button>)}
-    <button disabled={busy||waiting} className={action} onClick={()=>tools.pin?send("lock"):error("اضبط رمز الصندوق أولًا أو استخدم تسجيل الخروج")}>قفل الشاشة</button>
+    }} title="تعليق السلة" aria-label="تعليق السلة"><PauseCircle/><span>تعليق السلة</span></button>
+    {["المسودات","سجل الفواتير","المرتجعات","سجل الورديات","عميل جديد","الطابعة"].map((p,i)=>
+      <button title={p} aria-label={p+(i===0?" ("+drafts.length+")":"")} key={p} disabled={busy||waiting} className="rounded-lg border px-2 py-2" onClick={()=>show(p)}>{[<Files/>,<ReceiptText/>,<Undo2/>,<History/>,<UserPlus/>,<Printer/>][i]}<span>{p}{p==="المسودات"?" ("+drafts.length+")":""}</span></button>)}
+    <button disabled={busy||waiting} className={action} onClick={()=>tools.pin?send("lock"):error("اضبط رمز الصندوق أولًا أو استخدم تسجيل الخروج")} title="قفل الشاشة" aria-label="قفل الشاشة"><LockKeyhole/><span>قفل الشاشة</span></button>
     {!page&&err&&<span role="alert">{err}</span>}
   </div>
   {page&&<div dir="rtl" role="dialog" aria-label={page} className="fixed inset-0 z-40 grid place-items-center bg-black/40 p-3 print:hidden">

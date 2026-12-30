@@ -1,3 +1,6 @@
+import {ShoppingBag, LogOut, RefreshCw, List, LayoutGrid, ScanBarcode, ImageIcon, ShoppingCart} from "lucide-react"
+import {RetailPhoto} from "./RetailPhoto"
+import "./retail.css"
 import { RetailTools, Lock, type Tools } from "./RetailTools"
 import { matchesProduct, scanProduct } from "../lib/productSearch"
 import { SaleInvoice } from "./SarawatInvoice"
@@ -22,11 +25,12 @@ async function call<T>(method:string,args:object) {
 const btn="rounded-lg bg-emerald-900 text-white px-4 py-2 disabled:opacity-40 disabled:cursor-not-allowed"
 const field="block mt-1 w-full rounded-lg border p-2 bg-white"
 const price=(n:number)=>Number(n).toLocaleString("en-US")+" ريال"
-export function CounterSale({title,activity}:{title:string;activity:string}) {
+type CounterProps={title:string;activity:string;staff?:string;logout?:()=>void}
+export function CounterSale({title,activity,staff,logout}:CounterProps) {
   if(!officialSite) return <OutletLookup title={title}/>
-  return <Counter key={activity} title={title} activity={activity}/>
+  return <Counter staff={staff} logout={logout} key={activity} title={title} activity={activity}/>
 }
-function Counter({title,activity}:{title:string;activity:string}){
+function Counter({title,activity,staff,logout}:CounterProps){
   const {ensureUnlocked}=useCashierAuth()
   const [state,setState]=useState<State>()
   const [error,setError]=useState("")
@@ -53,6 +57,7 @@ function Counter({title,activity}:{title:string;activity:string}){
   const lines=products.filter(p=>cart.has(p.name)).map(p=>({...p,qty:cart.get(p.name)!}))
   const short=lines.some(p=>activity==="grocery"&&Number(p.available_qty||0)<p.qty)
   function change(p:Product,delta:number){
+    if(delta<0&&cart.size===1&&cart.get(p.name)===-delta){restore(new Map());return}
     if(provider==="Advance"&&receipt){setReceipt("")}
     setDiscount(0);setPartial(0)
     setCart(old=>{
@@ -122,10 +127,16 @@ function Counter({title,activity}:{title:string;activity:string}){
   const policy=state?.tools?.policy
   const ready=state?.ready&&!!state.session&&!busy&&(!retail||navigator.onLine)
   const invalid=discount<0||partial<0||!Number.isInteger(discount)||!Number.isInteger(partial)||discount*100>gross*(policy?.discount_cap||0)||partial>=total||(provider==="Credit"&&!policy?.credit)
-  return <main dir="rtl" className={retail?"mx-auto max-w-screen-2xl space-y-2 p-2 sm:p-4 text-sm":"mx-auto max-w-2xl space-y-4 p-5 text-sm"}>
-    <header className="flex items-center justify-between print:hidden"><h1 className="text-xl font-semibold">{title}</h1>
-      <button disabled={busy} className="underline" onClick={()=>{setError("");void load()}}>تحديث</button></header>
-    {state?.tools&&<RetailTools tools={state.tools} cashier={state.cashier||activity} activity={activity} session={state.session} cart={cart} restore={restore} refresh={()=>void load()} busy={busy}/>}
+  return <main dir="rtl" className={retail?"market text-sm":"mx-auto max-w-2xl space-y-4 p-5 text-sm"}>
+    {retail?<header className="market-head print:hidden">
+      <ShoppingBag className="market-logo" size={36}/><strong>{title}</strong>
+      <span>{state?.day} · {state?.cashier}</span>
+      {state?.personal&&<button className="market-shift" disabled={busy} onClick={shift}>{state.ownShift?"عدّ النقد وإغلاق ورديتي":"فتح ورديتي"}</button>}
+      <button aria-label="تحديث" title="تحديث" disabled={busy} onClick={()=>{setError("");void load()}}><RefreshCw size={17}/></button>
+      <b className="ms-auto">{staff}</b>
+      {logout&&<button title="تسجيل الخروج" aria-label="تسجيل الخروج" onClick={logout}><LogOut size={18}/></button>}
+    </header>:<header className="flex items-center justify-between print:hidden"><h1 className="text-xl font-semibold">{title}</h1>
+      <button disabled={busy} className="underline" onClick={()=>{setError("");void load()}}>تحديث</button></header>}
     {error&&<div className="rounded-lg bg-red-50 p-3 text-red-900" role="alert">{error}</div>}
     {result&&<section className="rounded-xl border bg-white p-4">
       <strong>{result.message?result.message:result.prepared?"تم تجهيز المجلس والتذاكر":result.pending?"بانتظار الاعتماد المالي":result.order?"تم التحصيل":"حُفظ القرار"} {result.order}</strong>
@@ -135,11 +146,9 @@ function Counter({title,activity}:{title:string;activity:string}){
       {result.tickets?.length?<button className={btn+" print:hidden"} onClick={()=>window.print()}>طباعة التذاكر</button>:null}
     </section>}
     <section className="space-y-3 rounded-xl border bg-white p-4 print:hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2"><p>{state?.day} · {activity==="admission"?"صندوق الاستقبال":"صندوق المنفذ"} {state?.cashier} {state?.session}</p>
+      {!retail&&<div className="flex flex-wrap items-center justify-between gap-2"><p>{state?.day} · {activity==="admission"?"صندوق الاستقبال":"صندوق المنفذ"} {state?.cashier} {state?.session}</p>
       {state?.personal&&<button type="button" className={btn} disabled={busy} onClick={shift}>{state.ownShift?"عدّ النقد وإغلاق ورديتي":"فتح ورديتي"}</button>}
-      {state?.personal&&<details><summary className="cursor-pointer font-bold text-emerald-900">ملخص ورديتي</summary>
-        {state.totals?<p>فواتير محصلة {state.totals.bills} · صافي التحصيل {price(state.totals.net)} · صافي النقد {price(state.totals.cash)} · العهدة المتوقعة {price(state.totals.expected)}</p>:<p>لا توجد وردية مفتوحة.</p>}</details>}
-      </div>
+      </div>}
       {state?.setup && <div className="space-y-1 rounded-lg bg-stone-50 p-3 text-sm">
         <strong>جاهزية {title} · فحص المالك</strong>
         <p>أصناف متاحة {state.setup.menu} · مرتبطة بنظام ERPNext {state.setup.linked} · بسعر مطابق {state.setup.priced}</p>
@@ -147,49 +156,51 @@ function Counter({title,activity}:{title:string;activity:string}){
         {!state.setup.priced && <p>راجع قائمة الأصناف وأسعار البيع بالريال اليمني وربطها بالمنفذ. تحقق من رصيد المخزون قبل البيع.</p>}
         <p>يبيع المحصّل من حسابه ووردية المنفذ المخصصة له.</p>
       </div>}
-      {state?.notice&&<div className="rounded-lg bg-amber-50 p-1.5">{state.notice}</div>}
+      {state?.notice&&(!retail||!state.notice.includes("يمكنك تجربة السلة دون بيع"))&&<div className="rounded-lg bg-amber-50 p-1.5">{state.notice}</div>}
       {state?.admin&&activity==="admission"&&!state.items.length&&<button className={btn} disabled={busy}
         onClick={()=>run("prepare_admission",{})}>تجهيز وحدة 705 وتذكرتي المجلسين</button>}
       {state?.admin&&<p>معاينة إدارية فقط. التحصيل من حساب الموظف وورديته.</p>}
       {activity==="admission"&&<p>للإيجار الكامل استخدم حجز الاستقبال. التذاكر لدخول الأفراد في يوم العمل فقط.</p>}
-      {retail&&state?<div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_23rem]">
-        <section className="min-w-0 space-y-2">
+      {retail&&state?<div className="market-layout">
+        <section className="market-products min-w-0">
           <div className="flex items-center gap-2">
-            <input ref={input} autoFocus id="product-search" type="search" dir="auto" autoComplete="off"
+            <ScanBarcode className="text-blue-700" size={21}/><input ref={input} autoFocus id="product-search" type="search" dir="auto" autoComplete="off"
               aria-label="بحث بالاسم أو الكود أو الباركود" placeholder="بحث بالاسم أو الكود أو امسح الباركود ثم Enter"
               className="min-w-0 grow rounded-lg border border-emerald-800 p-3" disabled={busy} value={query}
               onChange={e=>{setQuery(e.target.value);setCategory("");setHint("")}}
               onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(!e.repeat)scan()}}}/>
-            <button className="rounded-lg border p-2" onClick={()=>setTable(!table)}>{table?"بطاقات":"جدول"}</button>
+            <button className="rounded-lg border p-2" onClick={()=>setTable(!table)} title={table?"بطاقات":"جدول"} aria-label={table?"بطاقات":"جدول"}>{table?<LayoutGrid size={18}/>:<List size={18}/>}</button>
             {activity==="grocery"&&<button aria-pressed={stockOnly} className="rounded-lg border p-2" onClick={()=>setStockOnly(!stockOnly)}>{stockOnly?"كل الكميات":"المتوفر فقط"}</button>}
             <span>{visible.length} / {products.length}</span>
           </div>
           {groups.length>0&&<div className="flex gap-1 overflow-x-auto pb-1">{["",...groups].map(g=>
-            <button key={g} className={"shrink-0 rounded-full border px-3 py-1.5 "+(category===g?"bg-emerald-900 text-white":"")} onClick={()=>setCategory(g)}>{g||"الكل"}</button>)}</div>}
-          <div role="status" className="text-xs text-emerald-950">{hint||(!visible.length?"لا توجد أصناف مطابقة":"اختر الصنف أو امسح كوده لإضافته. المسح المتكرر يزيد الكمية.")}</div>
-          {table?<div className="max-h-[47dvh] overflow-auto">
+            <button key={g} aria-pressed={category===g} className={"shrink-0 rounded-full border px-3 py-1.5 "+(category===g?"bg-emerald-900 text-white":"")} onClick={()=>setCategory(g)}>{g||"جميع المنتجات"}</button>)}</div>}
+          {(hint||!visible.length)&&<div role="status" className="text-xs text-blue-900">{hint||"لا توجد أصناف مطابقة"}</div>}
+          {table?<div className="market-table overflow-auto">
             <table className="w-full text-right text-xs"><thead className="sticky top-0 bg-emerald-50"><tr>{["الصنف","الكود","السعر","المتاح","الوحدة"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead>
             <tbody>{visible.map(p=><tr className="border-b hover:bg-emerald-50" key={p.name}>
               <td><button className="w-full p-2 text-start font-semibold text-emerald-900" disabled={busy} onClick={()=>change(p,1)}>＋ {p.item_name}</button></td>
               <td>{p.item_code}</td><td>{price(p.price)}</td><td><Stock qty={p.available_qty}/></td><td>{p.unit}</td>
-            </tr>)}</tbody></table></div>:<div className="grid max-h-[42vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:max-h-[calc(100dvh-24rem)] xl:grid-cols-4">
-            {visible.map(p=><div key={p.name} className="flex flex-col"><button key={p.name} disabled={busy} onClick={()=>change(p,1)}
-              className={"grow rounded-xl border p-2 text-start hover:border-emerald-800 "+(cart.has(p.name)?"border-emerald-700 bg-emerald-50":"bg-stone-50")}>
-              <ProductImage name={p.item_name} image={p.image} activity={activity}/>
-              <strong className="block">{p.item_name}</strong>
-              <span className="block break-words text-xs text-slate-600">الكود <bdi>{p.item_code}</bdi></span>
-              <span className="font-bold text-emerald-900">{price(p.price)}</span>
+            </tr>)}</tbody></table></div>:<div className="market-grid">
+            {visible.map(p=><div key={p.name} className="market-card"><button disabled={busy} aria-pressed={cart.has(p.name)} onClick={()=>change(p,1)}>
+              <div className="market-picture"><ProductImage name={p.item_name} image={p.image}/></div>
+              <strong title={p.item_name}>{p.item_name}</strong>
+              <small title={p.item_code}>الكود <bdi>{p.item_code}</bdi></small>
+              <b>{price(p.price)}</b>
               {activity==="grocery"&&<Stock qty={p.available_qty}/>}
             </button>
-            {(state.admin||state.setup)&&p.item_code&&<a className="text-center text-xs underline" href={"/desk/item/"+encodeURIComponent(p.item_code)} target="_blank" rel="noopener noreferrer">تعديل صورة الصنف</a>}</div>)}
+            {state.setup&&p.item_code&&<RetailPhoto activity={activity} product={p} done={()=>{setHint("تم حفظ صورة "+p.item_name);void load()}}/>}</div>)}
           </div>}
         </section>
-        <aside className="flex min-w-0 flex-col rounded-xl bg-stone-50 p-2 lg:sticky lg:top-3 lg:self-start lg:max-h-[calc(100dvh-20rem)]">
-          <div className="min-h-0 space-y-2 overflow-y-auto pb-2">
-          <div className="flex justify-between"><strong>سلة البيع · {lines.reduce((a,p)=>a+p.qty,0)}</strong>
+        <aside className="market-cart">
+          <div className="min-h-0 space-y-2 overflow-y-auto pb-2 grow">
+          <div className="flex justify-between"><strong className="flex items-center gap-2"><ShoppingCart size={18}/>سلة البيع · {lines.reduce((a,p)=>a+p.qty,0)}</strong>
             {!!cart.size&&<button disabled={busy} onClick={()=>{restore(new Map())}}>تفريغ السلة</button>}</div>
-          <div className="max-h-[18vh] space-y-2 overflow-y-auto">
-            {!lines.length&&<p className="py-4 text-center text-stone-600">السلة فارغة</p>}
+      {state?.personal&&<details><summary className="cursor-pointer font-bold text-emerald-900">ملخص ورديتي</summary>
+        {state.totals?<p>فواتير محصلة {state.totals.bills} · صافي التحصيل {price(state.totals.net)} · صافي النقد {price(state.totals.cash)} · العهدة المتوقعة {price(state.totals.expected)}</p>:<p>لا توجد وردية مفتوحة.</p>}</details>}
+    {state?.tools&&<RetailTools empty={!cart.size} tools={state.tools} cashier={state.cashier||activity} activity={activity} session={state.session} cart={cart} restore={restore} refresh={()=>void load()} busy={busy}/>}
+          <div className="max-h-[28vh] space-y-2 overflow-y-auto">
+            {!lines.length&&<p className="py-4 text-center text-stone-600">السلة فارغة · اختر صنفًا أو امسح الباركود</p>}
             {lines.map(p=><div key={p.name} className="rounded-lg bg-white p-2">
               <div className="flex justify-between gap-2"><span>{p.item_name}</span><strong>{price(p.qty*p.price)}</strong></div>
               <div className="mt-1 flex items-center gap-3">
@@ -199,14 +210,14 @@ function Counter({title,activity}:{title:string;activity:string}){
               </div></div>)}
           </div>
 
-          <div className="grid grid-cols-2 gap-1">{Object.entries({Cash:"نقدًا",...walletNames,Room:"على الغرفة",Credit:"آجل للعميل",Advance:"رصيد دائن"}).map(([k,v])=>
+          {!!cart.size&&<><div className="grid grid-cols-2 gap-1">{Object.entries({Cash:"نقدًا",...walletNames,Room:"على الغرفة",Credit:"آجل للعميل",Advance:"رصيد دائن"}).map(([k,v])=>
             <button key={k} disabled={busy} aria-pressed={provider===k} className={"rounded-lg border p-2 "+(provider===k?"bg-emerald-900 text-white":"bg-white")}
               onClick={()=>{if(provider===k)return;setPartial(0);setDiscount(0);setProvider(k);setTarget("");setStay("");setReceipt("");setRef("")}}>{v}</button>)}</div>
           {provider==="Cash"&&!!policy?.discount_cap&&<label>خصم بالريال · الحد {policy.discount_cap}%<input className={field} type="number" min="0" max={Math.floor(gross*policy.discount_cap/100)} value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}/></label>}
           {provider==="Credit"&&!!policy?.partial&&<label>المقبوض نقدًا الآن · الباقي آجل {price(total-partial)}<input className={field} type="number" min="0" max={total-1} value={partial||""} onChange={e=>setPartial(Number(e.target.value))}/></label>}
           {wallet&&<><input className={field} placeholder="رقم الحوالة" value={ref} onChange={e=>setRef(e.target.value)}/>{check.feedback}</>}
           {account&&(state.personal?<Picker key={provider} kind={provider} activity={activity} total={total}
-            choose={(t,s,r)=>{setTarget(t);setStay(s);setReceipt(r)}}/>:<p>اختيار النزيل والعميل من حساب موظف المنفذ فقط.</p>)}
+            choose={(t,s,r)=>{setTarget(t);setStay(s);setReceipt(r)}}/>:<p>اختيار النزيل والعميل من حساب موظف المنفذ فقط.</p>)}</>}
           </div>
           <div className="sticky bottom-0 z-10 shrink-0 space-y-1 border-t bg-white p-2">
           {short&&<p className="text-xs text-amber-900">الكمية غير كافية في المخزن</p>}
@@ -263,12 +274,12 @@ function productGroup(name:string,activity:string){
   if(/عصير/.test(name))return "عصائر"
   return /توصيلة/.test(name)?"ملحقات":"مشروبات"
 }
-function ProductImage({name,image,activity}:{name:string;image?:string;activity:string}){
+function ProductImage({name,image}:{name:string;image?:string}){
   const [failed,setFailed]=useState("")
-  if(image?.startsWith("/files/")&&image!==failed)return <img loading="lazy" src={image} alt={name} onError={()=>setFailed(image)} className="mx-auto h-14 object-contain"/>
-  const icon=[["مانجو","🥭"],["عنب","🍇"],["تفاح","🍎"],["ليمون","🍋"],["نعناع","🌿"],["بطيخ","🍉"],["ماء","💧"],["حليب","🥛"],["بسكويت","🍪"],["كيك","🍰"],["سجار","🚬"],["توصيلة","🔌"],["شوكولاتة","🍫"],["شكلاتة","🍫"],["عصير","🧃"]].find(([key])=>name.includes(key))?.[1]
-  return <span className="block text-center text-3xl" role="img" aria-label="رمز توضيحي">{icon||(activity==="shisha"?"💨":"🥤")}</span>
+  if(image?.startsWith("/files/")&&image!==failed)return <img loading="lazy" src={image} alt={name} onError={()=>setFailed(image)}/>
+  return <ImageIcon size={26} aria-label="بدون صورة"/>
 }
+
 
 type Room={guest:string;stay:string;number:string;allowed:number}
 type Customer={name:string;title:string;ending?:string}

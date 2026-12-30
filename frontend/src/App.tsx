@@ -163,8 +163,7 @@ function RequireAuth() {
     if (activity !== "grocery" && activity !== "shisha") return <div dir="rtl" className="p-6">راجع الإدارة لمطابقة صلاحية المنفذ والجهاز. <button onClick={signOut}>خروج</button></div>
     if (location.pathname !== "/pos/" + activity) return <Navigate replace to={"/pos/" + activity} />
     return <div dir="rtl">
-      <div className="mx-auto flex max-w-screen-2xl justify-between px-5 pt-4 text-sm print:hidden"><strong>{user}</strong><button onClick={signOut}>تسجيل الخروج</button></div>
-      <CounterSale activity={activity} title={activity === "grocery" ? "البقالة" : "الشيش"} />
+      <CounterSale staff={user||""} logout={signOut} activity={activity} title={activity === "grocery" ? "البقالة" : "الشيش"} />
     </div>
   }
   if (limitedDesk(roles) && !receptionPath(location.pathname)) return <Navigate to="/" replace />
