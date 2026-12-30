@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
 
 type Row = {majlis?:boolean; id:string; unit:string; type:string; end:string; state:string; staff:string; gross:number|null; paid:number|null; due:number|null; late?:string; offer?:string; mine?:boolean}
-type Board = {handoverShift?:string; untilNoon?:number; owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
+type Board = {hallCover?:string; handoverShift?:string; untilNoon?:number; owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
 type Plan = {digest:string; message:string; action:string; id:string; target:string; fee:number}
 const money = (n:number|null) => n==null?"تحتاج مراجعة":Number(n).toLocaleString("en-US")
 async function rpc<T>(name:string,property:string,args:object={}) {
@@ -56,7 +56,7 @@ function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;prope
         {row.due != null && row.due > 0 && <p role="status">المتبقي المتوقع {money(row.due)} ريال. راجع الفاتورة قبل المغادرة ولا تكرر التحصيل.</p>}
       </>}
       </>}
-      {board.shift && !row.late && (row.offer ? (row.mine ? <span>بانتظار قبول التسليم من وردية أخرى</span> :
+      {board.shift && !board.hallCover && !row.late && (row.offer ? (row.mine ? <span>بانتظار قبول التسليم من وردية أخرى</span> :
         <button disabled={busy} onClick={()=>void run("accept",row.offer)}>أستلم متابعة هذه الإقامة</button>) :
         <button disabled={busy} onClick={()=>void run("offer")}>طلب تسليم المتابعة لوردية أخرى</button>)}
     </>}
@@ -104,6 +104,7 @@ export default function DepartureWatch({property,closing}:{property:string;closi
       <div className="mx-auto max-w-3xl space-y-3 rounded-xl bg-white p-5 text-sm text-zinc-900 [&_button]:m-1 [&_button]:rounded [&_button]:border [&_button]:p-2 [&_button:disabled]:opacity-40 [&_input]:m-1 [&_input]:border">
         <button onClick={()=>show(false)}>إغلاق</button><button onClick={()=>reload(t=>t+1)}>تحديث</button>
         <h2>مغادرات {board.day} · توقيت اليمن · ريال يمني</h2>
+        {board.hallCover && <p className="rounded bg-emerald-50 p-2">ورديتك للقاعة فقط. يتابع الاستقبال المغادرات عبر {board.hallCover}. يُعاد التحقق عند إغلاق صندوقك، وتبقى شروط إقفال اليوم سارية.</p>}
         <p>موعد مغادرة الغرف ظهرًا. المجالس من 12 ظهرًا حتى 4 فجر اليوم التالي دون تمديد. يشمل المستحق رسوم الإقامة المتوقعة. لا تكرر التحصيل.</p>
         {board.owner&&board.noon&&<details><summary>تقرير الظهر · {board.stamp} · {board.noon.length} إقامة</summary>
           <p>غادر {board.noon.filter(r=>r.state==="غادر").length} · مدّد {board.noon.filter(r=>r.state==="مدّد").length} · بانتظار قرار {board.noon.filter(r=>r.state==="مستحق"&&!r.late).length} · تأخير معتمد {board.noon.filter(r=>r.state==="مستحق"&&r.late).length}</p>

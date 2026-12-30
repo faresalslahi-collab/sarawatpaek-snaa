@@ -216,3 +216,29 @@ class Departures(unittest.TestCase):
         self.api.tick()
         self.api.validate_change(self.new,self.doc)
         self.f.db.sql.assert_not_called()
+
+class HallOnly(unittest.TestCase):
+    setUp=Departures.setUp
+    def test_cover_only_for_verified_hall_and_live_desk(self):
+        self.f.session.user="owner"
+        self.g["_due"]=lambda *a:[self.doc]
+        events=[]
+        self.g["_events"]=lambda *a,**kw:events
+        till=N(name="S",property="P",outlet=None,user="owner")
+        desks=[("S","FARES"),("D","ABDO")]
+        rows=[("T","H")]
+        self.f.db.sql.side_effect=lambda q,*a:desks if "cashier_id" in q else rows
+        with patch.dict("sys.modules",{"kamra.sarawat_retail":N(official_hall=lambda:"H")}):
+            self.api.guard_shift(till)
+            for bad in ([],[("T",None)],[("T","H"),("R",None)]):
+                rows=bad
+                with self.assertRaises(ValueError):self.api.guard_shift(till)
+            rows=[("T","H")]
+            desks.pop()
+            with self.assertRaises(ValueError):self.api.guard_shift(till)
+            desks.append(("D","AYMEN"))
+            events.append(N(kind="accept",payload='{"from":"D","to":"S"}'))
+            with self.assertRaises(ValueError):self.api.guard_shift(till)
+            events.clear()
+            self.f.session.user="clerk"
+            with self.assertRaises(ValueError):self.api.guard_shift(till)

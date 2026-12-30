@@ -8,7 +8,7 @@ import { officialSite, walletNames } from "../lib/officialWallets"
 import { useWalletCheck, OutletLookup, ApprovedWallet } from "./WalletCheck"
 
 type Ticket = { ticket:string; hall:string; qr_image:string }
-type State = {day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
+type State = {setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
   items:{name:string;item_name:string;price:number;blocked?:string}[];providers:string[]
   rows:{name:string;own:boolean;status:string;collector:string;item_name:string;qty:number;amount:number;reference:string;provider:string;business_date:string}[] }
 type Result = {pending?:boolean;order?:string;tickets?:Ticket[];prepared?:boolean}
@@ -70,6 +70,13 @@ function Counter({title,activity}:{title:string;activity:string}){
     </section>}
     <section className="space-y-3 rounded-xl border bg-white p-4 print:hidden">
       <p>{state?.day} · {activity==="admission"?"صندوق الاستقبال":"صندوق المنفذ"} {state?.cashier} {state?.session}</p>
+      {state?.setup && <div className="space-y-1 rounded-lg bg-stone-50 p-3 text-sm">
+        <strong>جاهزية {title} · فحص المالك</strong>
+        <p>أصناف متاحة {state.setup.menu} · مرتبطة بنظام ERPNext {state.setup.linked} · بسعر مطابق {state.setup.priced}</p>
+        <p>حساب النقد {state.setup.cash?"موجود":"غير متاح"} · أجهزة مفعّلة {state.setup.terminals} · ورديات مفتوحة {state.setup.open}</p>
+        {!state.setup.priced && <p>راجع قائمة الأصناف وأسعار البيع بالريال اليمني وربطها بالمنفذ. تحقق من رصيد المخزون قبل البيع.</p>}
+        <p>يبيع المحصّل من حسابه ووردية المنفذ المخصصة له.</p>
+      </div>}
       {state?.notice&&<div className="rounded-lg bg-amber-50 p-3">{state.notice}</div>}
       {state?.admin&&activity==="admission"&&!state.items.length&&<button className={btn} disabled={busy}
         onClick={()=>run("prepare_admission",{})}>تجهيز وحدة 705 وتذكرتي المجلسين</button>}

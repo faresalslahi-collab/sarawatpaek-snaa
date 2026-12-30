@@ -208,6 +208,10 @@ def _rows(now):
 		history=[e for e in events if e.stay==name]
 		state="غادر" if doc.status=="Checked Out" else "مدّد" if getdate(doc.check_out_date)>day else "مستحق"
 		latest=next((e for e in history if e.kind in ("offer","accept","late","extended","departed")),None)
+		if latest and latest.kind=="offer":
+			source=json.loads(latest.payload)["from"]
+			if frappe.db.get_value("Cashier Session",source,"status")!="Open":
+				latest=None
 		late=_late(next((e for e in history if e.kind=="late"),None),now)
 		staff=(_label(latest.actor) if latest else _label(doc.checked_in_by)) or "أنشأ الحجز "+(_label(doc.owner) or "—")
 		result.append(dict(id=name,unit=frappe.db.get_value("Room",doc.room,"room_number") if doc.room else "—",
@@ -254,6 +258,7 @@ def board(property: str):
 		shift=bool(shift),handoverShift=shift if previous else None,
 		untilNoon=(12-now.hour)*3600-now.minute*60-now.second if previous else 0)
 	if result["owner"]:
+		result["hallCover"] = _hall_cover(shift, now.date())
 		for kind in ("noon","escalation"):
 			items=_events(now.date(),kind)
 			if items:
@@ -267,10 +272,56 @@ def board(property: str):
 	return result
 
 
+def _hall_cover(session, day, lock=False):
+	"""Owner-only hall receipts. The reception shift remains subject to every departure."""
+	if not session or not _owner():
+		return
+	from kamra.sarawat_retail import official_hall
+	venue = official_hall()
+	if not venue:
+		return
+	actor = frappe.session.user
+	suffix = " FOR UPDATE" if lock else ""
+	desks = frappe.db.sql("""
+		SELECT s.name, c.cashier_id FROM `tabCashier Session` s
+		JOIN `tabCashier` c ON c.name=s.cashier AND c.property=s.property AND c.user=s.user
+		JOIN `tabUser` u ON u.name=s.user AND u.enabled=1
+		JOIN `tabProperty` p ON p.name=s.property AND p.business_date=s.business_date
+		WHERE s.property=%s AND s.status='Open' AND COALESCE(s.outlet,'')=''
+		  AND c.disabled=0 AND ((s.name=%s AND s.user=%s AND c.cashier_id='FARES')
+		    OR (s.user<>%s AND c.cashier_id IN ('AYMEN','ABDO')))
+		ORDER BY s.name""" + suffix, (PROPERTY, session, actor, actor))
+	if (session, "FARES") not in desks:
+		return
+	cover = [cid for sid, cid in desks if sid != session]
+	if not cover:
+		return
+	receipts = frappe.db.sql("""
+		SELECT t.name, b.name FROM `tabCashier Transaction` t
+		JOIN `tabCashier Session` s ON s.name=t.session
+		LEFT JOIN `tabBanquet Receipt` r ON t.notes=CONCAT('Hall receipt: ',r.parent,' / ',r.name)
+		  AND r.parenttype='Venue Booking' AND r.parentfield='receipts'
+		  AND r.amount=t.amount AND r.mode=t.mode AND r.received_by=t.posted_by
+		LEFT JOIN `tabVenue Booking` b ON b.name=r.parent AND b.property=s.property AND b.venue=%s
+		  AND t.property=s.property AND t.business_date=s.business_date AND t.posted_by=s.user
+		  AND t.kind='Payment' AND t.amount>0 AND t.mode IN ('Cash','Bank Transfer')
+		  AND COALESCE(t.folio,'')='' AND COALESCE(t.pos_order,'')=''
+		WHERE t.session=%s""" + suffix, (venue, session))
+	if not receipts or not all(booking for _, booking in receipts):
+		return
+	for row in _due(day, lock):
+		event = next((e for e in _events(day, stay=row.name, lock=lock) if e.kind=="accept"), None)
+		if event and json.loads(event.payload)["to"] == session:
+			return
+	return " / ".join(cover)
+
+
 def guard_shift(doc):
 	if not _official(doc.property) or doc.outlet:
 		return
 	now=_now()
+	if getattr(doc,"user",None) == frappe.session.user and _hall_cover(doc.name, now.date(), True):
+		return
 	for row in _due(now.date(),True):
 		if not _deadline(row,now):
 			continue
