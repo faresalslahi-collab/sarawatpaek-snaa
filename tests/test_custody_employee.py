@@ -178,3 +178,44 @@ class DailyShiftLabels(unittest.TestCase):
                              dict(first=1, second=2, third=3, other=1, today=1))
             self.assertEqual([r["opened"] for r in rows], [s.opened_at for s in ordered])
             self.assertTrue(all(r["remaining"] == 100 for r in rows))
+
+
+class OpeningError(unittest.TestCase):
+    def setUp(self):
+        import sys
+        from unittest.mock import patch
+        owner = Row(is_monitor_owner=lambda actor: actor == "owner")
+        context = patch.dict(sys.modules, {"kamra.sarawat_room_alerts":owner})
+        context.start()
+        self.addCleanup(context.stop)
+        self.s = Row(status="Closed", name="fixture", closed_at="end", cashier="AYMEN",
+            business_date="2026-12-28", opening_float=1, expected_cash=48001, counted_cash=48000,
+            variance=-1, drops=0, paid_outs=0, petty_cash=0, variance_status="Approved", variance_approved_by="owner")
+        self.source = "1113 - fixture"
+        self.lines = [dict(id=i, voucher="ACC-"+v, amount=a, account=self.source, mode="Cash", state="مطابق")
+            for i,(v,a) in enumerate([("JV-2026-00075",10000),("JV-2026-00076",12000),
+                ("JV-2026-00077",8000),("PAY-2026-00012",10000),("JV-2026-00080",8000)])]
+        self.db = Mock()
+        self.db.get_value.return_value = None
+        self.api = functions("sarawat_custody", ["_opening_review","_row"], Decimal=Decimal, OFFICIAL="site",
+            frappe=Row(db=self.db,local=Row(site="site")), _key=str, _money=Decimal,
+            _detail=lambda *args:dict(receipts=self.lines, exceptions=[]))
+
+    def test_no_auto_receipt(self):
+        row = self.api._row(self.s,self.source)
+        self.assertEqual((row["state"],row["remaining"],row["received"],row["variance"]),("pending",48000,0,-1))
+        self.assertEqual(self.s.expected_cash,48001)
+
+    def test_different_evidence_stays_on_hold(self):
+        for field, bad in dict(variance_status="Needs Review",variance_approved_by="other",
+                business_date="2026-12-29",cashier="ABDO",drops=1,variance=-2,counted_cash=47999).items():
+            with self.subTest(field=field):
+                s = Row(**{**vars(self.s),field:bad})
+                self.assertEqual(self.api._row(s,self.source)["state"],"review")
+        for field, bad in dict(id=1,voucher="invalid",mode="Bank Transfer",amount=9999,
+                account="other",state="unmatched").items():
+            with self.subTest(field=field):
+                old = self.lines[0][field]
+                self.lines[0][field] = bad
+                self.assertEqual(self.api._row(self.s,self.source)["state"],"review")
+                self.lines[0][field] = old

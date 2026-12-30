@@ -44,7 +44,7 @@ def windows(text, day):
 
 def attention(row):
     c = row["collection"]
-    return (row["state"] in ("review","conflict","open","pending") or row.get("variance")
+    return (row["state"] in ("review","conflict","open","pending") or (row.get("variance") and row.get("opening_review") != "verified")
             or c.get("review") or c.get("pending") or c.get("approved"))
 
 
@@ -105,7 +105,7 @@ def red_flags(prop, first, last):
 def performance(rows):
     if not rows:
         return "لا توجد وردية مسجلة"
-    counted = [r for r in rows if r.get("closed") and r.get("variance")]
+    counted = [r for r in rows if r.get("closed") and (r.get("variance") and r.get("opening_review") != "verified")]
     review = sum(r["state"] in ("review", "conflict") or bool(r["collection"].get("review")) for r in rows)
     total = sum(r["collection"]["total"] for r in rows)
     notes = [f"ورديات {len(rows)}", f"تحصيل مسجل {total:,.2f}".removesuffix(".00"),

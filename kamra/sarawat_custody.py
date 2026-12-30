@@ -12,7 +12,7 @@ from kamra.sarawat_shift_reports import _detail
 
 MAIN = "1111 - الصندوق الرئيسي - S"
 FIELDS = ["name", "user", "cashier", "status", "business_date", "opened_at", "closed_at",
-          "opening_float", "expected_cash", "counted_cash", "variance", "drops", "paid_outs", "petty_cash"]
+          "variance_status", "variance_approved_by", "opening_float", "expected_cash", "counted_cash", "variance", "drops", "paid_outs", "petty_cash"]
 
 
 def _authorize(property):
@@ -77,6 +77,28 @@ def _handover_marker(record, s, amount):
     return remark.startswith(prefix) and bool(remark[len(prefix):].strip())
 
 
+def _opening_review(s, source):
+    """Only the documented one-riyal entry error. Require owner signoff and all five ERP proofs."""
+    if (s.status != "Closed" or not s.closed_at or not source or not source.startswith("1113 - ")
+            or str(s.business_date) != "2026-12-28" or s.cashier != "AYMEN"
+            or (s.opening_float, s.expected_cash, s.counted_cash, s.variance) != (1, 48001, 48000, -1)
+            or any((s.drops, s.paid_outs, s.petty_cash)) or frappe.local.site != OFFICIAL):
+        return None
+    from kamra.sarawat_room_alerts import is_monitor_owner
+    if s.variance_status != "Approved" or not is_monitor_owner(s.variance_approved_by):
+        return "unsigned"
+    info = _detail(s, True)
+    receipts = info["receipts"]
+    expected = {"ACC-JV-2026-00075": 10000, "ACC-JV-2026-00076": 12000,
+                "ACC-JV-2026-00077": 8000, "ACC-PAY-2026-00012": 10000, "ACC-JV-2026-00080": 8000}
+    if (info["exceptions"] or len(receipts) != len(expected)
+            or len({r["id"] for r in receipts}) != len(expected)
+            or any(r["mode"] != "Cash" or r["account"] != source or r["state"] != "مطابق" for r in receipts)
+            or {r["voucher"]: _money(r["amount"]) for r in receipts} != expected):
+        return "unverified"
+    return "verified"
+
+
 def _row(s, source):
     expected = _money(s.expected_cash) - _money(s.opening_float)
     amount = max(expected, Decimal(0))
@@ -90,6 +112,9 @@ def _row(s, source):
         return dict(row, state="empty")
     if s.status != "Closed" or not s.closed_at or not source or amount <= 0:
         return row
+    review = _opening_review(s, source)
+    if review:
+        row["opening_review"] = review
     record = frappe.db.get_value("Kamra Posting Record", {"source_key": _key(s.name)},
         ["status", "company", "source_property", "journal_entry", "review_reason"], as_dict=True)
     if record:
@@ -107,6 +132,8 @@ def _row(s, source):
                 and _verified_journal(record.journal_entry, source, amount)):
             return dict(row, state="received", received=float(amount), remaining=0, voucher=record.journal_entry)
         return dict(row, state="conflict", remaining=None)
+    if review == "verified":
+        return dict(row, state="pending")
     if (any(_money(v) for v in (s.drops, s.paid_outs, s.petty_cash, s.variance, s.opening_float))
             or _money(s.counted_cash) != amount):
         return row
@@ -298,7 +325,8 @@ def receive(property: str, session: str, amount: str, account: str, confirmed: s
     if not s:
         frappe.throw("يلزم إقفال الوردية أولاً")
     source = _mapping().get(s.cashier)
-    if not source or account != source or actual != _money(s.expected_cash) or actual != _money(s.counted_cash):
+    if not source or account != source or actual != _money(s.counted_cash) or (
+            actual != _money(s.expected_cash) and _opening_review(s, source) != "verified"):
         frappe.throw("المبلغ أو الصندوق لا يطابق الوردية")
     for name in sorted((MAIN, source)):
         frappe.db.get_value("Account", name, "name", for_update=True)

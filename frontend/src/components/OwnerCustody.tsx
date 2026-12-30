@@ -6,6 +6,7 @@ type WalletRow = {
   amount:number; currency:string; phase:"pending"|"approved"|"posted"|"rejected"|"review"
 }
 type Row = {
+  opening?:number; closing_expected?:number; opening_review?:"verified"|"unsigned"|"unverified"
   shift_no?:number; opened?:string
   collection?:Collection
   transfers?:WalletRow[]
@@ -173,7 +174,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
                 <span className={"rounded-md px-2 py-1 font-medium "+tone[r.state]}>
                   {r.state==="pending" ? (r.requested ? "بانتظار تأكيد فارس" : employee ? "أرسل طلب التسليم" : r.needs_request ? "بانتظار طلب الموظف" : "مراجعة الاستلام") : labels[r.state]}
                 </span>
-                {!!r.variance && r.closed && <span className="text-red-800">فرق <bdi dir="ltr">{money(r.variance)}</bdi> ريال</span>}
+                {!!r.variance && r.closed && r.opening_review!=="verified" && <span className="text-red-800">فرق <bdi dir="ltr">{money(r.variance)}</bdi> ريال</span>}
                 {hasTransferAlert(r) && <span className="text-amber-900">راجع الحوالات</span>}
               </span>
               <span className="text-end tabular-nums">
@@ -188,9 +189,13 @@ export default function OwnerCustody({property,employee=false}: {property: strin
               {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
               <h3 className="font-semibold">العهدة النقدية</h3>
               <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                {([["المتوقع", r.expected], ["المعدود",r.closed ? r.counted : null], ["الفرق",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>
+                {([["المتوقع مع الافتتاحي", r.closing_expected ?? r.expected], ["المعدود",r.closed ? r.counted : null], ["فرق العدّ الأصلي",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>
                   <div key={key}><dt className="text-zinc-600">{key}</dt><dd dir="ltr" className="text-right font-semibold">{money(v)}</dd></div>)}
               </dl>
+              {!!r.opening && <p>الافتتاحي <bdi>{money(r.opening)}</bdi> ريال · صافي النقد دون الافتتاحي <bdi>{money(r.expected)}</bdi> ريال</p>}
+              {r.opening_review==="unsigned" && <p>يلزم اعتماد فارس لفرق الافتتاحي من «كل الصناديق» بعد مراجعة الوردية. لا تسجل دفعة جديدة.</p>}
+              {r.opening_review==="unverified" && <p>اعتمد الفرق، لكن سندات النقد لم تتطابق مع دفتر الأستاذ.</p>}
+              {r.opening_review==="verified" && <p>اعتمد فارس فرق الافتتاحي. تطابقت السندات مع المعدود دون احتساب الريال. اعتماد الفرق لا يثبت استلام العهدة.</p>}
               {r.collection && <ShiftSummary value={r.collection} />}
               <WalletList items={r.transfers} />
               {["review","conflict"].includes(r.state) && <p>راجع الربط والعد وسندات الصندوق. التحويل متوقف لحين المطابقة.</p>}

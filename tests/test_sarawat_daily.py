@@ -20,6 +20,20 @@ class Daily(unittest.TestCase):
         self.env={"Decimal":Decimal,"frappe":SimpleNamespace(db=self.db)}
         exec(compile(tree,"daily","exec"), self.env)
 
+    def test_discount_follows_original_stay_without_new_rental(self):
+        self.env.update(ROOM_CODES={"DBL"}, MAJLIS_CODES={"VMJ-A"},
+            _room_allowances=lambda p:[("M",Decimal(2250)),("D",Decimal(400))])
+        self.db.sql.return_value=[("M","VMJ-A"),("D","DBL")]
+        values=dict(rooms=Decimal(400),majlis=Decimal(0))
+        self.assertEqual(self.env["_apply_allowances"]({"prop":"p"},values),0)
+        self.assertEqual(values,{"rooms":0,"majlis":-2250})
+        self.assertEqual(self.env["_compare"](values["majlis"],-2250,True)["state"],"equal")
+        self.assertEqual(self.env["_compare"](values["majlis"],0,True)["state"],"review")
+        self.db.sql.return_value=[("D","DBL")]
+        values=dict(rooms=Decimal(400),majlis=Decimal(0))
+        self.assertEqual(self.env["_apply_allowances"]({"prop":"p"},values),1)
+        self.assertEqual(values,{"rooms":0,"majlis":0})
+
     def test_only_reads_and_deny_before_report(self):
         self.assertFalse(self.calls & {"commit","insert","post","send","submit","set_value","save","delete","enqueue"})
         self.env["_guard"]=Mock(side_effect=PermissionError)

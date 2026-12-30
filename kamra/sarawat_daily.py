@@ -103,6 +103,29 @@ def _room_allowances(params):
 		yield from frappe.get_attr(path)(params.get("prop",PROPERTY), params["day"], params.get("last") or params["day"])
 
 
+def _apply_allowances(params, values):
+	"""Use the same rental classification even if the charge predates the discount."""
+	cuts = list(_room_allowances(params))
+	if not cuts:
+		return 0
+	codes = dict(frappe.db.sql("""
+		SELECT s.name, rt.room_type_code
+		FROM `tabReservation` s JOIN `tabRoom Type` rt
+		  ON rt.name=s.room_type AND rt.property=s.property
+		WHERE s.property=%(prop)s AND s.name IN %(stays)s
+	""", dict(prop=params["prop"], stays=tuple({stay for stay, _ in cuts}))))
+	unknown = 0
+	for stay, amount in cuts:
+		code = codes.get(stay)
+		if code in ROOM_CODES:
+			values["rooms"] -= amount
+		elif code in MAJLIS_CODES:
+			values["majlis"] -= amount
+		else:
+			unknown += 1
+	return unknown
+
+
 def _books(params, events=None):
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
 	from kamra_erpnext_integration.official_counters import ADMISSION
@@ -148,8 +171,7 @@ def _books(params, events=None):
 		group = "rooms" if line.code in ROOM_CODES else "majlis"
 		values[group] += _money(line.amount)
 		sources[source_key(COMPANY, PROPERTY, line.source_pos_order or "folio-charge:"+line.name)] = (group, _money(line.amount))
-	for stay, amount in _room_allowances(params):
-		values["rooms"] -= amount
+	unknown += _apply_allowances(params, values)
 	for event in frappe.get_all("Venue Booking", filters={"property":PROPERTY,"status":"Completed"},
 			fields=["name","taxable_amount"]):
 		k = key(COMPANY, PROPERTY, event.name, "invoice")

@@ -175,7 +175,7 @@ def _shifts(rows, day, text, bounds=None, prop=None):
     for row in chosen:
         c = row["collection"]
         lines.append(f"{row['cashier']} · {row['day']} · وردية {row.get('shift_no','—')} · {STATES[row['state']]}")
-        if row.get("variance"):
+        if (row.get("variance") and row.get("opening_review") != "verified"):
             lines.append(f"فرق العدّ {_number(row['variance'])} ريال · افتتاحي {_number(row.get('opening'))} · المتوقع مع الافتتاحي {_number(row.get('closing_expected'))} · المعدود {_number(row.get('counted'))}. راجع الرصيد الافتتاحي والعدّ.")
         if prop and row.get("closed") and row["state"] in ("review","conflict") and inspected<5:
             inspected += 1
@@ -414,8 +414,8 @@ def snapshot(property: str):
         for r in rows:
             c = r["collection"]
             label = f"{r['cashier']} · {r['day']} · وردية {r['shift_no']}"
-            if r.get("variance") or r["state"] in ("review", "conflict") or c["review"]:
-                reason = (f"فرق عدّ {_number(r['variance'])} ريال" if r.get("variance")
+            if (r.get("variance") and r.get("opening_review") != "verified") or r["state"] in ("review", "conflict") or c["review"]:
+                reason = (f"فرق عدّ {_number(r['variance'])} ريال" if (r.get("variance") and r.get("opening_review") != "verified")
                           else "راجع مطابقة الحوالة" if c["review"] else "طابق العهدة مع السندات")
                 issues.append(label + " · " + reason)
             elif r["state"] == "pending":

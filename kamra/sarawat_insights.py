@@ -92,7 +92,7 @@ def shift_priorities(rows, day):
         duplicate = any(t["phase"] != "rejected" and refs[t["reference"]] > 1 for t in row["transfers"])
         if duplicate or c["review"] or state in ("review", "conflict"):
             issue = "مرجع متكرر" if duplicate else "مطابقة غير مكتملة"
-            if row.get("variance"):
+            if (row.get("variance") and row.get("opening_review") != "verified"):
                 issue += f" · فرق {show(row['variance'])} ريال · افتتاحي {show(row['opening'])} · المتوقع {show(row['closing_expected'])} · المعدود {show(row['counted'])}"
             urgent.append(f"{who} · {issue}. راجع السندات دون إعادة التحصيل.")
         if c.get("approved") or c.get("pending"):
