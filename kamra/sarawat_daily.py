@@ -165,7 +165,13 @@ def _books(params, events=None):
 	links = {m.source_key:m.sales_invoice for m in markers if m.sales_invoice and m.status in ("Invoiced","Posted")}
 	missing = dict.fromkeys(accounts, 0)
 	unknown = 0
+	prior = Decimal(0)
 	for pair in _corrections(day, params["last"]):
+		if pair.get("room_pair"):
+			from kamra.sarawat_correction_view import invoice_day
+			original = invoice_day(pair)
+			if original and str(original) < str(day):
+				prior += pair["amount"]
 		values["rooms" if pair.get("room_pair") else "majlis"] -= pair["amount"]
 	sources = {}
 	for line in lines:
@@ -212,7 +218,8 @@ def _books(params, events=None):
 				missing[group] += 1
 		result[group] = _compare(values[group], sum(_money(g.net) for g in entries), available, missing[group])
 		result[group]["unlinked"] = missing[group] if available else None
-	return dict(groups=result, unknown=unknown, verified=verified,
+	return dict(prior_room_corrections=float(prior), before_prior=float(sum(values.values()) + prior),
+		groups=result, unknown=unknown, verified=verified,
 		other=float(sum(_money(g.net) for g in gl if not any(g.account in names for names in accounts.values()))) if verified else None,
 		pending=sum(m.status in ("Needs Review","Draft Created","Failed") for m in markers))
 

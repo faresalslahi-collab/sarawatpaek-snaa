@@ -54,13 +54,13 @@ def _verified_journal(voucher, source, amount):
         (MAIN, amount, 0), (source, 0, amount)}
 
 
-def _handover_marker(record, s, amount):
+def _handover_marker(record, s, amount, review=None):
     if record.review_reason:
         return record.review_reason == "Owner cash handover: " + s.name
     # Older posted markers may have lost their review text. Require a unique
     # submitted transfer with the original session-specific signed remark.
     if (_money(s.counted_cash) != amount or any(_money(v) for v in
-            (s.variance, s.opening_float, s.drops, s.paid_outs, s.petty_cash))):
+            (s.variance, s.opening_float, s.drops, s.paid_outs, s.petty_cash))) and review != "verified":
         return False
     rows = frappe.db.sql("""SELECT j.user_remark FROM `tabJournal Entry` j
         JOIN `tabKamra Posting Record` p ON p.journal_entry=j.name
@@ -128,7 +128,7 @@ def _row(s, source):
                 return dict(row, state="corrected", remaining=0, voucher=record.journal_entry)
             return dict(row, state="conflict", remaining=None)
         if (record.status == "Posted" and record.company == COMPANY and record.source_property == PROPERTY
-                and record.journal_entry and _handover_marker(record, s, amount)
+                and record.journal_entry and _handover_marker(record, s, amount, review)
                 and _verified_journal(record.journal_entry, source, amount)):
             return dict(row, state="received", received=float(amount), remaining=0, voucher=record.journal_entry)
         return dict(row, state="conflict", remaining=None)
@@ -280,6 +280,15 @@ def _collection_rows(scope=None):
     from kamra_erpnext_integration.advance_void import posted as voids
     corrections = posted(first=min(days), last=max(days)) + voids(min(days), max(days), None)
     excluded = {p["tx"] for p in corrections}
+    if any(p.get("room_pair") for p in corrections):
+        from kamra.sarawat_correction_view import shift_detail
+        from kamra_erpnext_integration.closed_room_cash import CASES
+        rooms = {}
+        for p in corrections:
+            if p.get("room_pair"):
+                bill = frappe.db.get_value("Folio Payment", p["payment"], "parent")
+                rooms[p["payment"]] = CASES.get(bill, ("—",))[0]
+        shift_detail(rows, payments, corrections, rooms)
     return _collections(rows, payments, excluded)
 
 

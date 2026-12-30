@@ -4105,7 +4105,9 @@ def allowance_requests(property: str, status: str = "Pending",
 	from kamra.sarawat_stay_allowance import signed_owner
 	if status == "Pending" and signed_owner(property, frappe.session.user) and _may_approve_allowance(property):
 		from kamra_erpnext_integration.closed_room_cash import CASES, preview
+		from kamra.sarawat_stay_allowance import show_blocked_room
 		for row in rows:
+			show_blocked_room(row)
 			if row.folio_status == "Closed" and row.folio in CASES:
 				row.cash_review = preview(frappe.get_doc("Allowance Request", row.name))
 	from kamra.credit import _is_agent
@@ -6698,6 +6700,8 @@ def check_out(reservation: str, credit_override_reason: str | None = None,
 						_(plan["policy"])),
 					title=_("Leaving early"))
 		from kamra.checkout import assert_no_open_bills
+		from kamra.sarawat_stay_allowance import guard_departure
+		guard_departure(doc)
 		assert_no_open_bills(doc)
 		credit = _assert_settled(doc, credit_override_reason, group_bill_override_reason)
 	# a held security deposit that the settled bill used up is recorded as

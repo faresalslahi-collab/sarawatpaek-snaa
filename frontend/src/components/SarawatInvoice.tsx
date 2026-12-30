@@ -77,7 +77,7 @@ export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,mana
   })
   const payments=f.payments.map(p=>({serial:p.serial_no,date:p.posting_date,amount:p.amount,
     mode:method(p.mode)+(p.payment_kind==="Advance"?" · مقدّم":p.payment_kind==="Security Deposit"?" · تأمين":p.amount<0?" · استرداد":""),
-    action:<>{p.serial_no&&<SlipButton slip={{number:p.serial_no,day:p.posting_date,amount:p.amount,who:data.guest?.name||f.guest_name,
+    action:<>{f.correction && String(p.serial_no)===f.correction.serial ? <small className="print:hidden">عُكس بالقيد التصحيحي</small> : p.serial_no&&<SlipButton slip={{number:p.serial_no,day:p.posting_date,amount:p.amount,who:data.guest?.name||f.guest_name,
       method:p.mode,words:p.receipt_words,kind:p.payment_kind||"",title:p.receipt_activity||"إقامة",source:s?.reservation||f.name,unit:p.receipt_unit}}/>}
       {managing && p.reference && !/[@＠]/.test(p.reference) && <small className="sv-private">مرجع · <bdi>{p.reference}</bdi></small>}
       {managing && !!p.fx_amount && <small className="sv-private"><bdi>{p.currency} {p.fx_amount} × {p.exchange_rate}</bdi></small>}

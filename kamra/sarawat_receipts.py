@@ -111,6 +111,12 @@ def decorate_folio(data, res):
 		serial = numbers.get("FP-" + p.name)
 		if serial and p.name not in rev and _eligible(p):
 			original.update(dict(serial_no=serial, receipt_activity=title, receipt_unit=unit, receipt_words=receipt_words(p.amount)))
+	if data.get("status") == "Closed":
+		from kamra_erpnext_integration.closed_room_cash import CASES, posted
+		if data["name"] in CASES:
+			from kamra.sarawat_correction_view import folio_summary
+			pairs = [p for p in posted() if p["stay"] == data.get("reservation")]
+			data["correction"] = folio_summary(data, pairs, CASES[data["name"]][1])
 	return data
 
 

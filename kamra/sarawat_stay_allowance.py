@@ -161,6 +161,33 @@ def verify_early_approval(req, context):
 	frappe.db.set_value("Kamra Posting Record", marker.name, "status", "Posted")
 
 
+def _notice(request):
+	# The rejected checkout rolls back. Keep only a short-lived owner UI signal.
+	try:
+		frappe.cache.set_value("sarawat:blocked:" + request, 1, expires_in_sec=86400)
+	except Exception:
+		import logging
+		logging.getLogger(__name__).warning("Could not cache pending allowance alert")
+
+
+def show_blocked_room(row):
+	try:
+		if row.room and frappe.cache.get_value("sarawat:blocked:" + row.name):
+			row.blocked_room = frappe.db.get_value("Room", row.room, "room_number") or row.room
+	except Exception:
+		import logging
+		logging.getLogger(__name__).warning("Could not read pending allowance alert")
+
+
+def guard_departure(stay):
+	if scoped(stay.property) and stay.status == "Checked In":
+		request = frappe.db.get_value("Allowance Request", dict(property=PROPERTY,
+			reservation=stay.name, status="Pending", kind="Allowance"), "name", for_update=True)
+		if request:
+			_notice(request)
+			frappe.throw("المغادرة متوقفة لحين حسم طلب الخصم المعلّق.")
+
+
 def guard_pending_cash(doc):
 	"""Serialize new guest cash or closure with the signed discount decision."""
 	if not scoped(doc.property) or doc.folio_type != "Guest" or not doc.reservation or doc.is_new():
@@ -175,6 +202,9 @@ def guard_pending_cash(doc):
 	):
 		return
 	frappe.db.get_value("Folio", doc.name, "name", for_update=True)
-	if frappe.db.get_value("Allowance Request", dict(property=PROPERTY, folio=doc.name,
-			status="Pending", kind="Allowance"), "name", for_update=True):
+	request = frappe.db.get_value("Allowance Request", dict(property=PROPERTY, folio=doc.name,
+			status="Pending", kind="Allowance"), "name", for_update=True)
+	if request:
+		if doc.status == "Closed":
+			_notice(request)
 		frappe.throw("يوجد خصم معلّق. اطلب من المالك حسمه قبل تسجيل النقد أو المغادرة. لا تسجّل مبلغًا لم تستلمه.")

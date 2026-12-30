@@ -7,11 +7,17 @@ import { call } from "../lib/api"
 import { departments, statuses, tenders, type Period, type Span, type Report, type Sector, type Tender } from "../lib/periodData"
 const num = (n: number | null) => n == null ? "—" : Number(n).toLocaleString("en-US", {maximumFractionDigits: 2})
 const grid = "w-full whitespace-nowrap text-right text-sm [&_th]:px-3 [&_th]:py-3 [&_th]:bg-zinc-50 [&_td]:p-3 [&_tr]:border-b"
+function correctionNote(books:Report["books"]) {
+  return books.prior_room_corrections && books.before_prior!=null
+    ? "الإيراد قبل التصحيح "+num(books.before_prior)+" · تصحيحات فواتير سابقة مخصومة "+num(books.prior_room_corrections)+" ريال · دون صرف نقدي"
+    : ""
+}
 function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books">; span?: Span}) {
   const {receipts, hall, revenue} = data.activity
   const modes = (Object.keys(tenders) as Tender[]).filter(m => m !== "other" || receipts.total.other > 0)
   return <section className="space-y-3">
     <h3 className="font-semibold">إيرادات الأنشطة ومقبوضاتها · <bdi>{data.day}</bdi></h3>
+    {correctionNote(data.books) && <p>{correctionNote(data.books)}</p>}
     <div className="grid grid-cols-2 gap-2">
       <div className="rounded-lg bg-emerald-50 p-3">إيراد مثبت قبل الضريبة<strong dir="ltr" className="block text-right text-xl">{num(revenue)}</strong></div>
       <div className="rounded-lg bg-sky-50 p-3">{span?"مقبوضات الفترة":"مقبوضات يوم العمل"}<strong dir="ltr" className="block text-right text-xl">{num(receipts.total.total)}</strong></div>
@@ -134,6 +140,7 @@ function Priorities({data,carried,property,updated}:{data:Report;carried?:Carrie
   const states:Record<string,string>={Held:"تعليق",Skipped:"تخطّي",Failed:"فشل",Closed:"تم الإقفال"}
   const log=extra?.log?.map(l=>l.business_date+" · "+l.started_at.slice(0,16)+" · "+(states[l.status]||"غير معروف"))
   const text=["السروات · "+data.day+" · ريال يمني",...active.map(([k,v])=>k+" "+num(v)),...decision.keys(),...staff.keys()]
+  if(correctionNote(data.books))text.push(correctionNote(data.books))
   const card="min-w-0 rounded-xl border border-stone-200 bg-white p-3"
   function tasks(title:string,rows:Map<string,string>,color:string){
     const items=Array.from(rows,([label,to])=><Link key={label} className="block border-t border-black/5 py-2 hover:underline" to={to}>{label} ‹</Link>)
@@ -146,7 +153,8 @@ function Priorities({data,carried,property,updated}:{data:Report;carried?:Carrie
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">ملخص اليوم · ريال يمني</h2>
         <button className="rounded-lg border border-white/40 px-2" onClick={async()=>{try{await navigator.clipboard.writeText(text.join("\n"));setCopied("تم النسخ")}catch{setCopied("تعذر النسخ")}}}>{copied||"نسخ الملخص"}</button></div>
       <div className="my-1 flex flex-wrap gap-x-6 gap-y-1">{active.map(([k,v])=><Link key={k} to="/assistant?view=report">{k} <bdi className="text-lg font-bold">{num(v)}</bdi></Link>)}</div>
-      <details className="text-emerald-100"><summary>{!data.activity.revenue&&!data.activity.receipts.total.total?"لا تحصيل أو إيراد مسجل اليوم · ":""}تفاصيل الأرقام</summary>
+      {correctionNote(data.books) && <p className="text-emerald-100">{correctionNote(data.books)}</p>}
+      <details className="text-emerald-100"><summary>{!data.books.prior_room_corrections&&!data.activity.revenue&&!data.activity.receipts.total.total?"لا تحصيل أو إيراد مسجل اليوم · ":""}تفاصيل الأرقام</summary>
         {figures.map(([k,v])=><p key={k}>{k} · {num(v)}</p>)}
         {ledger&&<p>إيراد الدفتر · {num(ledger.income)}</p>}التحصيل يشمل المقدمات. الصافي من دفتر الأستاذ، وأرصدة الغرف قد تشمل أيامًا سابقة.</details>
     </section>

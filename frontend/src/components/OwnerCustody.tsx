@@ -9,6 +9,7 @@ type Row = {
   opening?:number; closing_expected?:number; opening_review?:"verified"|"unsigned"|"unverified"
   shift_no?:number; opened?:string
   collection?:Collection
+  corrections?: {before:number;after:number;items:{room:string;amount:number;journal:string}[]}
   transfers?:WalletRow[]
   session: string; cashier: string; day: string; account: string | null; closed: string
   expected: number; counted: number; variance: number; received: number; remaining: number | null
@@ -187,6 +188,11 @@ export default function OwnerCustody({property,employee=false}: {property: strin
               <p className="text-xs text-zinc-600">معرّف الوردية <bdi>{r.session}</bdi>{!employee && <> · وجهة التحويل {report.main}</>}</p>
               <p>{r.account || "تحقق من ربط الصندوق"} {r.voucher && <bdi> · {r.voucher}</bdi>}</p>
               {r.state === "corrected" && <p>العدّ أدناه كما سُجّل عند الإقفال. أُلغي أثر القبض بالقيد الموضح أعلاه دون صرف نقدي.</p>}
+              {r.corrections && <div className="rounded-lg bg-amber-50 p-3">
+                <strong>تصحيح نقد {r.cashier} · قبل التصحيح {money(r.corrections.before)} · بعده {money(r.corrections.after)} ريال</strong>
+                <p>استبعاد نقد لم يُستلم من تحصيل الوردية دون صرف أو تسليم.</p>
+                {r.corrections.items.map(i=><div key={i.journal}>غرفة {i.room} · استبعاد {money(i.amount)} ريال · <bdi>{i.journal}</bdi></div>)}
+              </div>}
               <h3 className="font-semibold">العهدة النقدية</h3>
               <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {([["المتوقع مع الافتتاحي", r.closing_expected ?? r.expected], ["المعدود",r.closed ? r.counted : null], ["فرق العدّ الأصلي",r.closed ? r.variance : null], ["المستلم", r.state==="conflict"?null:r.received], ["المتبقي", r.remaining]] as const).map(([key,v]) =>

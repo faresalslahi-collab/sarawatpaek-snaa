@@ -7,7 +7,7 @@ export type Report = {
   openShifts?: {session:string; cashier:string}[]
   majlisPreview?: { total: number | null; rows: {stay:string; unit:string; due:number|null; end?:string|null; timing?:"overdue"|"review"|"scheduled"|"unknown"}[] }
   postAudit?: {day:string;checked?:string;revenue?:number;advances?:number;settled?:number;issues:string[];pending:string[]}[]; activity: Activity; holds: string[]; day: string; dates: string[]; auto: boolean; occupied: number; totals: Amounts; rows: Stay[]
-  books: { groups: Record<keyof typeof departments, Group>; verified: boolean; pending: number; unknown: number; other: number | null } }
+  books: { prior_room_corrections?:number; before_prior?:number; groups: Record<keyof typeof departments, Group>; verified: boolean; pending: number; unknown: number; other: number | null } }
 export const tenders = {Cash:"نقد", JIB:"جيب", KURAIMI:"الكريمي", ONE_CASH:"ون كاش", other:"أخرى / مراجعة"}
 export type Tender = keyof typeof tenders
 export type Sector = keyof typeof departments

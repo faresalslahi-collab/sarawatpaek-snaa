@@ -52,6 +52,7 @@ export interface InvoiceData {
   /** the levy's name where it can be chosen per charge, else null */
   levy?: string | null
   folio: {
+    correction?: {paid:number; amount:number; serial:string; journal:string}
     name: string
     property?: string
     status: "Open" | "Closed"
@@ -523,6 +524,7 @@ export default function FolioView() {
     .reduce((sum, line) => sum + Number(line.amount || 0), 0)
   const netByMethod = new Map<string, number>()
   for (const p of folio.payments) {
+    if (folio.correction && String(p.serial_no) === folio.correction.serial) continue
     const method = p.mode || "Other"
     netByMethod.set(method, (netByMethod.get(method) ?? 0) + Number(p.amount || 0))
   }
@@ -1356,7 +1358,7 @@ export default function FolioView() {
               ["دفعة مقدمة غير مخصصة", Math.abs(folio.balance)],
             ] : [
               ["صافي الفاتورة", folio.grand_total],
-              ["صافي المدفوعات", folio.payments_total],
+              ["صافي المدفوعات", folio.correction?.paid ?? folio.payments_total],
               ["المتبقي على النزيل", Math.max(0, folio.balance)],
               ["رصيد لصالح النزيل", Math.max(0, -folio.balance)],
             ]).map(([label, amount]) => (
@@ -1681,6 +1683,11 @@ export default function FolioView() {
           {extraCharges}
         </div>
       )}
+            {branded && folio.correction && <div dir="rtl" className="rounded-lg bg-emerald-50 p-3 print:hidden">
+              <strong>المدفوع الفعلي بعد التصحيح {receiptMoney(folio.correction.paid)}</strong>
+              <p>استُبعد {receiptMoney(folio.correction.amount)} من السند <bdi>{folio.correction.serial}</bdi> لعدم استلام النقد. لم يُصرف مبلغ للنزيل.</p>
+              <small>قيد التصحيح <bdi>{folio.correction.journal}</bdi> · الفاتورة الأصلية أدناه محفوظة قبل التصحيح.</small>
+            </div>}
         {branded && managing && (
           <div dir="rtl" className="grid gap-3 text-sm">
             <div className="flex flex-wrap items-center gap-4">

@@ -70,7 +70,13 @@ def _classify(property, message):
 
 def _finance(report):
     totals = report["activity"]["receipts"]["total"]
-    return [f"تحصيل الأنشطة في كامرا {_number(totals['total'])}",
+    prior = Decimal(str(report.get("books", {}).get("prior_room_corrections", 0)))
+    detail = []
+    if prior:
+        net = Decimal(str(report["activity"]["revenue"]))
+        detail = [f"إيراد الفترة قبل تصحيحات الأيام السابقة {_number(net + prior)} ريال",
+                  f"يُخصم {_number(prior)} ريال لتصحيح قبض غرف عن فواتير سابقة. لا يوجد صرف نقدي. الصافي للمطابقة {_number(net)} ريال."]
+    return detail + [f"تحصيل الأنشطة في كامرا {_number(totals['total'])}",
             " · ".join(f"{label} {_number(totals[key])}" for key, label in TENDERS.items()),
             f"إيراد الأنشطة المثبت في كامرا {_number(report['activity']['revenue'])} · لا يُضاف إلى التحصيل"]
 

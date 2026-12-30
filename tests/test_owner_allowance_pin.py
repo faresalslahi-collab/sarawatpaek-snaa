@@ -147,3 +147,20 @@ class ClosedCash(unittest.TestCase):
             guard_pending_cash(self.bill)
         self.f.local.site='other'
         guard_pending_cash(self.bill)
+
+    def test_pending_departure_notice(self):
+        from kamra.sarawat_stay_allowance import guard_departure, show_blocked_room
+        self.f.cache = Mock()
+        self.other = "pending"
+        stay = NS(property=PROP, status="Checked In", name="S")
+        with self.assertRaises(PermissionError):
+            guard_departure(stay)
+        self.f.cache.set_value.assert_called_once_with("sarawat:blocked:pending",1,expires_in_sec=86400)
+        row = NS(room="R", name="pending")
+        show_blocked_room(row)
+        self.assertEqual(row.blocked_room, "F")
+        self.f.cache.set_value.side_effect = RuntimeError
+        with self.assertRaises(PermissionError):
+            guard_departure(stay)
+        self.other = None
+        guard_departure(stay)
