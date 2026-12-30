@@ -91,50 +91,79 @@ function PeriodPanel({property, dates, back}: {property:string; dates:string[]; 
 }
 
 type Carried = {cashier:string|null; day:string; session:string}
-function Priorities({data,carried}:{data:Report;carried?:Carried[]}) {
+type Snapshot={
+  day:string
+  ledger?:{expense:number;income:number;net:number}
+  departed?:{name:string;balance:number;unit:string}[]
+  desk?:{stats:Record<string,string>;issues:string[];follow:string[];done:string[]}
+  log?:{business_date:string;started_at:string;status:string}[]
+}
+const pretty=(s:string)=>s.replace(/\bAYMEN\b/g,"أيمن").replace(/\bABDO\b/g,"عبدالواحد").replace(/\bFARES\b/g,"فارس")
+function Priorities({data,carried,property,updated}:{data:Report;carried?:Carried[];property:string;updated:string}) {
+  const [extra,setExtra]=useState<Snapshot>()
   const [copied,setCopied]=useState("")
-  const actions:{title:string; detail:string; to:string; label:string}[]=[]
-  for(const m of data.majlisPreview?.rows||[]) {
-    if(m.timing==="scheduled")continue
-    actions.push({title:"مجلس "+m.unit+" · "+(m.timing==="overdue"?"فات موعد المغادرة":"راجع المغادرة"),
-      detail:(m.end?m.end+" · 04:00 بتوقيت اليمن. ":"")+"تحقق من الإخلاء والفاتورة. "+(m.timing==="overdue"?"لن يُسجل النظام المغادرة تلقائيًا.":""),
-      to:"/reservations?open="+encodeURIComponent(m.stay),label:"فتح الحجز"})
+  useEffect(()=>{
+    let live=true
+    call<Snapshot>("kamra.sarawat_advisor.snapshot",{property}).then(s=>{
+      if(live)setExtra(s.day===data.day?s:{day:""})
+    }).catch(()=>{if(live)setExtra({day:""})})
+    return ()=>{live=false}
+  },[property,updated,data.day])
+  const desk=extra?.desk, ledger=extra?.ledger
+  const review="/assistant?view=audit", shifts="/assistant?view=shifts", custody="/cashier/custody"
+  const decision=new Map<string,string>(), staff=new Map<string,string>()
+  for(const h of data.holds)if(!h.startsWith("ورديات مفتوحة"))decision.set(h,shifts)
+  for(const a of desk?.issues||[])decision.set(pretty(a),custody)
+  const audits=(data.postAudit||[]).flatMap(r=>r.issues.map(issue=>({day:r.day,issue})))
+  for(const row of extra?.departed||[]){
+    const related=audits.filter(a=>row.unit && a.issue.split("·")[0].trim()===String(row.unit))
+    const notes=related.map(a=>a.issue.split("·").slice(1).join("·").trim())
+    decision.set("غرفة "+(row.unit||row.name)+" · رصيد بعد المغادرة "+num(row.balance)+" ريال"+(notes.length?" · "+notes.join("، "):"")+" · طابق السند قبل المطالبة",related.length?review:"/billing/"+encodeURIComponent(row.name))
   }
-  for(const r of data.postAudit||[]) for(const issue of r.issues)
-    actions.push({title:issue,detail:"تدقيق "+r.day+" · طابق المستند مع ERPNext ولا تكرر التحصيل.",to:"/assistant?view=audit",label:"مراجعة التدقيق"})
-  for(const row of carried||[])actions.push({title:"وردية سابقة · "+(row.cashier||row.session),detail:row.day+" · راجع تسليم العهدة قبل أي تحصيل جديد.",to:"/cashier/custody",label:"مراجعة العهدة"})
-  for(const h of data.holds.filter(x=>!x.startsWith("ورديات مفتوحة")))actions.push({title:h,detail:"راجع سبب التعليق قبل إقفال اليوم.",to:"/assistant?view=shifts",label:"عرض التفاصيل"})
-  const figures=[["المقبوض اليوم",num(data.activity.receipts.total.total)],["الإيراد المثبت قبل الضريبة",num(data.activity.revenue)],["المتبقي على حسابات الغرف",num(data.totals.due)]]
+  for(const a of audits)if(!extra?.departed?.some(d=>d.unit && a.issue.split("·")[0].trim()===String(d.unit)))
+    decision.set(a.day+" · "+a.issue,review)
+  for(const a of desk?.follow||[])staff.set(pretty(a),custody)
+  if(!desk)for(const r of carried||[])staff.set(pretty(r.cashier||"وردية سابقة")+" · "+r.day+" · راجع العهدة",custody)
+  for(const m of data.majlisPreview?.rows||[])if(m.timing!=="scheduled")
+    staff.set("مجلس "+m.unit+" · تحقق من الإخلاء والفاتورة","/reservations?open="+encodeURIComponent(m.stay))
+  const figures:[string,number][]=[["التحصيل",data.activity.receipts.total.total],["إيراد الأنشطة",data.activity.revenue]]
+  if(ledger)figures.push(["المصروف",ledger.expense],["صافي الدفتر",ledger.net])
+  if(data.totals.due)figures.push(["أرصدة الغرف",data.totals.due])
+  const active=figures.filter(([,v])=>v!==0)
   const balances=data.rows.filter(r=>r.due>0)
-  const text=["ملخص السروات · "+data.day+" · ريال يمني", ...figures.map(([l,v])=>l+" "+v),
-    ...balances.map(r=>"غرفة "+r.unit+" · المتبقي "+num(r.due)),...actions.map(a=>a.title+" — "+a.detail)].join("\n")
-  return <div className="space-y-4">
-    <section className="rounded-2xl bg-emerald-950 p-5 text-white">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">ملخص يوم العمل · {data.day} · ريال يمني</h2>
-        <button className="rounded-lg border border-white/50 px-3 py-1.5 text-sm" onClick={async()=>{
-          try{await navigator.clipboard.writeText(text);setCopied("تم نسخ الملخص")}catch{setCopied("تعذر النسخ")}
-        }}>{copied||"نسخ الملخص"}</button>
-      </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">{figures.map(([l,v])=><Link key={l} className="rounded-xl bg-white/10 p-3 hover:bg-white/20" to="/assistant?view=report">
-        <span className="text-sm">{l}</span><strong className="mt-1 block text-2xl"><bdi>{v}</bdi></strong></Link>)}</div>
-      <p className="mt-3 text-sm text-emerald-100">المقبوض يشمل العربون. الإيراد يظهر عند إثبات الرسوم. المتبقي يشمل أرصدة سابقة.</p>
+  const states:Record<string,string>={Held:"تعليق",Skipped:"تخطّي",Failed:"فشل",Closed:"تم الإقفال"}
+  const log=extra?.log?.map(l=>l.business_date+" · "+l.started_at.slice(0,16)+" · "+(states[l.status]||"غير معروف"))
+  const text=["السروات · "+data.day+" · ريال يمني",...active.map(([k,v])=>k+" "+num(v)),...decision.keys(),...staff.keys()]
+  const card="min-w-0 rounded-xl border border-stone-200 bg-white p-3"
+  function tasks(title:string,rows:Map<string,string>,color:string){
+    const items=Array.from(rows,([label,to])=><Link key={label} className="block border-t border-black/5 py-2 hover:underline" to={to}>{label} ‹</Link>)
+    return <section className={card}><h2 className={"mb-1 font-bold "+color}>{title}{items.length?" · "+items.length:""}</h2>
+      {items.length?items.slice(0,3):<p className="text-zinc-500">لا طلبات في السجلات المتاحة</p>}
+      {items.length>3&&<details><summary>بقية الحالات ({items.length-3})</summary>{items.slice(3)}</details>}</section>
+  }
+  return <div className="space-y-2 text-sm leading-6 tabular-nums [&_summary]:cursor-pointer [&_summary]:font-semibold">
+    <section className="rounded-xl bg-emerald-950 px-4 py-3 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">ملخص اليوم · ريال يمني</h2>
+        <button className="rounded-lg border border-white/40 px-2" onClick={async()=>{try{await navigator.clipboard.writeText(text.join("\n"));setCopied("تم النسخ")}catch{setCopied("تعذر النسخ")}}}>{copied||"نسخ الملخص"}</button></div>
+      <div className="my-1 flex flex-wrap gap-x-6 gap-y-1">{active.map(([k,v])=><Link key={k} to="/assistant?view=report">{k} <bdi className="text-lg font-bold">{num(v)}</bdi></Link>)}</div>
+      <details className="text-emerald-100"><summary>{!data.activity.revenue&&!data.activity.receipts.total.total?"لا تحصيل أو إيراد مسجل اليوم · ":""}تفاصيل الأرقام</summary>
+        {figures.map(([k,v])=><p key={k}>{k} · {num(v)}</p>)}
+        {ledger&&<p>إيراد الدفتر · {num(ledger.income)}</p>}التحصيل يشمل المقدمات. الصافي من دفتر الأستاذ، وأرصدة الغرف قد تشمل أيامًا سابقة.</details>
     </section>
-    <section className="rounded-xl border bg-white p-4">
-      <h2 className="mb-2 font-semibold">ما يحتاج متابعتك الآن</h2>
-      {!carried && <p role="alert">تعذّر فحص الورديات السابقة.</p>}
-      {!actions.length && <p>لم تظهر حالات عاجلة في البيانات المتاحة.</p>}
-      {actions.map((a,i)=><div key={i} className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 py-3">
-        <div className="min-w-0"><strong className="text-amber-950">{a.title}</strong><p className="mt-1 text-sm text-zinc-600">{a.detail}</p></div>
-        <Link className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900" to={a.to}>{a.label}</Link></div>)}
-    </section>
-    <section className="rounded-xl border bg-white p-4">
-      <h2 className="font-semibold">على من المتبقي؟</h2>
-      {!balances.length && <p className="text-sm">لا تظهر أرصدة موجبة على حسابات الغرف المعروضة.</p>}
-      {balances.map(r=><Link key={r.stay} className="mt-2 flex flex-wrap justify-between gap-2 rounded-lg bg-stone-50 p-3" to={"/reservations?open="+encodeURIComponent(r.stay)}>
-        <span>غرفة {r.unit} · {r.discrepancies?"راجع الرصيد":"فتح الحجز"}</span><strong>{num(r.due)} ريال</strong></Link>)}
-    </section>
-    <Link className="block rounded-lg border bg-white p-3 text-emerald-900" to="/assistant?view=shifts">ورديات يوم العمل · {data.openShifts?.map(s=>s.cashier).join("، ")||"راجع الورديات"}</Link>
+    {!extra?<p>جارٍ فحص العهد والسجل…</p>:(!ledger||!desk||!extra.departed||!extra.log)&&<p role="alert">تعذرت قراءة بعض البيانات · {[!ledger&&"الدفتر",!desk&&"العهد",!extra.departed&&"المغادرات",!extra.log&&"السجل"].filter(Boolean).join("، ")}</p>}
+    <div className="grid gap-2 md:grid-cols-2">
+      {tasks("يحتاج قرارك",decision,"text-rose-800")}
+      {tasks("متابعة الموظف",staff,"text-amber-800")}
+      <section className={card}><h2 className="font-bold">أداء الاستقبال اليوم</h2>
+        {Object.entries(desk?.stats||{}).map(([k,v])=><p key={k}><b>{pretty(k)}</b> · {v.split("، ").filter(x=>!x.endsWith(" 0")).join("، ")}</p>)}
+        <Link className="text-emerald-900 underline" to="/assistant?view=ask">اسأل عن موظف أو يوم آخر</Link></section>
+      <section className={card}><details><summary className="text-emerald-800">تمت المعالجة · آخر العهد الموثقة</summary>
+        {desk?.done.map(x=><p key={x}>{pretty(x)}</p>)}{desk&&!desk.done.length&&"لا توجد عهد موثقة"}</details>
+        <details className="mt-1"><summary>ماذا نفّذ المدير المالي؟</summary>آخر محاولات الإقفال المجدولة · يوم العمل ثم وقت المحاولة
+          {log?.map((x,i)=><p key={i}>{x}</p>)}{log&&!log.length&&"لا توجد محاولة مسجلة"}</details>
+        {log?.[0]&&<p className="text-xs text-zinc-600">آخر محاولة · {log[0]}</p>}</section>
+    </div>
+    {!!balances.length&&<details className={card}><summary>على من المتبقي؟</summary>{balances.map(r=><Link key={r.stay} className="block" to={"/reservations?open="+encodeURIComponent(r.stay)}>غرفة {r.unit} · {num(r.due)} ريال</Link>)}</details>}
   </div>
 }
 
@@ -151,7 +180,7 @@ export default function SarawatDaily({ property, updated, view, carried, busines
     return () => { active = false }
   }, [property, day, updated])
   if(!day && data && data.day!==businessDate)return <p role="alert">تغيّر يوم العمل. حدّث التقرير قبل المراجعة.</p>
-  if(data && view==="today")return <Priorities key={updated} data={data} carried={carried}/>
+  if(data && view==="today")return <Priorities key={data.day} property={property} updated={updated} data={data} carried={carried}/>
   if(periodDates) return <section className="space-y-4 rounded-xl border bg-white p-5">
     <h2 className="text-lg font-semibold">تقرير المدير المالي لفترة</h2>
     <PeriodPanel property={property} dates={periodDates} back={()=>setPeriodDates(undefined)} />

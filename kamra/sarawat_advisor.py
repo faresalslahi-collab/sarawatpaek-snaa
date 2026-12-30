@@ -380,3 +380,65 @@ def inquiry(property: str, message: str, smart: int = 0):
         if not critical and not followup:
             parts.append(["لم يظهر تنبيه مالي ضمن الفحوص المتاحة. راجع ملخص اليوم للتفاصيل."])
     return "\n\n".join("\n".join(part) for part in parts + details)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session", "view_tills")
+def snapshot(property: str):
+    """Owner-only dashboard. Never infer who performed an action from the till balance."""
+    _guard(property)
+    if is_agent_identity() or frappe.flags.get("kamra_agent_call") or not _valid():
+        frappe.throw("للمالك فقط", frappe.PermissionError)
+    day = str(frappe.db.get_value("Property", property, "business_date"))
+    result = {"day": day}
+
+    def read(key, fn):
+        try:
+            result[key] = fn()
+        except frappe.PermissionError:
+            raise
+        except Exception:
+            result[key] = None
+
+    def ledger():
+        income, expense = _ledger_values(day)
+        return {"expense": expense, "net": income - expense, "income": income}
+
+    def custody():
+        from kamra.sarawat_custody import overview
+        rows = [r for r in overview(property)["rows"] if r["day"] <= day]
+        names = {"AYMEN", "ABDO"}
+        stats = {name: performance([r for r in rows if r["cashier"] == name and r["day"] == day])
+                 for name in sorted(names)}
+        issues, done, follow = [], [], []
+        for r in rows:
+            c = r["collection"]
+            label = f"{r['cashier']} · {r['day']} · وردية {r['shift_no']}"
+            if r.get("variance") or r["state"] in ("review", "conflict") or c["review"]:
+                reason = (f"فرق عدّ {_number(r['variance'])} ريال" if r.get("variance")
+                          else "راجع مطابقة الحوالة" if c["review"] else "طابق العهدة مع السندات")
+                issues.append(label + " · " + reason)
+            elif r["state"] == "pending":
+                target = issues if r.get("requested") else follow
+                target.append(label + (" · راجع طلب الاستلام" if r.get("requested") else " · بانتظار طلب التسليم")
+                              + f" · {_number(c['due'])} ريال")
+            elif r["state"] == "open":
+                follow.append(label + " · مفتوحة، طابق النقد عند الانتهاء")
+            elif r["state"] in ("received", "corrected") and r.get("voucher"):
+                done.append(label + " · " + STATES[r["state"]] + " · " + r["voucher"])
+        return dict(stats=stats, issues=issues, follow=follow, done=done[:5])
+
+    read("ledger", ledger)
+    read("desk", custody)
+    read("departed", lambda: frappe.db.sql("""
+        SELECT f.name, f.balance, room.room_number AS unit FROM `tabFolio` f
+        JOIN `tabReservation` r ON f.reservation=r.name AND f.property=r.property
+        LEFT JOIN `tabRoom` room ON room.name=r.room AND room.property=r.property
+        WHERE f.property=%s AND r.status='Checked Out' AND f.balance>0
+        ORDER BY f.balance DESC""", (property,), as_dict=True))
+    read("log", lambda: frappe.get_all("Night Audit Log",
+        filters=dict(property=property, run_trigger="Scheduled"),
+        fields=["business_date", "started_at", "status"], order_by="started_at desc", limit_page_length=5))
+    if day != str(frappe.db.get_value("Property", property, "business_date")):
+        frappe.throw("تغيّر يوم العمل. حدّث الشاشة.")
+    return result

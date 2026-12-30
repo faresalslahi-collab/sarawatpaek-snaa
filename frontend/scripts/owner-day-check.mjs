@@ -9,6 +9,7 @@ export default function Empty(){return null}
 export async function call(path){
  if(path.endsWith(".overview"))return {date:"2026-12-29",counts:{open:1},carried:[]}
  if(path.endsWith(".alerts"))return {holds:[],differences:1,pending:2,custody:1}
+ if(path.endsWith(".snapshot"))return {day:"2026-12-29",ledger:{expense:0,income:18000,net:18000},departed:[{unit:"103",balance:3000,name:"A"}],desk:{stats:{AYMEN:"ورديات 1، تحصيل مسجل 0، عهد مستلمة 0"},issues:["AYMEN · فرق عدّ -1 ريال"],follow:["ABDO · انتظار التسليم"],done:["ABDO · TEST-JV"]},log:[{business_date:"2026-12-28",started_at:"2026-12-29 11:00:00",status:"Held"}]}
  if(path.endsWith(".daily"))return {day:"2026-12-29",dates:["2026-12-29"],holds:[],activity:{receipts:{total:{total:12000}},revenue:18000},totals:{due:6000},rows:[{unit:"101",stay:"demo",due:6000}],openShifts:[{session:"S",cashier:"موظف تجريبي"}],books:{groups:{}},majlisPreview:{rows:[{unit:"102",end:"2026-12-28",timing:"overdue",stay:"M"}]},postAudit:[{day:"2026-12-28",issues:["103 · مراجعة تسوية مقدم"],pending:["104","105"]}]}
  throw Error(path)
 }
@@ -45,6 +46,14 @@ try{
  await p.setContent('<html dir="rtl" lang="ar"><style>'+css+'</style><body class="bg-stone-50 p-4"><div>السروات بارك · نموذج ببيانات تجريبية</div><div id="root"></div></body></html>')
  await p.addScriptTag({content:code.outputFiles[0].text})
  await p.getByText("على من المتبقي؟").waitFor()
+ await p.getByText(/فرق عدّ -1/).waitFor()
+ assert.equal(await p.getByText(/مراجعة تسوية مقدم/).count(),1)
+ assert.equal(await p.getByText(/TEST-JV/).isVisible(),false)
+ assert.equal(await p.getByText("المصروف · 0").isVisible(),false)
+ await p.getByText(/تمت المعالجة/).click()
+ assert(await p.getByText(/TEST-JV/).isVisible())
+ await p.getByText(/تمت المعالجة/).click()
+ assert(await p.getByText(/آخر محاولة.*تعليق/).isVisible())
  assert.equal(await p.locator("table").count(),0)
  if(process.env.OWNER_SAMPLE)await p.screenshot({path:process.env.OWNER_SAMPLE,fullPage:true})
  await p.setViewportSize({width:375,height:800})

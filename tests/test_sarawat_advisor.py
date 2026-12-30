@@ -179,3 +179,21 @@ class Advisor(unittest.TestCase):
         self.assertIn("صافي الدفتر 200", result)
         self.assertIn("تعذرت قراءة أنشطة", result)
         self.assertEqual(result.count("تحصيل الأنشطة"), 1)
+
+    def test_dashboard(self):
+        row = dict(cashier="AYMEN", day=self.day, shift_no=1, closed="12:00",
+                   state="review", variance=-1, voucher="", transfers=[],
+                   collection=dict(review=False, total=48000,cash=48000,due=None))
+        sys.modules["kamra.sarawat_custody"].overview = lambda p:dict(rows=[row,
+            dict(row,state="received",cashier="ABDO",voucher="JV-1",variance=0),
+            dict(row,state="pending",day="2026-01-01",variance=0,collection=dict(row["collection"],due=100))])
+        result = self.api["snapshot"]("fixture")
+        self.assertEqual(result["ledger"]["net"],850)
+        self.assertIn("-1",result["desk"]["issues"][0])
+        self.assertIn("JV-1",result["desk"]["done"][0])
+        self.assertIn("100",result["desk"]["follow"][0])
+        self.db.set_value.assert_not_called()
+        self.sender.assert_not_called()
+        self.flags["kamra_agent_call"]=True
+        with self.assertRaises(PermissionError):
+            self.api["snapshot"]("fixture")

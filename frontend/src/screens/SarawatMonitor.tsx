@@ -114,33 +114,37 @@ export default function SarawatMonitor({ property }: { property: string }) {
     } finally { setBusy(false) }
   }
   const button = "rounded-lg bg-brand-700 px-4 py-2 text-white disabled:opacity-40"
-  return <main dir="rtl" className="mx-auto max-w-4xl space-y-5 text-right">
+  return <main dir="rtl" className="mx-auto max-w-5xl space-y-3 text-right">
     <header className="flex items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold">المدير المالي</h1>
         <p className="text-sm text-zinc-600">يوم العمل {info?.date || "—"} · آخر تحديث {time || "—"}</p></div>
       <button className={button} onClick={refresh}>تحديث</button>
     </header>
-    <nav aria-label="أقسام المدير المالي" className="flex flex-wrap gap-2">
+    <nav aria-label="أقسام المدير المالي" className="flex gap-1 overflow-x-auto pb-1 whitespace-nowrap">
       {views.map(([key,label])=><Link key={key} aria-current={view===key?"page":undefined} to={"/assistant?view="+key}
         className={"rounded-lg border px-3 py-2 text-sm "+(view===key?"bg-emerald-950 text-white":"bg-white hover:border-emerald-800")}>{label}</Link>)}
     </nav>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
       {view==="ask" && <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
-        <p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
+        <details><summary className="cursor-pointer text-sm">روابط المراجعة</summary><p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
         <div className="flex flex-wrap gap-3 text-sm font-medium text-emerald-900 underline">
           <Link to="/assistant?view=invoices">مراجعة الفواتير المتأخرة</Link>
           <Link to="/cashier/custody">مراجعة العهد</Link>
           <Link to="/allowances">طلبات الخصم</Link>
-        </div>
+        </div></details>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
-          {["أولويات اليوم","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام","تحصيل أمس","مقارنة الأسبوع","مقارنة الشهر","حالة واتساب","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
+          {["أولويات اليوم","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام"].map(q=>
+            <button type="button" key={q} disabled={busy || !!plan} className="rounded-lg border px-2 py-1 text-sm" onClick={()=>void inquire(q)}>{q}</button>)}
+          <details><summary className="cursor-pointer p-2 text-sm font-semibold">أسئلة أخرى</summary>
+          {["تحصيل أمس","مقارنة الأسبوع","مقارنة الشهر","حالة واتساب","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
             <button key={q} disabled={busy || !!plan} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
+          </details>
         </div>
         {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>{setPlan(undefined);setMessage("")}} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
-          <textarea rows={2} dir="auto" aria-label="سؤال المدير المالي" placeholder="اسأل مثلًا «ليش فرق أيمن؟» أو «كم حصلنا أمس؟» أو «هل عبدالواحد سلّم؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
+          <textarea rows={1} dir="auto" aria-label="سؤال المدير المالي" placeholder="اسأل مثلًا «ليش فرق أيمن؟» أو «كم حصلنا أمس؟» أو «هل عبدالواحد سلّم؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
           {info.configured && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={smart} disabled={busy} onChange={e=>setSmart(e.target.checked)}/>
             استخدام OpenAI لاختيار التقرير عند إرسال سؤالي. يُرسل نص السؤال فقط وقد تُحتسب تكلفة. تجنّب البيانات الشخصية والأسرار.
@@ -152,22 +156,15 @@ export default function SarawatMonitor({ property }: { property: string }) {
               <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
-            {answer && <nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
+            {answer && <details><summary className="cursor-pointer text-sm">روابط التفاصيل</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
               {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
               {/سند|مطابق|فرق/.test(answer) && <Link to="/assistant?view=shifts">سندات الورديات</Link>}
               {/مقدم|تسوية|تدقيق/.test(answer) && <Link to="/assistant?view=audit">فحص التسوية</Link>}
               {/غرفة|فاتورة|مغادرة/.test(answer) && <Link to="/assistant?view=invoices">متابعة المغادرات</Link>}
               {/خصم/.test(answer) && <Link to="/allowances">مراجعة الخصم</Link>}
               {/الفترة|إيراد|تحصيل/.test(answer) && <Link to="/assistant?view=report">تفاصيل التقرير</Link>}
-            </nav>}
-            {answer && answer.split("\n\n").map((part,i)=>{
-              const [title,...body]=part.split("\n")
-              const priority=title==="أولويات المراجعة"
-              return <section key={i} className={"min-w-0 break-words rounded-xl p-3 text-sm leading-7 tabular-nums "+(priority?"bg-amber-50 text-amber-950":"bg-zinc-50")}>
-                <h3 className="font-semibold">{title}</h3>
-                {body.map((line,j)=><p className="mt-1 border-t border-black/5 pt-1" key={j}>{line}</p>)}
-              </section>
-            })}
+            </nav></details>}
+            {answer && <Answer key={answer} text={answer}/>}
           </div>
         </form>}
       </section>}
@@ -215,4 +212,28 @@ export default function SarawatMonitor({ property }: { property: string }) {
         <SarawatDaily key={view} view={view} property={property} updated={time} carried={info.carried} businessDate={info.date}/>}
     </>}
   </main>
+}
+
+function Answer({text}:{text:string}){
+  const parts=text.split("\n\n")
+  const first=parts.find(p=>p.startsWith("أولويات المراجعة\n"))
+  const lines=(part:string)=>part.split("\n").filter(Boolean)
+  const primary=lines(first||parts[0])
+  const rest=parts.filter(p=>p!==(first||parts[0]))
+  return <div className="space-y-2 break-words text-sm leading-6">
+    <section className="rounded-lg bg-emerald-50 p-3">
+      <strong>{primary[0]}</strong>
+      {primary.slice(1,6).map((x,i)=><p key={i} className="border-t border-black/5 py-1">{x}</p>)}
+      {primary.length>6&&<details><summary className="cursor-pointer">عرض الباقي</summary>{primary.slice(6).map((x,j)=><p key={j}>{x}</p>)}</details>}
+    </section>
+    {rest.map((p,i)=>{
+      const [label,...body]=lines(p)
+      if(!body.length)return label&&!first?<p key={i}>{label}</p>:null
+      const compact=first||body.length>6||label==="العهد والحوالات"
+      return <details key={i} open={!compact} className="rounded-lg border px-3 py-2">
+        <summary className="cursor-pointer font-semibold">{label}</summary>
+        {body.map((x,j)=><p key={j} className="border-t border-black/5 py-1">{x}</p>)}
+      </details>
+    })}
+  </div>
 }
