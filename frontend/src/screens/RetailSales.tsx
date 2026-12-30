@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { frappeFetch } from "../lib/api"
 
 type Employee = {
-  employee:string; count:number; gross:number; net:number; cash:number; transfers:number; other:number; refunds:number
+  employee:string; count:number; gross:number; net:number; cash:number; transfers:number; room:number;credit:number;advance:number;other:number; refunds:number
   receipts:{order:string;time:string;mode:string;amount:number;refund:boolean}[]
 }
 type Report = { day:string; current:string; net:number
@@ -39,7 +39,7 @@ export default function RetailSales(){
       <div className="rounded-xl bg-emerald-950 p-5 text-white">
         <p>صافي مبيعات المنفذين بعد المرتجعات</p>
         <strong className="block py-1 text-2xl">{money(report.net)}</strong>
-        <p className="text-xs">بالريال اليمني · للمتابعة فقط · الحوالات المعلّقة خارج الإجمالي</p>
+        <p className="text-xs">التحميل والآجل والرصيد الدائن خارج عهدة النقد · الحوالات المعلّقة خارج الإجمالي</p>
       </div>
       <div className="grid items-start gap-4 md:grid-cols-2">
         {report.outlets.map(o=><article key={o.title} className="rounded-xl border bg-white p-4">
@@ -47,13 +47,13 @@ export default function RetailSales(){
             <h2 className="text-lg font-bold">{o.title}</h2>
             <strong className="text-lg text-emerald-900">{money(o.net)}</strong>
           </div>
-          <p className="mt-1 text-gray-600">المكلّف بالمنفذ {o.assigned||"غير محدد"} · عدد الفواتير المدفوعة {o.count}</p>
+          <p className="mt-1 text-gray-600">المكلّف بالمنفذ {o.assigned||"غير محدد"} · عدد فواتير البيع {o.count}</p>
           {!o.employees.length&&<p className="mt-4 rounded-lg bg-gray-50 p-3">لا توجد مبيعات أو مرتجعات مسجلة في هذا اليوم.</p>}
           {o.employees.map((e,i)=><div key={i} className="mt-4 space-y-2 border-t pt-3">
             <div className="flex justify-between font-bold"><span>{e.employee}</span><span>الصافي {money(e.net)}</span></div>
             <p>المبيعات {money(e.gross)} · عدد الفواتير {e.count}</p>
             <div className="flex flex-wrap gap-2 text-xs">
-              {Object.entries({"نقدًا":e.cash,"حوالات":e.transfers,"أخرى":e.other,"مرتجعات":e.refunds})
+              {Object.entries({"نقدًا":e.cash,"حوالات":e.transfers,"على الغرفة":e.room,"آجل":e.credit,"رصيد دائن":e.advance,"أخرى":e.other,"مرتجعات":e.refunds})
                 .filter(([,v])=>Number(v)!==0).map(([k,v])=><span className="rounded bg-gray-100 p-2" key={k}>{k} {money(v)}</span>)}
             </div>
             <details><summary className="cursor-pointer text-emerald-900">تفاصيل العمليات ({e.receipts.length})</summary>

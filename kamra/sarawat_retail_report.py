@@ -16,14 +16,14 @@ def _summary(rows):
     for row in rows:
         employee = employees.setdefault(row.posted_by, dict(
             employee=row.employee or row.posted_by or "غير محدد", count=0, gross=0, refunds=0,
-            cash=0, transfers=0, other=0, net=0, receipts=[]))
+            cash=0, transfers=0, room=0, credit=0, advance=0, other=0, net=0, receipts=[]))
         amount = Decimal(str(row.amount))
         if row.kind == "Payment":
             if row.pos_order not in orders:
                 employee["count"] += 1
                 orders.add(row.pos_order)
             employee["gross"] += amount
-            key = {"Cash": "cash", "Bank Transfer": "transfers"}.get(row.mode, "other")
+            key = {"Cash": "cash", "Bank Transfer": "transfers","على الغرفة":"room","آجل":"credit","رصيد دائن":"advance"}.get(row.mode, "other")
             employee[key] += amount
         else:
             employee["refunds"] -= amount
@@ -61,6 +61,19 @@ def sales(day: str = ""):
               AND c.docstatus<2 AND o.docstatus<2
             ORDER BY c.posted_at DESC, c.name DESC
         """, (PROPERTY, selected, outlet), as_dict=True)
+        # Invoiced separately. Never add these to a till or count a future room payment twice.
+        charges = frappe.db.sql("""
+            SELECT o.name AS pos_order, o.owner AS posted_by, u.full_name AS employee,
+                o.creation AS posted_at, o.order_total AS amount, 'Payment' AS kind,
+                CASE WHEN o.posted_to_folio=1 THEN 'على الغرفة'
+                     WHEN o.notes='Retail:Advance' THEN 'رصيد دائن' ELSE 'آجل' END AS mode
+            FROM `tabPOS Order` o LEFT JOIN `tabUser` u ON u.name=o.owner
+            WHERE o.property=%s AND o.business_date=%s AND o.outlet=%s AND o.status='Delivered'
+              AND o.paid=0 AND o.docstatus<2 AND o.nc=0
+              AND (o.posted_to_folio=1 OR o.notes IN ('Retail:Credit','Retail:Advance'))
+            ORDER BY o.creation DESC
+        """, (PROPERTY, selected, outlet), as_dict=True)
+        rows.extend(charges)
         user = frappe.db.get_value("Cashier", dict(property=PROPERTY, cashier_id=cashier_id, disabled=0), "user")
         assigned = frappe.db.get_value("User", user, "full_name") if user else None
         outlets.append(dict(title=title, assigned=assigned, **_summary(rows)))

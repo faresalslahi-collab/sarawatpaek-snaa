@@ -275,6 +275,15 @@ class POSOrder(Document):
 			# room bills: guard_room_posting has already insisted on a
 			# checked-in stay; on_update posts the bill to its folio
 			return
+		# A separate receivable must already be submitted within this transaction.
+		ctx = getattr(frappe.flags, "sarawat_counter", None)
+		if ctx and ctx.order == self.name and ctx.get("customer_invoice") and ctx.actor == frappe.session.user:
+			from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
+			if (frappe.local.site == OFFICIAL and self.property == PROPERTY and self.outlet == ctx.outlet
+					and ctx.activity in ("grocery", "shisha") and ctx.provider in ("Credit", "Advance")
+					and frappe.db.exists("Sales Invoice", dict(name=ctx.customer_invoice, docstatus=1,
+						customer=ctx.customer, company="sarawatpark", grand_total=self.order_total))):
+				return
 		if not any(not it.voided for it in self.items):
 			return
 		frappe.throw(_(

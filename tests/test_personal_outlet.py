@@ -60,3 +60,27 @@ class Outlet(unittest.TestCase):
         self.assertRaises(ValueError,check,"P-البقالة")
         row.cashier_terminal="P-FARES"
         self.assertRaises(PermissionError,check,"P-البقالة")
+
+    def test_open_with_lock_and_prevent_duplicate(self):
+        self.f.db.get_value=lambda *a,**kw:"P"
+        calls=[]
+        def sql(stmt, args, as_dict):
+            self.assertIn("FOR UPDATE",stmt)
+            self.assertEqual(args, ("P","u"))
+            return self.data["Cashier Session"] if calls else []
+        self.f.db.sql=sql
+        self.f.get_all=lambda dt,filters,fields:self.data[dt]
+        with patch.dict("sys.modules",{"kamra":Row(cashier=Row(_open_session=lambda *a:calls.append(a))),
+                "kamra.authz":Row(require_cashier_pin=lambda prop:None)}):
+            self.assertTrue(self.m["shift"]("open","","")["ok"])
+            self.assertRaises(PermissionError,self.m["shift"],"open","","")
+            self.assertEqual(calls,[("P",0,None,"P-صندوق البقالة")])
+
+    def test_preflight(self):
+        self.f.db.sql=lambda *a,**kw:[]
+        self.f.db.exists=lambda dt,*a:dt!="Cashier Session"
+        with patch.dict('sys.modules',{'kamra.sarawat_current_till':Row(require_reception_day=lambda p:None)}):
+            a=self.m["assignment"]()
+            self.assertIsNone(self.m["readiness"](a))
+            self.f.db.exists=lambda *args:True
+            self.assertRaises(ValueError,self.m["readiness"],a)

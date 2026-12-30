@@ -62,14 +62,31 @@ def require_session(outlet, session=None):
 	return rows[0].name
 
 
+def open_sessions():
+	"""Current locking read shared with the outlet readiness check (no shift creation)."""
+	return frappe.db.sql("""SELECT name, cashier, cashier_terminal, outlet
+		FROM `tabCashier Session` WHERE property=%s AND `user`=%s AND status='Open'
+		FOR UPDATE""", (PROPERTY, frappe.session.user), as_dict=True)
+
+
+def readiness(a):
+	from kamra.sarawat_current_till import require_reception_day
+	require_reception_day(PROPERTY)
+	rows = open_sessions()
+	check(not rows or (len(rows)==1 and rows[0].cashier == a.cashier and
+		rows[0].cashier_terminal == a.terminal and rows[0].outlet == a.outlet))
+	if not rows and frappe.db.exists("Cashier Session", dict(cashier_terminal=a.terminal, status="Open")):
+		frappe.throw("الصندوق مشغول بوردية أخرى.")
+	return rows[0].name if rows else None
+
+
 def shift(action, session, counted):
 	from kamra import cashier
 	from kamra.authz import require_cashier_pin
 	check(frappe.db.get_value("Property", PROPERTY, "name", for_update=True))
 	a = assignment()
 	require_cashier_pin(PROPERTY)
-	rows = frappe.get_all("Cashier Session", filters=dict(property=PROPERTY, user=frappe.session.user,
-		status="Open"), fields=["name", "cashier", "cashier_terminal", "outlet"], for_update=True)
+	rows = open_sessions()
 	if action == "open":
 		check(not rows and not session and not counted)
 		cashier._open_session(PROPERTY, 0, None, a.terminal)

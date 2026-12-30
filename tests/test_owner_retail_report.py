@@ -23,6 +23,9 @@ class RetailReport(unittest.TestCase):
                 ('D','one','Payment','Cash',900)]):
             db.execute("INSERT INTO `tabCashier Transaction` VALUES (?,?,?,?,?,?,'2026-12-30 20:00','P','2026-12-30',0)",
                        (n,who,order,kind,mode,value))
+        for field in "owner creation order_total posted_to_folio notes business_date nc".split():
+            db.execute("ALTER TABLE `tabPOS Order` ADD COLUMN "+field)
+        self.db=db
         db.row_factory=sqlite3.Row
         def query(sql,params,as_dict):
             return [Row(**dict(r)) for r in db.execute(sql.replace('%s','?'),params)]
@@ -57,3 +60,11 @@ class RetailReport(unittest.TestCase):
         self.f.session.user='owner'
         self.f.local.site='another'
         self.assertRaises(PermissionError,self.sales)
+
+    def test_non_cash(self):
+        for i,n in enumerate(["Retail:Credit","Retail:Advance","Room"]):
+            self.db.execute("INSERT INTO `tabPOS Order` VALUES (?,'P','P-البقالة',0,'Delivered',0,'one','',500,?,?,'2026-12-30',0)",(str(i),int(i==2),n))
+        r=self.sales()
+        self.assertEqual(r['net'],4600)
+        a=next(x for x in r['outlets'][0]['employees'] if x['employee']=="First")
+        self.assertEqual((a['cash'],a['credit'],a['advance'],a['room']),(700,500,500,500))
