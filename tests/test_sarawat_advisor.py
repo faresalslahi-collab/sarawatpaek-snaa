@@ -197,3 +197,13 @@ class Advisor(unittest.TestCase):
         self.flags["kamra_agent_call"]=True
         with self.assertRaises(PermissionError):
             self.api["snapshot"]("fixture")
+
+    def test_zero_shift_still_visible(self):
+        from kamra.sarawat_insights import shift_priorities
+        row = dict(day=self.day,transfers=[],cashier="desk",state="open",
+                   collection=dict(due=0,review=False,pending=150,approved=0))
+        urgent,later = shift_priorities([row],self.day)
+        self.assertIn("مفتوحة",later[0])
+        self.assertNotIn("0 ريال",later[0])
+        self.assertIn("150",urgent[0])
+        self.assertNotIn("الترحيل",urgent[0])

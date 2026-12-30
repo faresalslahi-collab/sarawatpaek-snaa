@@ -96,10 +96,13 @@ def shift_priorities(rows, day):
                 issue += f" · فرق {show(row['variance'])} ريال · افتتاحي {show(row['opening'])} · المتوقع {show(row['closing_expected'])} · المعدود {show(row['counted'])}"
             urgent.append(f"{who} · {issue}. راجع السندات دون إعادة التحصيل.")
         if c.get("approved") or c.get("pending"):
-            urgent.append(f"{who} · بانتظار الاعتماد {show(c['pending'])} · بانتظار الترحيل {show(c['approved'])}. تحقق من المحفظة والقيد.")
+            waiting = " · ".join(f"{label} {show(c[key])}" for key, label in
+                                (("pending", "بانتظار الاعتماد"), ("approved", "بانتظار الترحيل")) if c.get(key))
+            urgent.append(f"{who} · {waiting}. تحقق من المحفظة والقيد.")
         if state == "pending" and c["due"] is not None:
             task = "طابق النقد فعليًا قبل تأكيد الاستلام" if row.get("requested") else ("بانتظار طلب الموظف" if row.get("needs_request") else "راجع استلام العهدة")
             urgent.append(f"{who} · {task} · {show(c['due'])} ريال.")
         if state == "open" and c["due"] is not None:
-            later.append(f"{who} · عند انتهاء الوردية طابق النقد. المطلوب تقديريًا {show(c['due'])} ريال.")
+            estimate = f" · المطلوب تقديريًا {show(c['due'])} ريال" if c["due"] else ""
+            later.append(f"{who} · مفتوحة، طابق النقد عند الانتهاء{estimate}.")
     return list(dict.fromkeys(urgent)), later
