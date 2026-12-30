@@ -3962,9 +3962,16 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		frappe.throw(_("This allowance was already {0}.").format(
 			_(req.status).lower()))
 	approver = (supervisor or "").strip() or frappe.session.user
-	if cint(approve) and approver == req.requested_by:
-		frappe.throw(_("You asked for this allowance; another manager approves it."),
-		             frappe.PermissionError)
+	self_approval = cint(approve) and approver == req.requested_by
+	if self_approval:
+		from kamra.sarawat_stay_allowance import signed_owner, valid_input
+		if not (signed_owner(req.property, approver) and not supervisor and not supervisor_pin
+		        and isinstance(pin, str) and pin.strip() and req.get("kind") == "Allowance"
+		        and req.get("channel") == "Desk" and not req.get("serial")
+		        and req.reservation and not req.get("city_ledger_account")
+		        and valid_input(req.amount, req.gst_rate, req.reason)):
+			frappe.throw(_("You asked for this allowance; another manager approves it."),
+			             frappe.PermissionError)
 	if not _may_approve_allowance(req.property, approver):
 		frappe.throw(_("{0} can't approve allowances here. It needs: {1}.").format(
 			approver, ", ".join(_(r) for r in _allowance_approver_roles(req.property))),
@@ -3978,6 +3985,8 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	else:
 		_pin_guard(req.folio, pin)
 	note = (note or "").strip()
+	if self_approval:
+		note = "اعتماد المالك لطلب خصمه برمز PIN" + (" / " + note if note else "")
 	early_room = None
 	if cint(approve) and req.get("kind") == "Closed Folio Correction":
 		from kamra_erpnext_integration.closed_folio_correction import post
@@ -4002,6 +4011,12 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		from kamra.sarawat_stay_allowance import scoped, check_bill
 		if scoped(req.property) and "عكس قبض غير مستلم" not in req.reason:
 			bill = frappe.get_doc("Folio", req.folio, for_update=True)
+			if self_approval and (bill.property != req.property or bill.folio_type != "Guest"):
+				frappe.throw("اعتماد طلبك مخصص لخصم إقامة في هذا الفندق فقط.", frappe.PermissionError)
+			if self_approval and frappe.db.get_value("Allowance Request", {
+				"folio": req.folio, "name": ["!=", req.name], "status": ["in", ["Pending", "Approved"]],
+			}, "name", for_update=True):
+				frappe.throw("يوجد طلب آخر أو خصم معتمد لهذا الحساب. راجع الفاتورة.")
 			if bill.folio_type == "Guest":
 				if bill.reservation != req.reservation:
 					frappe.throw("تغير الحجز المرتبط بالطلب.")
