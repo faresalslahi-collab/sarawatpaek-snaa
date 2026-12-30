@@ -9,7 +9,7 @@ import { officialSite, walletNames } from "../lib/officialWallets"
 import { useWalletCheck, OutletLookup, ApprovedWallet } from "./WalletCheck"
 
 type Ticket = { ticket:string; hall:string; qr_image:string }
-type State = {personal?:boolean;ownShift?:string;setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
+type State = {totals?:{bills:number;net:number;expected:number;cash:number};personal?:boolean;ownShift?:string;setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
   items:{name:string;item_name:string;price:number;item_code?:string;barcodes?:string[];image?:string;available_qty?:number;blocked?:string}[];providers:string[]
   rows:{summary?:string;name:string;own:boolean;status:string;collector:string;item_name:string;qty:number;amount:number;reference:string;provider:string;business_date:string}[] }
 type Result = {message?:string;pending?:boolean;order?:string;tickets?:Ticket[];prepared?:boolean}
@@ -36,18 +36,19 @@ function Counter({title,activity}:{title:string;activity:string}){
   const [cart,setCart]=useState<Map<string,number>>(new Map())
   const [category,setCategory]=useState("")
   const [target,setTarget]=useState("")
+  const [stay,setStay]=useState("")
   const [receipt,setReceipt]=useState("")
   const [hint,setHint]=useState("")
   const input=useRef<HTMLInputElement>(null)
   const products=state?.items||[]
   type Product=State["items"][number]
-  const group=(p:Product)=>p.item_name.trim().split(/\s+/)[0]
-  const groups=Array.from(new Set(products.map(group))).filter(g=>products.filter(p=>group(p)===g).length>1)
-  const categoryOf=(p:Product)=>groups.includes(group(p))?group(p):"أخرى"
+  const categoryOf=(p:Product)=>productGroup(p.item_name,activity)
+  const groups=Array.from(new Set(products.map(categoryOf)))
   const visible=retail ? products.filter(i=>matchesProduct(i,query)&&(!category||categoryOf(i)===category)) : products
   const lines=products.filter(p=>cart.has(p.name)).map(p=>({...p,qty:cart.get(p.name)!}))
   const short=lines.some(p=>activity==="grocery"&&Number(p.available_qty||0)<p.qty)
   function change(p:Product,delta:number){
+    if(provider==="Advance"&&receipt){setReceipt("")}
     setCart(old=>{
       const next=new Map(old), n=(old.get(p.name)||0)+delta
       if(n<=0) next.delete(p.name)
@@ -86,7 +87,7 @@ function Counter({title,activity}:{title:string;activity:string}){
     try{
       if(method==="sell")await ensureUnlocked()
       const data=await call<Result>(method,method==="prepare_admission"?{}:{activity,...args})
-      if(method==="sell"&&!("review" in args)){setCart(new Map());setHint("");setTarget("");setReceipt("");setProvider("Cash");setQuery("")}
+      if(method==="sell"&&!("review" in args)){setCart(new Map());setHint("");setTarget("");setStay("");setReceipt("");setProvider("Cash");setQuery("")}
       setResult(data);setItem("");setQty(1);setRef("");key.current=crypto.randomUUID()
     }catch(e){setError(String(e))}
     finally{await load();lock.current=false;setBusy(false)}
@@ -113,14 +114,17 @@ function Counter({title,activity}:{title:string;activity:string}){
     {error&&<div className="rounded-lg bg-red-50 p-3 text-red-900" role="alert">{error}</div>}
     {result&&<section className="rounded-xl border bg-white p-4">
       <strong>{result.message?result.message:result.prepared?"تم تجهيز المجلس والتذاكر":result.pending?"بانتظار الاعتماد المالي":result.order?"تم التحصيل":"حُفظ القرار"} {result.order}</strong>
-      {result.order && !result.message && !result.pending && !result.prepared && <><SaleInvoice order={result.order}/><SlipButton key={result.order} order={result.order}/></>}
+      {result.order && !result.message && !result.pending && !result.prepared && <><SaleInvoice order={result.order} thermal={retail}/><SlipButton key={result.order} order={result.order}/></>}
       {result.tickets?.map(t=><div key={t.ticket} className="break-inside-avoid border-b p-3 text-center">
         <img className="mx-auto mb-2 w-20" src="/assets/kamra/images/sarawat-statement-logo.png" alt="السروات بارك"/>مجلس {t.hall} · {state?.day}<img className="mx-auto w-48" src={t.qr_image} alt="تذكرة دخول فردية"/>{t.ticket.slice(0,12)}</div>)}
       {result.tickets?.length?<button className={btn+" print:hidden"} onClick={()=>window.print()}>طباعة التذاكر</button>:null}
     </section>}
     <section className="space-y-3 rounded-xl border bg-white p-4 print:hidden">
-      <p>{state?.day} · {activity==="admission"?"صندوق الاستقبال":"صندوق المنفذ"} {state?.cashier} {state?.session}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2"><p>{state?.day} · {activity==="admission"?"صندوق الاستقبال":"صندوق المنفذ"} {state?.cashier} {state?.session}</p>
       {state?.personal&&<button type="button" className={btn} disabled={busy} onClick={shift}>{state.ownShift?"عدّ النقد وإغلاق ورديتي":"فتح ورديتي"}</button>}
+      {state?.personal&&<details><summary className="cursor-pointer font-bold text-emerald-900">ملخص ورديتي</summary>
+        {state.totals?<p>فواتير محصلة {state.totals.bills} · صافي التحصيل {price(state.totals.net)} · صافي النقد {price(state.totals.cash)} · العهدة المتوقعة {price(state.totals.expected)}</p>:<p>لا توجد وردية مفتوحة.</p>}</details>}
+      </div>
       {state?.setup && <div className="space-y-1 rounded-lg bg-stone-50 p-3 text-sm">
         <strong>جاهزية {title} · فحص المالك</strong>
         <p>أصناف متاحة {state.setup.menu} · مرتبطة بنظام ERPNext {state.setup.linked} · بسعر مطابق {state.setup.priced}</p>
@@ -128,7 +132,7 @@ function Counter({title,activity}:{title:string;activity:string}){
         {!state.setup.priced && <p>راجع قائمة الأصناف وأسعار البيع بالريال اليمني وربطها بالمنفذ. تحقق من رصيد المخزون قبل البيع.</p>}
         <p>يبيع المحصّل من حسابه ووردية المنفذ المخصصة له.</p>
       </div>}
-      {state?.notice&&<div className="rounded-lg bg-amber-50 p-3">{state.notice}</div>}
+      {state?.notice&&<div className="rounded-lg bg-amber-50 p-1.5">{state.notice}</div>}
       {state?.admin&&activity==="admission"&&!state.items.length&&<button className={btn} disabled={busy}
         onClick={()=>run("prepare_admission",{})}>تجهيز وحدة 705 وتذكرتي المجلسين</button>}
       {state?.admin&&<p>معاينة إدارية فقط. التحصيل من حساب الموظف وورديته.</p>}
@@ -143,24 +147,26 @@ function Counter({title,activity}:{title:string;activity:string}){
               onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(!e.repeat)scan()}}}/>
             <span>{visible.length} / {products.length}</span>
           </div>
-          {groups.length>0&&<div className="flex gap-1 overflow-x-auto pb-1">{["",...groups,"أخرى"].map(g=>
+          {groups.length>0&&<div className="flex gap-1 overflow-x-auto pb-1">{["",...groups].map(g=>
             <button key={g} className={"shrink-0 rounded-full border px-3 py-1.5 "+(category===g?"bg-emerald-900 text-white":"")} onClick={()=>setCategory(g)}>{g||"الكل"}</button>)}</div>}
           <div role="status" className="text-xs text-emerald-950">{hint||(!visible.length?"لا توجد أصناف مطابقة":"اختر الصنف أو امسح كوده لإضافته. المسح المتكرر يزيد الكمية.")}</div>
-          <div className="grid max-h-[42vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:max-h-[59vh] xl:grid-cols-4">
-            {visible.map(p=><button key={p.name} disabled={busy} onClick={()=>change(p,1)}
-              className={"rounded-xl border p-2 text-start hover:border-emerald-800 "+(cart.has(p.name)?"border-emerald-700 bg-emerald-50":"bg-stone-50")}>
-              {p.image?.startsWith("/files/")&&<img loading="lazy" src={p.image} alt="" className="mx-auto h-14 object-contain"/>}
+          <div className="grid max-h-[42vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:max-h-[calc(100dvh-21rem)] xl:grid-cols-4">
+            {visible.map(p=><div key={p.name} className="flex flex-col"><button key={p.name} disabled={busy} onClick={()=>change(p,1)}
+              className={"grow rounded-xl border p-2 text-start hover:border-emerald-800 "+(cart.has(p.name)?"border-emerald-700 bg-emerald-50":"bg-stone-50")}>
+              <ProductImage name={p.item_name} image={p.image} activity={activity}/>
               <strong className="block">{p.item_name}</strong>
               <span className="block break-words text-xs text-slate-600">الكود <bdi>{p.item_code}</bdi></span>
               <span className="font-bold text-emerald-900">{price(p.price)}</span>
-              {activity==="grocery"&&<span className="block text-xs text-stone-600">{p.available_qty?"المتاح "+p.available_qty:"غير متوفر بالمخزن"}</span>}
-            </button>)}
+              {activity==="grocery"&&<span className="block text-xs text-stone-600">المتاح {p.available_qty??0}</span>}
+            </button>
+            {(state.admin||state.setup)&&p.item_code&&<a className="text-center text-xs underline" href={"/desk/item/"+encodeURIComponent(p.item_code)} target="_blank" rel="noopener noreferrer">تعديل صورة الصنف</a>}</div>)}
           </div>
         </section>
-        <aside className="flex min-w-0 flex-col gap-3 rounded-xl bg-stone-50 p-3 lg:sticky lg:top-3 lg:self-start">
+        <aside className="flex min-w-0 flex-col rounded-xl bg-stone-50 p-2 lg:sticky lg:top-3 lg:self-start lg:max-h-[calc(100dvh-15rem)]">
+          <div className="min-h-0 space-y-2 overflow-y-auto pb-2">
           <div className="flex justify-between"><strong>سلة البيع · {lines.reduce((a,p)=>a+p.qty,0)}</strong>
-            {!!cart.size&&<button disabled={busy} onClick={()=>{setCart(new Map());setHint("")}}>تفريغ السلة</button>}</div>
-          <div className="max-h-[32vh] space-y-2 overflow-y-auto">
+            {!!cart.size&&<button disabled={busy} onClick={()=>{setCart(new Map());setReceipt("");setHint("")}}>تفريغ السلة</button>}</div>
+          <div className="max-h-[18vh] space-y-2 overflow-y-auto">
             {!lines.length&&<p className="py-4 text-center text-stone-600">السلة فارغة</p>}
             {lines.map(p=><div key={p.name} className="rounded-lg bg-white p-2">
               <div className="flex justify-between gap-2"><span>{p.item_name}</span><strong>{price(p.qty*p.price)}</strong></div>
@@ -170,18 +176,21 @@ function Counter({title,activity}:{title:string;activity:string}){
                 <small>× {price(p.price)}</small><button className="ms-auto text-red-800" disabled={busy} onClick={()=>change(p,-p.qty)}>حذف</button>
               </div></div>)}
           </div>
-          <div className="flex justify-between text-lg font-bold"><span>الإجمالي</span>{price(total)}</div>
+
           <div className="grid grid-cols-2 gap-1">{Object.entries({Cash:"نقدًا",...walletNames,Room:"على الغرفة",Credit:"آجل للعميل",Advance:"رصيد دائن"}).map(([k,v])=>
             <button key={k} disabled={busy} aria-pressed={provider===k} className={"rounded-lg border p-2 "+(provider===k?"bg-emerald-900 text-white":"bg-white")}
-              onClick={()=>{setProvider(k);setTarget("");setReceipt("");setRef("")}}>{v}</button>)}</div>
+              onClick={()=>{if(provider===k)return;setProvider(k);setTarget("");setStay("");setReceipt("");setRef("")}}>{v}</button>)}</div>
           {wallet&&<><input className={field} placeholder="رقم الحوالة" value={ref} onChange={e=>setRef(e.target.value)}/>{check.feedback}</>}
-          {account&&<><input className={field} placeholder={provider==="Room"?"رقم الغرفة المشغولة":"كود العميل في ERPNext"} value={target} onChange={e=>setTarget(e.target.value)}/>
-            {provider==="Advance"&&<input className={field} placeholder="رقم سند الرصيد غير المخصص" value={receipt} onChange={e=>setReceipt(e.target.value)}/>}
-            <small>{provider==="Room"?"للنزيل المقيم المسموح له بالتحميل":provider==="Advance"?"يتطلب سندًا متاحًا يغطي كامل الفاتورة":"ضمن حد ائتماني معتمد للعميل"} · دون تحصيل نقدي</small></>}
-          {short&&<p className="text-amber-900">الكمية المتاحة غير كافية. أدخل البضاعة في المخزن قبل البيع.</p>}
-          <button className={btn} disabled={!ready||short||!total||cart.size!==lines.length||check.blocked||(wallet&&!state.providers.includes(provider))||(account&&!target.trim())||(provider==="Advance"&&!receipt.trim())}
-            onClick={()=>run("sell",{session:state.session,lines_json:JSON.stringify(lines.map(p=>({menu_item:p.name,qty:p.qty,rate:p.price}))),expected:String(total),provider,reference:ref.trim(),target:target.trim(),receipt:receipt.trim(),request_id:key.current})}>
+          {account&&(state.personal?<Picker key={provider} kind={provider} activity={activity} total={total}
+            choose={(t,s,r)=>{setTarget(t);setStay(s);setReceipt(r)}}/>:<p>اختيار النزيل والعميل من حساب موظف المنفذ فقط.</p>)}
+          </div>
+          <div className="sticky bottom-0 z-10 shrink-0 space-y-1 border-t bg-white p-2">
+          {short&&<p className="text-xs text-amber-900">الكمية غير كافية في المخزن</p>}
+          <div className="flex items-center justify-between gap-1"><strong>الإجمالي · {price(total)}</strong>
+          <button className={btn} disabled={!ready||short||!total||(provider==="Room"&&!stay)||cart.size!==lines.length||check.blocked||(wallet&&!state.providers.includes(provider))||(account&&!target.trim())||(provider==="Advance"&&!receipt.trim())}
+            onClick={()=>run("sell",{session:state.session,lines_json:JSON.stringify(lines.map(p=>({menu_item:p.name,qty:p.qty,rate:p.price}))),expected:String(total),provider,reference:ref.trim(),target:target.trim(),receipt:receipt.trim(),stay,request_id:key.current})}>
             {wallet?"إرسال للاعتماد":account?"تأكيد بدون تحصيل":"تحصيل نقدي"}</button>
+          </div></div>
         </aside>
       </div>:<>
       <div className="grid grid-cols-2 gap-2">{visible?.map(i=><button type="button" key={i.name} disabled={!!i.blocked||busy}
@@ -220,4 +229,70 @@ function Counter({title,activity}:{title:string;activity:string}){
       ? <Link to="/" className="block underline print:hidden">العودة إلى الاستقبال</Link>
       : <Link to="/pos" className="block underline print:hidden">نقاط البيع</Link>}
   </main>
+}
+
+function productGroup(name:string,activity:string){
+  if(activity==="shisha")return name.startsWith("راس")?"رؤوس":name.startsWith("شيشة")?"شيش":"ملحقات"
+  if(/بسكويت|كيك|ش[و]?كلات/.test(name))return "حلويات"
+  if(/سجار/.test(name))return "سجائر"
+  if(/ماء|حليب/.test(name))return "مياه وحليب"
+  if(/عصير/.test(name))return "عصائر"
+  return /توصيلة/.test(name)?"ملحقات":"مشروبات"
+}
+function ProductImage({name,image,activity}:{name:string;image?:string;activity:string}){
+  const [failed,setFailed]=useState("")
+  if(image?.startsWith("/files/")&&image!==failed)return <img loading="lazy" src={image} alt={name} onError={()=>setFailed(image)} className="mx-auto h-14 object-contain"/>
+  const icon=[["مانجو","🥭"],["عنب","🍇"],["تفاح","🍎"],["ليمون","🍋"],["نعناع","🌿"],["بطيخ","🍉"],["ماء","💧"],["حليب","🥛"],["بسكويت","🍪"],["كيك","🍰"],["سجار","🚬"],["توصيلة","🔌"],["شوكولاتة","🍫"],["شكلاتة","🍫"],["عصير","🧃"]].find(([key])=>name.includes(key))?.[1]
+  return <span className="block text-center text-3xl" role="img" aria-label="رمز توضيحي">{icon||(activity==="shisha"?"💨":"🥤")}</span>
+}
+
+type Room={guest:string;stay:string;number:string;allowed:number}
+type Customer={name:string;title:string;ending?:string}
+type Advance={name:string;amount:number}
+function Picker({kind,activity,total,choose}:{kind:string;activity:string;total:number;choose:(target:string,stay:string,receipt:string)=>void}){
+  const [q,query]=useState("")
+  const [rooms,setRooms]=useState<Room[]>([])
+  const [customers,setCustomers]=useState<Customer[]>([])
+  const [selected,select]=useState<Customer>()
+  const [stay,setStay]=useState("")
+  const [payments,setPayments]=useState<Advance[]>([])
+  const [reference,setReference]=useState("")
+  const [message,msg]=useState("")
+  const room=kind==="Room"
+  useEffect(()=>{
+    let active=true
+    if(!room&&!selected&&q.trim().length<3){msg("اكتب 3 أحرف أو أرقام على الأقل");return}
+    if(selected&&kind==="Credit"){msg("ضمن الحد الائتماني المعتمد فقط");return}
+    msg("جارٍ البحث…")
+    const id=setTimeout(async()=>{
+      try{
+        const data=await call<Room[]|Advance[]|Customer[]>("lookup",{activity,kind,query:room?"":q,customer:selected?.name||""})
+        if(!active)return
+        if(room)setRooms(data as Room[])
+        else if(selected)setPayments(data as Advance[])
+        else setCustomers(data as Customer[])
+        msg(data.length?"":room?"لا توجد غرف مشغولة":selected?"لا يوجد رصيد متاح من سندات غير مخصصة":"لا توجد نتائج")
+      }catch{if(active)msg("تعذّر تحميل البيانات. أعد اختيار طريقة البيع.")}
+    },room?0:320)
+    return ()=>{active=false;clearTimeout(id)}
+  },[kind,activity,room,selected,room?"":q])
+  useEffect(()=>{setReference("")},[total])
+  const found=rooms.filter(r=>matchesProduct({item_name:r.guest||"",item_code:String(r.number)},q))
+  const row="w-full rounded-lg border p-2 text-start disabled:opacity-50 "
+  return <div className="space-y-1">
+    {!selected&&<input className={field} placeholder={room?"بحث برقم الغرفة أو اسم النزيل":"اسم العميل أو الهاتف أو الكود"} value={q}
+      onChange={e=>{query(e.target.value);setCustomers([]);setStay("");choose("","","")}}/>}
+    {message&&<p role="status">{message}</p>}
+    {room?<div className="grid grid-cols-2 gap-1">
+      {!message&&!found.length&&"لا توجد غرفة مطابقة"}
+      {found.map(r=><button key={r.stay} disabled={!r.allowed} aria-pressed={stay===r.stay} className={row+(stay===r.stay?"bg-emerald-100":"bg-white")}
+        onClick={()=>{setStay(r.stay);choose(String(r.number),r.stay,"")}}>
+        <b>غرفة {r.number}</b> · {r.guest}{!r.allowed&&" · ممنوع التحميل"}</button>)}
+    </div>:selected?<div>
+      <button className="underline" onClick={()=>{select(undefined);setReference("");setPayments([]);setCustomers([]);choose("","","")}}>{selected.title} · تغيير</button>
+      {payments.length>0&&<><p>الرصيد المتاح {price(payments.reduce((s,x)=>s+Number(x.amount),0))} · اختر سندًا يغطي الفاتورة</p>
+        {payments.map(x=><button className={row+(reference===x.name?"bg-emerald-100":"bg-white")} key={x.name} disabled={x.amount<total}
+          onClick={()=>{setReference(x.name);choose(selected.name,"",x.name)}}>{x.name} · {price(x.amount)}</button>)}</>}
+    </div>:customers.map(c=><button key={c.name} className={row+"bg-white"} onClick={()=>{select(c);choose(c.name,"","")}}>{c.title} · {c.name} {c.ending&&" · …"+c.ending}</button>)}
+  </div>
 }

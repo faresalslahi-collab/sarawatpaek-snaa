@@ -95,7 +95,7 @@ export function FolioSheet({data,discount,before,extra,actionsFor,movePanel,mana
 
 type OrderView={title:string;source:string;number:string;day:string;amount:number;method:string;
   items:Item[];total:number;discount:number;refunded:number;words?:string;tax:number;levy:number}
-export function SaleInvoice({order}:{order:string}){
+export function SaleInvoice({order,thermal=false}:{order:string;thermal?:boolean}){
   const [value,setValue]=useState<OrderView>()
   const [error,setError]=useState(false)
   if(!officialSite)return null
@@ -107,7 +107,21 @@ export function SaleInvoice({order}:{order:string}){
     }}>عرض الفاتورة</button>
     {error&&<span role="alert">تعذّر عرض الفاتورة. لا تُعد التحصيل.</span>}
     {value&&value.source===order&&createPortal(<div role="dialog" aria-label="فاتورة البيع" dir="rtl" className="sp-modal fixed inset-0 z-[9999] overflow-auto bg-black/50 p-3">
-      <div className="sv-bar"><button onClick={()=>window.print()}>طباعة / حفظ PDF</button><button autoFocus onClick={()=>setValue(undefined)}>إغلاق</button></div>
+      <div className="sv-bar"><button onClick={()=>window.print()}>{thermal?"طباعة حرارية 80 مم":"طباعة / حفظ PDF"}</button><button autoFocus onClick={()=>setValue(undefined)}>إغلاق</button></div>
+      {thermal&&<><style>{`@media print {
+        @page {size:auto;margin:0}
+        body:has(.retail-roll) > *:not(.sp-modal) {display:none!important}
+        body:has(.retail-roll) .sp-modal {position:static!important;overflow:visible!important;background:white!important;padding:0!important}
+        .sp-modal:has(.retail-roll) .sv-bar,.sp-modal:has(.retail-roll) .sv-sheet {display:none!important}
+        .sp-modal .retail-roll {display:block!important;visibility:visible!important;width:72mm;margin:2mm auto;font-size:11pt;color:black}
+      }`}</style>
+      <article className="retail-roll hidden" dir="rtl">
+        <h2>السروات بارك · {value.title}</h2>
+        <p>فاتورة {value.number} · {value.day}</p><p dir="ltr">{order}</p>
+        {value.items.map((i,k)=><div key={k} className="break-inside-avoid border-b py-1">{i.name}<div>{i.qty} × {i.rate} = {i.total}</div></div>)}
+        <strong>الإجمالي {value.total} ريال يمني</strong><p>{value.method}</p>
+        {!!value.refunded&&<p>مرتجع {value.refunded}</p>}
+      </article></>}
       <InvoiceSheet title={"فاتورة • "+value.title} number={order} date={value.day} facts={[["رقم السند",value.number]]}
         items={value.items} total={value.total} discount={value.discount}
         words={value.words} notes={[
