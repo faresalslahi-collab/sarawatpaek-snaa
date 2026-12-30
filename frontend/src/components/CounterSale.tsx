@@ -1,3 +1,4 @@
+import { matchesProduct } from "../lib/productSearch"
 import { SaleInvoice } from "./SarawatInvoice"
 import { SlipButton } from "./SarawatPaymentSlip"
 import { useEffect, useState, useRef } from "react"
@@ -9,7 +10,7 @@ import { useWalletCheck, OutletLookup, ApprovedWallet } from "./WalletCheck"
 
 type Ticket = { ticket:string; hall:string; qr_image:string }
 type State = {personal?:boolean;ownShift?:string;setup?:{menu:number;linked:number;priced:number;terminals:number;cash:boolean;open:number};day:string;admin:boolean; reviewer:boolean;ready:boolean;session?:string;cashier?:string;notice?:string
-  items:{name:string;item_name:string;price:number;blocked?:string}[];providers:string[]
+  items:{name:string;item_name:string;price:number;item_code?:string;barcodes?:string[];blocked?:string}[];providers:string[]
   rows:{name:string;own:boolean;status:string;collector:string;item_name:string;qty:number;amount:number;reference:string;provider:string;business_date:string}[] }
 type Result = {pending?:boolean;order?:string;tickets?:Ticket[];prepared?:boolean}
 async function call<T>(method:string,args:object) {
@@ -30,6 +31,14 @@ function Counter({title,activity}:{title:string;activity:string}){
   const [error,setError]=useState("")
   const [result,setResult]=useState<Result>()
   const [item,setItem]=useState("")
+  const retail=activity==="grocery"||activity==="shisha"
+  const [query,setQuery]=useState("")
+  const visible=retail ? state?.items.filter(i=>matchesProduct(i,query)) : state?.items
+  function search(value:string){
+    setQuery(value)
+    setItem("")
+    setQty(1)
+  }
   const [qty,setQty]=useState(1)
   const [provider,setProvider]=useState("Cash")
   const [ref,setRef]=useState("")
@@ -98,9 +107,21 @@ function Counter({title,activity}:{title:string;activity:string}){
         onClick={()=>run("prepare_admission",{})}>تجهيز وحدة 705 وتذكرتي المجلسين</button>}
       {state?.admin&&<p>معاينة إدارية فقط. التحصيل من حساب الموظف وورديته.</p>}
       {activity==="admission"&&<p>للإيجار الكامل استخدم حجز الاستقبال. التذاكر لدخول الأفراد في يوم العمل فقط.</p>}
-      <div className="grid grid-cols-2 gap-2">{state?.items.map(i=><button type="button" key={i.name} disabled={!!i.blocked||busy}
+      {retail&&state&&<section className="space-y-2">
+        <label className="block font-semibold" htmlFor="product-search">بحث بالاسم أو الكود أو الباركود</label>
+        <div className="flex items-center gap-2">
+          <input id="product-search" type="search" dir="auto" autoComplete="off" placeholder="اكتب هنا أو امسح الباركود"
+            className={field+" min-w-0"} disabled={busy} value={query} onChange={e=>search(e.target.value)}
+            onKeyDown={e=>{if(e.key==="Enter")e.preventDefault()}} />
+          {query&&<button type="button" disabled={busy} onClick={()=>search("")} className="underline">مسح</button>}
+        </div>
+        <p role="status">{visible?.length ? `النتائج ${visible.length} من ${state.items.length}` : "لا توجد أصناف مطابقة"}</p>
+      </section>}
+      <div className="grid grid-cols-2 gap-2">{visible?.map(i=><button type="button" key={i.name} disabled={!!i.blocked||busy}
         className={"rounded-xl border p-3 text-start "+(item===i.name?"border-emerald-900 bg-emerald-50":"")}
-        onClick={()=>setItem(i.name)}>{i.item_name}<strong className="block">{price(i.price)}</strong>
+        onClick={()=>setItem(i.name)}>{i.item_name}
+        {retail&&<span className="block break-words text-xs text-slate-600">الكود <bdi>{i.item_code||"غير متوفر"}</bdi></span>}
+        <strong className="block">{price(i.price)}</strong>
         {i.blocked&&<span className="text-red-800">{i.blocked}</span>}</button>)}</div>
       <label className="block">العدد<input type="number" className={field} value={qty||""} min={1} max={100} onChange={e=>setQty(Number(e.target.value))}/></label>
       <div className="flex flex-wrap gap-2">{["Cash",...Object.keys(walletNames)].map(p=><button key={p}
