@@ -1997,7 +1997,10 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			out = frappe.get_doc("Folio", folio).as_dict()
 			out["idempotent_replay"] = 1
 			return out
-	doc = frappe.get_doc("Folio", folio)
+	from kamra import sarawat_801
+	target801 = folio == sarawat_801.BILL and sarawat_801.applies(
+		folio, frappe.db.get_value("Folio", folio, "property"))
+	doc = frappe.get_doc("Folio", folio, for_update=True) if target801 else frappe.get_doc("Folio", folio)
 	if kind == "Security Deposit":
 		from kamra.deposit import assert_security_collection_enabled
 		assert_security_collection_enabled(doc.property)
@@ -2153,6 +2156,8 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 			if "Kamra Agent" not in frappe.get_roles() and \
 			   frappe.session.user != "Administrator":
 				raise
+	if target801:
+		sarawat_801.before_payment(doc, sess, kind, amount, fx, bd)
 	doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": kind,
@@ -2177,11 +2182,13 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		card_network=card_network, card_last4=card_last4)
 	if native_receipt and posted_session != sess:
 		frappe.throw(_("The linked room payment was not posted to the front desk till."))
+	if target801 and sarawat_801.verified(doc)["due"] != 0:
+		frappe.throw("لم تتطابق التسوية مع ERPNext.")
 	try:
 		from kamra.ledger import record_payment_ledger
 		record_payment_ledger(doc, pay.as_dict(), session=sess)
 	except Exception:
-		if live_provider and kind == "Advance":
+		if target801 or (live_provider and kind == "Advance"):
 			raise
 		frappe.log_error(title="ledger payment write failed")
 	if kind in ("Advance", "Security Deposit"):
@@ -3571,6 +3578,9 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	                  or "Front Desk" not in frappe.get_roles()):
 		frappe.throw("لطلبات الإقامة المفتوحة فقط.", frappe.PermissionError)
 	assert_property_access(doc.property)
+	from kamra import sarawat_801
+	if sarawat_801.applies(doc.name, doc.property) and doc.status == "Open":
+		return sarawat_801.approve(doc, amount, gst_rate, reason, pin, reason_code)
 	from kamra.sarawat_finance_scope import independent_finance
 	if doc.status == "Closed" and independent_finance(doc.property):
 		if not math.isfinite(float(amount)) or float(amount) <= 0 or flt(gst_rate):

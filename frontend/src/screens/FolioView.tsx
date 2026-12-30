@@ -1,3 +1,4 @@
+import { Majlis801, account801 } from "../components/Majlis801"
 import { DepartureSummary } from "../components/DepartureSummary"
 import { useCollectionTill } from "../lib/useCollectionTill"
 import { FolioSheet } from "../components/SarawatInvoice"
@@ -553,6 +554,7 @@ export default function FolioView() {
     && roles.includes("Front Desk") && !isAdministrator
     && !roles.some((role) => ["Finance", "Hotel Admin", "System Manager", "Administrator", "Revenue Manager"].includes(role))
 
+  const correction801 = officialSite && folio.name === account801
   const showBillingOptions = !officialSite && !compactReceptionFolio
 
   // Both layouts share a single set of guarded actions. Only one layout mounts.
@@ -1002,7 +1004,7 @@ export default function FolioView() {
               : null)
             setAllowanceKey((k) => k + 1)
           }} />}
-        <div hidden={officialSite && compactReceptionFolio} className="mt-1 w-full border-t border-zinc-100 pt-3">
+        <div hidden={correction801 || (officialSite && compactReceptionFolio)} className="mt-1 w-full border-t border-zinc-100 pt-3">
           <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
             {t(data.booking_discount_only ? "Request a billing adjustment" : "Pass an allowance")}
             <span className="ml-1.5 normal-case tracking-normal">
@@ -1647,7 +1649,8 @@ export default function FolioView() {
             refreshKey={allowanceKey} onChanged={load} status="" />
         </section>
       )}
-      {officialSite && compactReceptionFolio && open && stay?.reservation && (
+      {correction801 && open && <Majlis801 balance={Number(folio.balance)} desk={compactReceptionFolio} reload={load} />}
+      {!correction801 && officialSite && compactReceptionFolio && open && stay?.reservation && (
         <section dir="rtl" className="mb-3 rounded-xl border bg-white p-4 print:hidden">
           <h2 className="font-semibold">طلب خصم الإقامة</h2>
           <p className="my-2 text-sm">يراجع المالك الطلب. لا تغيّر المبلغ المقبوض ولا تسجّل الفرق كدفعة.</p>
@@ -1824,7 +1827,7 @@ export default function FolioView() {
         <FolioSheet data={data} discount={receptionDiscount} before={roomAfterDiscount+receptionDiscount}
           extra={postedDiscount} managing={managing}
           collection={collection}
-          collectButton={open && <button type="button" className="sv-collect print:hidden"
+          collectButton={open && (!correction801 || Number(folio.balance)===5000) && <button type="button" className="sv-collect print:hidden"
             disabled={blocked || busy} aria-expanded={paymentVisible}
             onClick={()=>setCollecting(paymentVisible?"":sessionKey)}>
             {paymentVisible?"إخفاء التحصيل":"تحصيل"}
