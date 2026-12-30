@@ -1,3 +1,4 @@
+import {PhotoSuggestions} from "./PhotoSuggestions"
 import {ShoppingBag, LogOut, RefreshCw, List, LayoutGrid, ScanBarcode, ImageIcon, ShoppingCart} from "lucide-react"
 import {RetailPhoto} from "./RetailPhoto"
 import "./retail.css"
@@ -151,6 +152,7 @@ function Counter({title,activity,staff,logout}:CounterProps){
       </div>}
       {state?.setup && <div className="space-y-1 rounded-lg bg-stone-50 p-3 text-sm">
         <strong>جاهزية {title} · فحص المالك</strong>
+        <PhotoSuggestions activity={activity} items={visible} refresh={()=>void load()}/>
         <p>أصناف متاحة {state.setup.menu} · مرتبطة بنظام ERPNext {state.setup.linked} · بسعر مطابق {state.setup.priced}</p>
         <p>حساب النقد {state.setup.cash?"موجود":"غير متاح"} · أجهزة مفعّلة {state.setup.terminals} · ورديات مفتوحة {state.setup.open}</p>
         {!state.setup.priced && <p>راجع قائمة الأصناف وأسعار البيع بالريال اليمني وربطها بالمنفذ. تحقق من رصيد المخزون قبل البيع.</p>}
