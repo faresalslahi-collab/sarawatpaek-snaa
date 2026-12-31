@@ -2,7 +2,7 @@
 import re
 from datetime import date, timedelta
 
-STAFF = {"AYMEN": r"ايمن|aymen|ayman", "ABDO": r"عبد\s*الواحد|عبدو|عبده|abdo|عبد واحد", "FARES": r"فارس|fares"}
+STAFF = {"NOUREDDIN": r"نور\s*الدين|noureddin", "HILMI": r"حلمي|hilmi", "AYMEN": r"ايمن|aymen|ayman", "ABDO": r"عبد\s*الواحد|عبدو|عبده|abdo|عبد واحد", "FARES": r"فارس|fares"}
 
 
 def staff(text):

@@ -46,7 +46,7 @@ async function live<T>(method: "overview" | "receive" | "mine" | "request_handov
     {method: "POST", body: JSON.stringify(data)})
   return res.message
 }
-export default function OwnerCustody({property,employee=false}: {property: string; employee?:boolean}) {
+export default function OwnerCustody({property,employee=false,focusSession}: {property: string; employee?:boolean; focusSession?:string}) {
   const [report, setReport] = useState<Report>()
   const [selected, setSelected] = useState<Row>()
   const [value, setValue] = useState("")
@@ -70,7 +70,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
       loading = true
       try {
         const next = await live<Report>(employee ? "mine" : "overview", {property})
-        if (current) { setReport(next); setFailed(false) }
+        if (current) { setReport(focusSession ? {...next,rows:next.rows.filter(r=>r.session===focusSession)} : next); setFailed(false) }
       } catch { if (current) setFailed(true) }
       finally { loading = false }
     }
@@ -84,7 +84,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
       window.clearInterval(timer)
       document.removeEventListener("visibilitychange", update)
     }
-  }, [property, employee, version])
+  }, [property, employee, version, focusSession])
   const digits = value.trim().replace(/[٠-٩]/g, x => String(x.charCodeAt(0)-1632)).replace("٫",".")
   const normalized = /^\d{1,3}([,٬]\d{3})+(\.\d{1,2})?$/.test(digits)
     ? digits.replace(/[,٬]/g, "") : digits
@@ -148,7 +148,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
       {notice && <p role="status" className="rounded-lg bg-amber-50 p-3">{notice}</p>}
       {failed ? <p role="alert">تعذرت قراءة العهد. تحقق من الاتصال والصلاحية.</p> : !report ? <p>جارٍ التحقق…</p> : <>
         {employee && <p className="text-xs">أرسل طلب التسليم بعد إغلاق ورديتك. يؤكد فارس الاستلام بعد تسلّم النقد.</p>}
-        {!report.rows.length && <p>لا توجد عهد نقدية.</p>}
+        {!report.rows.length && <p>{focusSession?"تعذر تحديد الوردية. راجع السجلات قبل أي إجراء.":"لا توجد عهد نقدية."}</p>}
         {!!report.rows.length && <details className="text-zinc-700">
           <summary className="cursor-pointer py-1 font-medium text-emerald-900">ملخص التحصيل حسب اليوم والحوالات</summary>
           <div className="space-y-2 py-2">
@@ -160,7 +160,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
         </details>}
         <div className="divide-y divide-zinc-200">
         {[...report.rows].sort((a,b)=>priority(a)-priority(b)).map(r => <article key={r.session}>
-          <details className="group" onToggle={e=>{
+          <details open={focusSession ? true : undefined} className="group" onToggle={e=>{
             if (!e.currentTarget.open && selected?.session===r.session && !busy) choose()
           }}>
             <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto_auto] items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 hover:bg-zinc-50 sm:grid-cols-[1.6fr_1.3fr_1fr_auto]">
@@ -211,7 +211,7 @@ export default function OwnerCustody({property,employee=false}: {property: strin
               {employee && r.state === "pending" && !r.requested &&
                 <button type="button" disabled={busy} className="rounded-lg bg-emerald-900 px-4 py-2 text-white" onClick={()=>request(r)}>إرسال طلب التسليم إلى فارس</button>}
               {!employee && r.state === "pending" && r.needs_request && !r.requested && <p>بانتظار طلب الموظف</p>}
-              {!employee && r.state === "pending" && (!r.needs_request || r.requested) && (selected?.session !== r.session ?
+              {!employee && !(focusSession && r.collection?.review) && r.state === "pending" && (!r.needs_request || r.requested) && (selected?.session !== r.session ?
                 <button type="button" disabled={busy} className="rounded-lg border px-4 py-2" onClick={()=>choose(r)}>مراجعة الاستلام</button> :
                 <div className="space-y-3 rounded-lg bg-zinc-50 p-4">
                   <p>سيُنقل {money(r.remaining)} من {r.account} إلى {report.main} بقيد داخلي واحد. لا تُعِد قبض المبلغ من النزيل.</p>

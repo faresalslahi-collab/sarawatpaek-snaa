@@ -170,6 +170,17 @@ class Advisor(unittest.TestCase):
         self.assertFalse(ledger_alerts(self.result["books"],self.result["payments"]))
 
 
+    def test_account_employee_by_month(self):
+        row = dict(cashier="ABDO", session="x", day="2026-01-01",state="pending",
+                   received=0, voucher="", transfers=[],collection=dict(review=False,total=500,cash=400,due=400,JIB=100))
+        sys.modules["kamra.sarawat_custody"].overview=lambda p:dict(rows=[row,dict(row,cashier="AYMEN",session="y")])
+        msg=self.ask("حاسب لي عبدالواحد من بداية الشهر")
+        self.assertIn("بانتظار تسليم نقدي 400",msg)
+        self.assertIn("جيب 100",msg)
+        self.assertNotIn("AYMEN",msg)
+        self.assertIn("لم أحدد",self.ask("حاسب موظف مجهول"))
+        self.sender.assert_not_called()
+
     def test_daily(self):
         row = dict(cashier="AYMEN", session="a", day="2026-01-01", closed="12:00",
                    state="review", variance=-1, opening=1, closing_expected=48001, counted=48000,

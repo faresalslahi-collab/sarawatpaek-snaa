@@ -1,3 +1,4 @@
+import FinanceDesk from "../components/FinanceDesk"
 import LateInvoices from "../components/LateInvoices"
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import OwnerClose, { type Proposal } from "../components/OwnerClose"
@@ -87,6 +88,10 @@ export default function SarawatMonitor({ property }: { property: string }) {
         setAnswer("هذه رسالة إرشادية. اضغط «معاينة إقفال اليوم» لعرض الموانع دون إقفال.")
         return
       }
+      if (/^(?:اعتمد|أعتمد|وافق|صحح|صحّح|نفذ|نفّذ|سجل|سجّل|استلم|رحل|رحّل|احذف|حوّل|حول|خصم لي)/.test(command) && !/إقفال|اقفال/.test(command)) {
+        setAnswer("لم تُسجّل أي حركة. اختر المستند من قائمة المتابعة وراجعه قبل الاعتماد.\nالعهدة والحوالات · راجع الوردية والسند.\nالخصم · راجع الفاتورة والسبب.")
+        return
+      }
       if (/^اعتمد/.test(command)) {
         setAnswer("لم يُنفّذ الإقفال. اضغط معاينة إقفال اليوم ثم اكتب عبارة الاعتماد في خانة التأكيد داخل المعاينة.")
         return
@@ -125,8 +130,9 @@ export default function SarawatMonitor({ property }: { property: string }) {
         className={"rounded-lg border px-3 py-2 text-sm "+(view===key?"bg-emerald-950 text-white":"bg-white hover:border-emerald-800")}>{label}</Link>)}
     </nav>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
-      {(view==="ask" || view==="today") && <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
+      <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
+        <p className="text-xs text-zinc-600">الفحص محلي من سجلات الفندق. السؤال لا يعتمد أي حركة مالية.{!info.configured && " اختيار التقارير عبر OpenAI غير متاح حاليًا."}</p>
         <details><summary className="cursor-pointer text-sm">أين أراجع الفواتير والعهد والخصومات؟</summary><p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
         <div className="flex flex-wrap gap-3 text-sm font-medium text-emerald-900 underline">
           <Link to="/assistant?view=invoices">مراجعة الفواتير المتأخرة</Link>
@@ -153,11 +159,12 @@ export default function SarawatMonitor({ property }: { property: string }) {
           <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && info.configured?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
           <div aria-live="polite" className="space-y-3">
             {answer && <div className="flex items-center justify-between gap-2">
-              <strong>نتيجة المراجعة</strong>
+              <strong>نتيجة المراجعة</strong><button className="underline" type="button" onClick={()=>{setAnswer("");setMessage("")}}>إغلاق النتيجة</button>
               <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
             {answer && <details open><summary className="cursor-pointer text-sm">متابعة المراجعة</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
+              <Link to="/assistant?view=today" onClick={()=>{setAnswer("");setMessage("")}}>قائمة المتابعة</Link>
               {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
               {/سند|مطابق|فرق/.test(answer) && <Link to="/assistant?view=shifts">سندات الورديات</Link>}
               {/مقدم|تسوية|تدقيق/.test(answer) && <Link to="/assistant?view=audit">فحص التسوية</Link>}
@@ -169,7 +176,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
             {answer && <Answer key={answer} text={answer}/>}
           </div>
         </form>}
-      </section>}
+      </section>
+      {view==="today" && !plan && !answer && !busy && <FinanceDesk key={property+info.date} day={info.date} property={property} close={()=>void inquire("أقفل يوم "+info.date)} previous={()=>void inquire("راجع إقفال أمس")}/>}
       {view==="invoices" && <LateInvoices key={property} property={property} updated={time} />}
       {view==="shifts" && <>
       <section className="rounded-xl border bg-white p-5">

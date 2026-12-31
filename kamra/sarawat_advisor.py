@@ -41,7 +41,14 @@ def _normalize(message):
 def _topics(text):
     if re.search("ملخص|تقرير شامل|كل شي|كيف الوضع|حلل|تحليل|تنبيهات|اولويات|ماذا افعل|ماذا اراجع|ايش اعمل|بماذا تنصح|وش باقي|ايش المطلوب|وضع الفندق|ما المتبقي|ايش باقي|ماذا بقي", text) and not re.search(r"\d", text):
         return set(TOPICS)
-    return {key for key, pattern in TOPICS.items() if re.search(pattern, text)}
+    found = {key for key, pattern in TOPICS.items() if re.search(pattern, text)}
+    if re.search("فلوس|المبالغ|راحت الفلوس|المدخول|المدفوعات", text):
+        found.add("money")
+    if re.search("حاسب|حسابات الموظفين|ما سلم|لم يسلم|حلمي|نور *الدين|hilmi|noureddin", text):
+        found.add("custody")
+    if re.search("مين عليه|من عليه|مديون|تمديد|مدد|ساكن|الغرفتين",text):
+        found.add("rooms")
+    return found
 
 
 @require_perm("Copilot Conversation", "ask_agent")
@@ -194,6 +201,24 @@ def _shifts(rows, day, text, bounds=None, prop=None):
         chosen = [r for r in chosen if attention(r) or r["state"] == "corrected"
                   or any(t["phase"] == "rejected" for t in r["transfers"])]
     inspected = 0
+    if chosen and re.search("حاسب|كشف حساب|من بدايه|من اول|حسابات الموظفين", text):
+        for cashier in sorted(set(r["cashier"] for r in chosen)):
+            group = [r for r in chosen if r["cashier"] == cashier]
+            if len(set(r["session"] for r in group)) != len(group):
+                lines.append(f"{cashier} · تكررت وردية في التقرير. أوقفت التجميع.")
+                continue
+            def total(key):
+                return _number(sum(Decimal(str(r["collection"][key])) for r in group))
+            lines.append(f"{cashier} · {len(group)} وردية · تحصيل مسجل {total('total')} ريال")
+            lines.append(" · ".join(f"{label} {total(k)}" for k,label in
+                (("cash","نقد"),("JIB","جيب"),("KURAIMI","الكريمي"),("ONE_CASH","ون كاش"))
+                if all(k in r["collection"] for r in group)))
+            pending = [r for r in group if r["state"]=="pending" and not r["collection"]["review"]]
+            due = sum(Decimal(str(r["collection"]["due"])) for r in pending)
+            received = sum(Decimal(str(r["received"])) for r in group if r["state"]=="received" and r["voucher"])
+            lines.append(f"عهد مستلمة بقيد {_number(received)} · بانتظار تسليم نقدي {_number(due)} · لا يشمل المفتوح أو المتعارض")
+            if any(r["collection"]["review"] or r["state"] in ("review","conflict") for r in group):
+                lines.append("المجاميع أولية. توجد سندات أو عهد تحتاج مطابقة.")
     for row in chosen:
         c = row["collection"]
         lines.append(f"{row['cashier']} · {row['day']} · وردية {row.get('shift_no','—')} · {STATES[row['state']]}")
@@ -274,6 +299,8 @@ def inquiry(property: str, message: str, smart: int = 0):
         from kamra.sarawat_digest import status
         return status()
     review_previous = bool(re.fullmatch(r"(?:راجع|دقق|افحص) (?:اقفال|اغلاق) (?:امس|البارح|يوم العمل السابق)[؟?]?", text.strip()))
+    if re.fullmatch(r"(?:راجع|دقق|افحص) (?:اغلاق اليوم السابق|اقفال اليوم السابق|اخر اقفال)",text.strip()):
+        review_previous = True
     if review_previous:
         text = "تدقيق التحصيل والايراد والعهد والحوالات امس"
     topics = _topics(text)
@@ -292,6 +319,8 @@ def inquiry(property: str, message: str, smart: int = 0):
         topics.add("money")
     if not topics:
         return "اختر تقريرًا أو اسأل عن التحصيل أو التدقيق أو العهد أو الغرف أو الحضور. لم أنفذ أي إجراء."
+    if re.search(r"حاسب(?: لي)? ",text) and not staff(text) and not re.search("الموظفين|الكل|الاستقبال",text):
+        return "لم أحدد صندوق الموظف. اكتب اسم الصندوق أو راجع قائمة الورديات."
     day = frappe.db.get_value("Property", property, "business_date")
     if not day:
         frappe.throw("تعذر تحديد يوم العمل")
@@ -305,6 +334,8 @@ def inquiry(property: str, message: str, smart: int = 0):
         if str(frappe.db.get_value("Property", property, "business_date")) != day:
             return "تغيّر يوم العمل. أعد السؤال."
         return result
+    if not ranges and "custody" in topics and staff(text) and re.search("حاسب|كشف حساب",text):
+        topics = {"custody"}
     if ranges:
         parts = ["الفترة حسب يوم العمل · ريال يمني · قراءة فقط"]
         try:
@@ -315,6 +346,8 @@ def inquiry(property: str, message: str, smart: int = 0):
                     if report["current"]!=day:
                         return "تغيّر يوم العمل. أعد السؤال."
                     parts.extend(_finance(report)+_ledger(first,last)+_audit(report))
+                    if review_previous:
+                        parts.extend(variance(report,SECTORS))
                 if "custody" in topics:
                     from kamra.sarawat_custody import overview
                     parts.extend(_shifts(overview(property)["rows"],day,text,(first,last),property))
