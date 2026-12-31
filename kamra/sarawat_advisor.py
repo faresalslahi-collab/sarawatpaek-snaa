@@ -68,6 +68,22 @@ def _classify(property, message):
     return set()
 
 
+def _close_evidence(prop, day):
+    try:
+        runs = frappe.get_list("Night Audit Run", filters={"property": prop, "business_date": day},
+                               fields=["name", "status"], page_length=2)
+    except Exception:
+        return "تعذرت قراءة سجل التدقيق الليلي. حالة الإقفال غير مؤكدة."
+    if not runs:
+        return "لم يظهر سجل تدقيق لهذا اليوم. تحقّق من السجل قبل أي إجراء."
+    if len(runs) > 1:
+        return "ظهر أكثر من سجل تدقيق لهذا اليوم. راجع المراجع قبل أي إجراء."
+    run = runs[0]
+    state = {"Completed": "مكتمل", "Completed with Warnings": "مكتمل مع تحذيرات تستدعي المراجعة",
+             "Draft": "مسودة لا تثبت الإقفال"}.get(run["status"], "غير مؤكدة")
+    return f"التدقيق الليلي ليوم {day} · {run['name']} · {state}"
+
+
 def _finance(report):
     totals = report["activity"]["receipts"]["total"]
     prior = Decimal(str(report.get("books", {}).get("prior_room_corrections", 0)))
@@ -257,9 +273,12 @@ def inquiry(property: str, message: str, smart: int = 0):
     if "واتساب" in text or "واتس اب" in text:
         from kamra.sarawat_digest import status
         return status()
+    review_previous = bool(re.fullmatch(r"(?:راجع|دقق|افحص) (?:اقفال|اغلاق) (?:امس|البارح|يوم العمل السابق)[؟?]?", text.strip()))
+    if review_previous:
+        text = "تدقيق التحصيل والايراد والعهد والحوالات امس"
     topics = _topics(text)
     lines = []
-    if smart == 1:
+    if smart == 1 and not review_previous:
         try:
             extra = _classify(property, message)
         except Exception:
@@ -309,6 +328,10 @@ def inquiry(property: str, message: str, smart: int = 0):
             if topics == {"money"}:
                 return _comparison(property, ranges) + "\nتعذرت مطابقة السندات التفصيلية."
             return "تعذرت قراءة الفترة كاملة. راجع تقارير الفترة قبل الاعتماد."
+        if review_previous:
+            if str(frappe.db.get_value("Property", property, "business_date")) != day:
+                return "تغيّر يوم العمل. أعد السؤال."
+            parts.insert(0, "مراجعة يوم العمل السابق · " + _close_evidence(property, ranges[0][0]))
         return "\n".join(parts)
     brief = bool(re.search("اولويات|ماذا افعل|ماذا اراجع|ايش اعمل|بماذا تنصح|ايش المطلوب", text))
     explain = bool(re.search("فرق|فسر|ليش|لماذا|مقدم|دفعات", text) and "money" in topics)

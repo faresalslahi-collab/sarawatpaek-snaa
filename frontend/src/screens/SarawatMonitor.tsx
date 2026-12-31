@@ -19,7 +19,7 @@ type Info = { carried?: CarriedShift[]; date: string; configured: boolean; count
 export default function SarawatMonitor({ property }: { property: string }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const views = [["today","أولوياتي"],["ask","اسأل ونفّذ"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
+  const views = [["today","أولوياتي"],["ask","اسأل المدير المالي"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
   const requested = new URLSearchParams(location.search).get("view")
   const view = views.find(([key])=>key===requested)?.[0] || (location.hash==="#finance-review"?"audit":"today")
   const [info, setInfo] = useState<Info>()
@@ -125,9 +125,9 @@ export default function SarawatMonitor({ property }: { property: string }) {
         className={"rounded-lg border px-3 py-2 text-sm "+(view===key?"bg-emerald-950 text-white":"bg-white hover:border-emerald-800")}>{label}</Link>)}
     </nav>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
-      {view==="ask" && <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
+      {(view==="ask" || view==="today") && <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
-        <details><summary className="cursor-pointer text-sm">روابط المراجعة</summary><p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
+        <details><summary className="cursor-pointer text-sm">أين أراجع الفواتير والعهد والخصومات؟</summary><p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
         <div className="flex flex-wrap gap-3 text-sm font-medium text-emerald-900 underline">
           <Link to="/assistant?view=invoices">مراجعة الفواتير المتأخرة</Link>
           <Link to="/cashier/custody">مراجعة العهد</Link>
@@ -135,10 +135,11 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </div></details>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
-          {["أولويات اليوم","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام"].map(q=>
+          <button type="button" disabled={busy || !!plan} className="rounded-lg border border-emerald-700 px-3 py-2 text-sm" onClick={()=>void inquire("راجع إقفال أمس")}>راجع يوم العمل السابق</button>
+          {["أولويات اليوم","فسّر فرق التحصيل والإيراد","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام"].map(q=>
             <button type="button" key={q} disabled={busy || !!plan} className="rounded-lg border px-2 py-1 text-sm" onClick={()=>void inquire(q)}>{q}</button>)}
           <details><summary className="cursor-pointer p-2 text-sm font-semibold">أسئلة أخرى</summary>
-          {["تحصيل أمس","مقارنة الأسبوع","مقارنة الشهر","حالة واتساب","فسّر فرق التحصيل والإيراد","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
+          {["تحصيل أمس","مقارنة الأسبوع","مقارنة الشهر","حالة واتساب","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
             <button key={q} disabled={busy || !!plan} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
           </details>
         </div>
@@ -152,15 +153,16 @@ export default function SarawatMonitor({ property }: { property: string }) {
           <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && info.configured?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
           <div aria-live="polite" className="space-y-3">
             {answer && <div className="flex items-center justify-between gap-2">
-              <strong>النتيجة · {info.date}</strong>
+              <strong>نتيجة المراجعة</strong>
               <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
-            {answer && <details><summary className="cursor-pointer text-sm">روابط التفاصيل</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
+            {answer && <details open><summary className="cursor-pointer text-sm">متابعة المراجعة</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
               {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
               {/سند|مطابق|فرق/.test(answer) && <Link to="/assistant?view=shifts">سندات الورديات</Link>}
               {/مقدم|تسوية|تدقيق/.test(answer) && <Link to="/assistant?view=audit">فحص التسوية</Link>}
               {/غرفة|فاتورة|مغادرة/.test(answer) && <Link to="/assistant?view=invoices">متابعة المغادرات</Link>}
+              {/حوال|تحويل/.test(answer) && <Link to="/assistant?view=transfers">مراجعة الحوالات</Link>}
               {/خصم/.test(answer) && <Link to="/allowances">مراجعة الخصم</Link>}
               {/الفترة|إيراد|تحصيل/.test(answer) && <Link to="/assistant?view=report">تفاصيل التقرير</Link>}
             </nav></details>}

@@ -46,6 +46,29 @@ class Advisor(unittest.TestCase):
     def ask(self, text, smart=0):
         return self.api["inquiry"]("fixture",text,smart)
 
+    def test_close_evidence(self):
+        for rows, phrase in [([], "لم يظهر"), ([{},{}], "أكثر من سجل"),
+                             ([dict(status="Draft",name="D")], "مسودة"),
+                             ([dict(status="Completed with Warnings",name="W")], "تحذيرات")]:
+            sys.modules["frappe"].get_list = Mock(return_value=rows)
+            self.assertIn(phrase, self.api["_close_evidence"]("fixture",self.day))
+        sys.modules["frappe"].get_list = Mock(side_effect=PermissionError)
+        self.assertIn("غير مؤكدة",self.api["_close_evidence"]("fixture",self.day))
+
+    def test_previous_day_review(self):
+        sys.modules["frappe"].get_list = Mock(return_value=[dict(name="AUD-1",status="Completed")])
+        guard = Mock(return_value=["مرجع حوالة متكرر"])
+        custody = Mock(return_value=dict(rows=[]))
+        sys.modules["kamra.sarawat_custody"].overview = custody
+        with patch.dict(self.api["inquiry"].__globals__,red_flags=guard):
+            msg = self.ask("راجع إقفال أمس",smart=1)
+        self.period.assert_called_once_with("fixture","2026-01-01","2026-01-01")
+        guard.assert_called_once_with("fixture","2026-01-01","2026-01-01")
+        custody.assert_called_once_with("fixture")
+        for phrase in ("AUD-1 · مكتمل","مراجعة يوم العمل السابق","مرجع حوالة متكرر","تحصيل الأنشطة","إيراد الأنشطة"):
+            self.assertIn(phrase,msg)
+        self.sender.assert_not_called()
+
     def test_owner_before_reads(self):
         self.guard.side_effect=PermissionError
         with self.assertRaises(PermissionError):
