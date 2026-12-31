@@ -107,9 +107,11 @@ def _room_allowances(params):
 		yield from frappe.get_attr(path)(params.get("prop",PROPERTY), params["day"], params.get("last") or params["day"])
 
 
-def _apply_allowances(params, values):
+def _apply_allowances(params, values, trace=None):
 	"""Use the same rental classification even if the charge predates the discount."""
 	cuts = list(_room_allowances(params))
+	if trace is not None:
+		trace["cuts"] = cuts
 	if not cuts:
 		return 0
 	codes = dict(frappe.db.sql("""
@@ -187,7 +189,7 @@ def _books(params, events=None, trace=None):
 		if trace is not None:
 			trace["earned"].append((group, line.stay, links.get(k) or line.name, line.amount))
 	before = dict(values)
-	unknown += _apply_allowances(params, values)
+	unknown += _apply_allowances(params, values, trace)
 	if trace is not None:
 		trace["discounts"] = sum(before.values()) - sum(values.values())
 	for event in frappe.get_all("Venue Booking", filters={"property":PROPERTY,"status":"Completed"},

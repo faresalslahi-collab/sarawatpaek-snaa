@@ -1,3 +1,4 @@
+import RentalSales from "../components/RentalSales"
 import {ProviderPanel,RoleChecks,financeAI,type Advice} from "../components/FinanceAI"
 import FinanceDesk from "../components/FinanceDesk"
 import LateInvoices from "../components/LateInvoices"
@@ -21,7 +22,7 @@ type Info = { carried?: CarriedShift[]; date: string; configured: boolean; count
 export default function SarawatMonitor({ property }: { property: string }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const views = [["today","أولوياتي"],["ask","اسأل المدير المالي"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
+  const views = [["today","أولوياتي"],["rentals","مبيعات الغرف"],["ask","اسأل المدير المالي"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
   const requested = new URLSearchParams(location.search).get("view")
   const view = views.find(([key])=>key===requested)?.[0] || (location.hash==="#finance-review"?"audit":"today")
   const [info, setInfo] = useState<Info>()
@@ -97,6 +98,18 @@ export default function SarawatMonitor({ property }: { property: string }) {
   },[gapDay,property,answer,info?.date])
   async function inquire(text:string, classify=false) {
     if (!text.trim() || busy) return
+    const phrase=text.replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632)).replace(/[أإآ]/g,"ا")
+    if(info && /غرف/.test(phrase) && /تاجر|اجرنا|اجرت|تاجير|اسعار|مبيعات|المؤجر/.test(phrase) && !/اعتمد|سجل|نفذ|احجز|اقفل|اغلق/.test(phrase)){
+      const currentDay=new Date(info.date+"T00:00:00Z")
+      const full=phrase.match(/\d{4}-\d{2}-\d{2}/)?.[0]
+      const num=phrase.match(/يوم\s*(\d{1,2})(?!\d)/)?.[1]
+      if(num && +num>currentDay.getUTCDate()){currentDay.setUTCDate(1);currentDay.setUTCMonth(currentDay.getUTCMonth()-1)}
+      if(num)currentDay.setUTCDate(+num)
+      else if(/امس|البارح/.test(phrase))currentDay.setUTCDate(currentDay.getUTCDate()-(/قبل امس/.test(phrase)?2:1))
+      const date=full||currentDay.toISOString().slice(0,10)
+      if((num&&!full&&currentDay.getUTCDate()!==+num)||date>info.date||(!full&&!num&&/\d|شهر|اسبوع/.test(phrase))){setAnswer("حدّد يومًا واحدًا بصيغة سنة-شهر-يوم.");return}
+      setAnswer("");setMessage("");navigate("/assistant?view=rentals&day="+date);return
+    }
     const follow=text.trim().replace(/[؟?]+$/,"")
     const details=/^(?:هات|وريني|اعرض|أرني|وين|طلع لي|اريد|أريد)?\s*(?:السندات|التفاصيل|الفواتير|المراجع|سنداتها)$/.test(follow)
     const repeat=/^(?:ليش|كيف حسبتها|من وين جاء الفرق|ايش السبب|وش السبب|وضح أكثر|اختصر|راجعها)$/.test(follow)
@@ -170,6 +183,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
         className={"rounded-lg border px-3 py-2 text-sm "+(view===key?"bg-emerald-950 text-white":"bg-white hover:border-emerald-800")}>{label}</Link>)}
     </nav>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
+      {view==="rentals" && <RentalSales key={location.search+info.date} current={info.date} property={property} initial={new URLSearchParams(location.search).get("day")||""}/>}
+      {view==="today" && !answer && !plan && <RentalSales key={info.date} current={info.date} property={property} initial="" mini/>}
       <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
         <p className="text-xs text-zinc-600">الأرقام من سجلات الفندق. الاعتماد المالي لك وحدك. أزرار التقارير تعمل محليًا.</p>

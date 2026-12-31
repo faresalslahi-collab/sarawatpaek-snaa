@@ -1,0 +1,149 @@
+"""Owner-only rental analysis. All dates are property business dates."""
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+
+import frappe
+from kamra.authz import is_agent_identity, require_perm
+from kamra.sarawat_daily import CLOSED, _money, _period_read
+from kamra.sarawat_manager import _valid
+from kamra.sarawat_monitor import _guard
+from kamra.sarawat_reception_discount import ROOM_CODES, MAJLIS_CODES, _max_discount
+
+
+def _pricing(row, extra):
+    # The locked night already includes reception concessions.
+    posted = bool(row.lines)
+    priced = posted or (row.occupied and row.nightly is not None)
+    offered = _money(row.discount if posted else row.offered) if priced else Decimal(0)
+    rate = _money(row.rental if posted else row.nightly) if priced else None
+    official = None
+    if priced and (not posted or row.lines == 1):
+        official = _money(row.tariff) or (rate + offered if offered else None)
+    net = rate - extra if priced else None
+    warning = ""
+    if official and net is not None and net < official - _max_discount(official, row.code):
+        warning = "دون حد الاستقبال · راجع الاعتماد"
+    if extra and not posted:
+        warning = "تسوية بلا رسم مرحّل في اليوم"
+        net = None
+    return dict(official=official, net=net, reception=offered, extra=extra,
+                posted=posted, warning=warning, priced=bool(priced))
+
+
+def _data(prop, day, report, trace):
+    from kamra.sarawat_activity import _tender
+    args = dict(prop=prop, day=day, codes=tuple(sorted(ROOM_CODES | MAJLIS_CODES)))
+    stays = frappe.db.sql("""
+        SELECT s.name AS stay, r.room_number AS unit, rt.room_type_code AS code,
+          s.reception_tariff AS tariff, u.full_name AS creator, i.full_name AS clerk,
+          (s.status IN ('Checked In','Checked Out') AND s.check_in_date<=%(day)s AND
+           (COALESCE(s.check_out_business_date,s.check_out_date)>%(day)s OR
+           (s.is_day_use=1 AND s.check_in_date=%(day)s))) AS occupied,
+          (SELECT MAX(n.rate) FROM `tabReservation Night Rate` n WHERE n.parent=s.name
+            AND n.parenttype='Reservation' AND n.stay_date=%(day)s) AS nightly,
+          (SELECT MAX(n.reception_discount_amount) FROM `tabReservation Night Rate` n
+            WHERE n.parent=s.name AND n.parenttype='Reservation' AND n.stay_date=%(day)s) AS offered
+        FROM `tabReservation` s JOIN `tabRoom Type` rt ON rt.name=s.room_type AND rt.property=s.property
+        LEFT JOIN `tabRoom` r ON r.name=s.room AND r.property=s.property
+        LEFT JOIN `tabUser` u ON u.name=s.owner LEFT JOIN `tabUser` i ON i.name=s.checked_in_by
+        WHERE s.property=%(prop)s AND rt.room_type_code IN %(codes)s AND s.docstatus<2
+        AND ((s.check_in_date<=%(day)s AND COALESCE(s.check_out_business_date,s.check_out_date)>=%(day)s)
+          OR EXISTS (SELECT 1 FROM `tabFolio` f WHERE f.reservation=s.name AND f.property=s.property
+            AND (EXISTS (SELECT 1 FROM `tabFolio Payment` p WHERE p.parent=f.name AND p.posting_date=%(day)s)
+              OR EXISTS (SELECT 1 FROM `tabFolio Charge` c WHERE c.parent=f.name AND c.posting_date=%(day)s))))
+        ORDER BY r.room_number,s.name
+    """,args,as_dict=True)
+    bills, cuts, payments = defaultdict(list), defaultdict(list), defaultdict(list)
+    for f in frappe.db.sql("""
+        SELECT f.name, f.reservation AS stay, f.balance FROM `tabFolio` f
+        WHERE f.property=%(prop)s AND f.docstatus<2 AND f.reservation IN %(ids)s
+    """,dict(args,ids=tuple(s.stay for s in stays) or ("",)),as_dict=True):
+        bills[f.stay].append(f)
+    charges = defaultdict(list)
+    for c in frappe.db.sql("""
+        SELECT COALESCE(NULLIF(c.reservation,''),f.reservation) AS stay,c.parent,c.amount,
+          c.charge_type,c.reception_discount_amount AS discount,c.allowance_serial,
+          u.full_name AS approved
+        FROM `tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent
+        LEFT JOIN `tabAllowance Request` a ON a.folio=f.name AND a.property=f.property
+          AND a.serial=c.allowance_serial AND a.status='Approved' AND a.serial!=''
+        LEFT JOIN `tabUser` u ON u.name=a.decided_by
+        WHERE f.property=%(prop)s AND c.posting_date=%(day)s AND c.parenttype='Folio'
+          AND c.charge_type IN ('Room','Rate Adjustment','Discount','Allowance')
+    """,args,as_dict=True):
+        if c.charge_type in ("Room","Rate Adjustment"):
+            charges[c.stay].append(c)
+        elif c.allowance_serial and c.approved:
+            cuts[c.stay].append(c)
+    extra = defaultdict(Decimal)
+    for stay, value in trace["cuts"]:
+        extra[stay] += _money(value)
+    seen = set()
+    hall = []
+    for p in trace["receipts"]:
+        key = (p.activity,p.receipt)
+        if key in seen:
+            continue
+        seen.add(key)
+        if p.activity == "hall":
+            hall.append(dict(booking=p.booking, paid=p.amount, mode=_tender(p), invoice=p.earned))
+        elif p.activity in ("rooms","majlis"):
+            payments[p.stay].append(p)
+    result = []
+    for s in stays:
+        items = charges[s.stay]
+        if not (s.occupied or items or payments[s.stay] or extra[s.stay]):
+            continue
+        s.lines = len(items)
+        s.rental = sum(_money(c.amount) for c in items)
+        s.discount = sum(_money(c.discount) for c in items)
+        pricing = _pricing(s, extra[s.stay])
+        tender = defaultdict(Decimal)
+        for p in payments[s.stay]:
+            tender[_tender(p)] += _money(p.amount)
+        vouchers = cuts[s.stay]
+        if not extra[s.stay] or sum(-_money(c.amount) for c in vouchers) != extra[s.stay]:
+            vouchers = []
+        result.append(dict(**pricing, unit=s.unit, stay=s.stay, creator=s.creator, clerk=s.clerk,
+            sector="rooms" if s.code in ROOM_CODES else "majlis", occupied=bool(s.occupied),
+            bills=sorted({f.name for f in bills[s.stay]} | {c.parent for c in items}),
+            due=sum(max(_money(f.balance),0) for f in bills[s.stay]) if bills[s.stay] else None,
+            vouchers=[dict(id=c.allowance_serial, by=c.approved) for c in vouchers],
+            paid=sum(tender.values()), cash=tender["Cash"], transfer=sum(tender.values())-tender["Cash"]-tender["other"],
+            other=tender["other"]))
+    units = frappe.db.sql("""SELECT r.room_number FROM `tabRoom` r JOIN `tabRoom Type` rt
+        ON r.room_type=rt.name AND r.property=rt.property WHERE r.property=%s
+        AND rt.room_type_code IN %s""",(prop,tuple(sorted(ROOM_CODES))))
+    occupied = {s.unit for s in stays if s.occupied and s.code in ROOM_CODES and s.unit}
+    return dict(rows=result,occupied=len(occupied),vacant=len({unit[0] for unit in units}-occupied),
+        hall=hall,hallRevenue=report["books"]["groups"]["hall"]["amount"],
+        adjustments=report["books"]["prior_room_corrections"])
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session","view_tills")
+def report(property: str, day: str = "", span: int = 1):
+    _guard(property)
+    if is_agent_identity() or frappe.flags.get("kamra_agent_call") or not _valid():
+        frappe.throw("للمالك فقط",frappe.PermissionError)
+    current = str(frappe.db.get_value("Property",property,"business_date"))
+    last = frappe.get_all("Night Audit Run",filters={"property":property,"business_date":["<",current],
+        "status":["in",CLOSED]},pluck="business_date",order_by="business_date desc",limit_page_length=1)
+    selected = date.fromisoformat(day or str(last[0] if last else current))
+    if selected.isoformat()>current or int(span) not in (1,7,30):
+        frappe.throw("تحقق من تاريخ التقرير.")
+    trace = dict(earned=[],corrections=[],cuts=[])
+    iso = selected.isoformat()
+    data = _period_read(property,iso,iso,trace)
+    result = _data(property,selected,data,trace)
+    periods = []
+    duration = timedelta(days=int(span))
+    for end in (selected,selected-duration):
+        first = end-duration+timedelta(days=1)
+        period = data if first==end==selected else _period_read(property,first.isoformat(),end.isoformat())
+        periods.append(dict(start=str(first),end=str(end),values={k:dict(
+            earned=period["books"]["groups"][k]["amount"],paid=period["activity"]["receipts"][k]["total"])
+            for k in ("rooms","majlis","hall")}))
+    return dict(**result,day=iso,current=current,periods=periods,closed=bool(frappe.db.exists(
+        "Night Audit Run",dict(property=property,business_date=iso,status=["in",CLOSED]))))
