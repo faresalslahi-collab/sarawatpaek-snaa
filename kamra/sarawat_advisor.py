@@ -350,7 +350,8 @@ def inquiry(property: str, message: str, smart: int = 0):
     if not staff(text) and re.search("كم (باقي|تبقي|بقى) (عليه|معه)|كم سلم هو|كم سلم[؟?]?$", text) and not re.search("غرف|نزيل",text):
         return "تقصد أي موظف؟ اكتب اسمه ويوم العمل."
     from kamra.sarawat_gap import asks_gap, read_gap
-    gap = not review_previous and not staff(text) and asks_gap(text)
+    discounts = bool(re.search(r"خصم|خصومات|تخفيض",text) and re.search(r"مين|من |ليش|سبب|خصمها|اعتمدها|تفاصيل الخصومات|راجع الخصومات",text))
+    gap = discounts or (not review_previous and not staff(text) and asks_gap(text))
     topics = {"money"} if gap else ({"custody"} if _cash_question(text) else _topics(text))
     lines = []
     if smart == 1 and not review_previous:
@@ -377,6 +378,10 @@ def inquiry(property: str, message: str, smart: int = 0):
         ranges = windows(text, day)
     except ValueError:
         return "تحقق من التاريخين. اختر فترة لا تتجاوز 366 يومًا وتنتهي في يوم العمل أو قبله."
+    if discounts:
+        if not ranges and not re.search(r"اليوم|يوم\s*\d",text):
+            return "خصومات أي يوم؟ اكتب مثلًا «من خصمها يوم 30؟» أو افتح فرق أمس ثم اسأل."
+        return read_gap(property, text, day, ranges, discounts=True)
     if gap:
         return read_gap(property, text, day, ranges)
     if _cash_question(text):

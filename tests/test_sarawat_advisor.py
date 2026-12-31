@@ -276,3 +276,25 @@ class Advisor(unittest.TestCase):
         self.assertNotIn("0 ريال",later[0])
         self.assertIn("150",urgent[0])
         self.assertNotIn("الترحيل",urgent[0])
+
+    def test_spoken_discount_followup(self):
+        import kamra.sarawat_daily as daily
+        self.day="2026-12-31"
+        self.db.get_value.return_value=self.day
+        def period(prop,start,end,trace):
+            self.assertEqual((start,end),("2026-12-30",)*2)
+            trace.update(cuts=[("a",7500),("b",7250)],discounts=14750)
+            return dict(current=self.day)
+        daily._period_read=period
+        rows=[Obj(stay=k,folio=k,serial="ref"+k,unit=k,value=v,reason="تسوية",requester="طالب",approver="مالك",
+                  reason_code=None,decision_note=None) for k,v in [("a",7500),("b",7250)]]
+        self.db.sql.return_value=rows
+        for raw in ["الـ14750","١٤٬٧٥٠","14,750"]:
+            reply=self.ask("طيب "+raw+" من خصمها وليش؟ بتاريخ 2026-12-30")
+            for token in ["14,750","7,500","7,250","طلبه طالب","اعتمده مالك","تسوية","refa","refb"]:
+                self.assertIn(token,reply)
+        self.assertIn("أي يوم",self.ask("طيب الـ14750 من خصمها وليش؟"))
+        self.assertIn("لا يحدد",self.ask("مين خصم 14000 يوم 30"))
+        rows.pop()
+        self.assertIn("لم تتطابق",self.ask("من خصمها امس"))
+        self.sender.assert_not_called()

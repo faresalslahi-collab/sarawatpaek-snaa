@@ -75,8 +75,12 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const [tracking,setTracking]=useState("")
   const [expanded,setExpanded]=useState(false)
   useEffect(()=>{setContextDay("");setTracking("");setExpanded(false)},[property,view,info?.date])
+  const discountDay=answer.match(/^خصومات (\d{4}-\d{2}-\d{2}) ·/)?.[1]
+  const [lastDiscount,rememberDiscount]=useState("")
+  useEffect(()=>{rememberDiscount("")},[property,view,info?.date])
   const gapDay=answer.match(/^التحصيل .* في (\d{4}-\d{2}-\d{2})\./)?.[1]
   useEffect(()=>{
+    if(discountDay){setContextDay(discountDay);return}
     if(!gapDay || !info || document.hidden) return
     setContextDay(gapDay)
     let cancelled=false, pending=false
@@ -95,7 +99,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
       finally {pending=false}
     },60000)
     return ()=>{cancelled=true;window.clearInterval(timer)}
-  },[gapDay,property,answer,info?.date])
+  },[gapDay,discountDay,property,answer,info?.date])
   async function inquire(text:string, classify=false) {
     if (!text.trim() || busy) return
     const phrase=text.replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632)).replace(/[أإآ]/g,"ا")
@@ -113,12 +117,23 @@ export default function SarawatMonitor({ property }: { property: string }) {
     const follow=text.trim().replace(/[؟?]+$/,"")
     const details=/^(?:هات|وريني|اعرض|أرني|وين|طلع لي|اريد|أريد)?\s*(?:السندات|التفاصيل|الفواتير|المراجع|سنداتها)$/.test(follow)
     const repeat=/^(?:ليش|كيف حسبتها|من وين جاء الفرق|ايش السبب|وش السبب|وضح أكثر|اختصر|راجعها)$/.test(follow)
-    if(contextDay && (details || repeat)) text="فسر فرق التحصيل والإيراد من السندات بتاريخ "+contextDay
+    const local=phrase.replace(/[ـً-ْ]/g,"").replace(/[؟?]+$/,"").trim()
+    const dated=/امس|البارح|اليوم|يوم\s*\d|شهر|اسبوع|\d[/-]\d/.test(local)
+    const more=!!contextDay && !!lastDiscount && (details || repeat || /^(?:طيب\s*)?(?:مين|من|ليش|ايش|وش|وين|هات|كم|ومن|وليش|ومين|وايش|والسبب|السبب|لماذا)/.test(local) && /اعتمد|طلب|سبب|وافق|السند|المبلغ|ليش/.test(local))
+    const discountQuery=/خصم|خصومات|تخفيض/.test(local) && /مين|من |ليش|سبب|خصمها|اعتمدها|تفاصيل الخصومات|راجع الخصومات/.test(local)
+    if(discountQuery || more){
+      const query=discountQuery?text:"تفاصيل الخصومات"
+      const base=more && !discountQuery && !dated?lastDiscount:query
+      text=base+(contextDay&&!dated&&!/\d{4}-\d{2}-\d{2}|امس|أمس|اليوم|يوم\s*\d/.test(base)?" بتاريخ "+contextDay:"")
+      rememberDiscount(text)
+      classify=false
+    }else rememberDiscount("")
+    if(!more && !discountQuery && contextDay && (details || repeat)) text="فسر فرق التحصيل والإيراد من السندات بتاريخ "+contextDay
     else if(contextDay && /^و\s*(?:أمس|امس|اليوم|يوم \d{1,2})$/.test(follow)) text="فسر فرق التحصيل والإيراد من السندات "+follow.slice(1)
     setExpanded(!!contextDay && details)
     setContextDay("");setTracking("")
     const current=generation.current
-    setAdvice(undefined); copied(""); setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
+    setAdvice(undefined); copied(""); setPlan(undefined); setBusy(true); setAnswer(""); setMessage(discountQuery || more ? follow : text)
     try {
       const command=text.trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
       const routes:Record<string,string> = {
@@ -207,7 +222,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
         </div>
         {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>{setPlan(undefined);setMessage("")}} done={msg=>{setAdvice(undefined);setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && linked)}}>
-          <textarea rows={1} dir="auto" aria-label="سؤال المدير المالي" placeholder="اسأل مثلًا «ليش فرق أيمن؟» أو «كم حصلنا أمس؟» أو «هل عبدالواحد سلّم؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
+          <textarea rows={1} dir="auto" aria-label="سؤال المدير المالي" placeholder="اسأل مثلًا «ليش فرق أيمن؟» أو «كم حصلنا أمس؟» أو «هل عبدالواحد سلّم؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value)}}/>
           {linked && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={smart} disabled={busy} onChange={e=>setSmart(e.target.checked)}/>
             تحليل سؤالي مع OpenAI ثم التدقيق والتجهيز داخل كامرا. يُرسل نص السؤال بعد حجب الأرقام وأسماء الموظفين المعروفة، دون إرسال السجلات. قد تُحتسب تكلفة. لا تكتب أسماء النزلاء أو الأسرار.
@@ -220,7 +235,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
             {answer && <Answer key={answer} text={answer} expanded={expanded}/>}
-            {contextDay && <p className="text-xs">متابعة فرق {contextDay} · اسأل «هات السندات» أو «وأمس؟» {gapDay && (tracking || "· تُراجع السندات محليًا كل دقيقة أثناء عرض النتيجة")}</p>}
+            {contextDay && <p className="text-xs">متابعة {contextDay} · اسأل «من خصمها وليش؟» أو «هات السندات» {gapDay && (tracking || "· تُراجع السندات محليًا كل دقيقة أثناء عرض النتيجة")}</p>}
             {answer && <details key={answer}><summary className="cursor-pointer text-sm">متابعة المراجعة</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
               <Link to="/assistant?view=today" onClick={()=>{setAnswer("");setMessage("")}}>قائمة المتابعة</Link>
               {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
@@ -295,14 +310,15 @@ function Answer({text,expanded}:{text:string,expanded?:boolean}){
       {primary.slice(1,6).map((x,i)=><p key={i} className="border-t border-black/5 py-1">{x}</p>)}
       {primary.length>6&&<details><summary className="cursor-pointer">عرض الباقي</summary>{primary.slice(6).map((x,j)=><p key={j}>{x}</p>)}</details>}
     </section>
+    {rest.length>0 && <details open={!!expanded}><summary className="cursor-pointer rounded-lg border p-3 font-semibold text-emerald-900">عرض التفاصيل والسندات</summary>
     {rest.map((p,i)=>{
       const [label,...body]=lines(p)
       if(!body.length)return label?<p key={i}>{label}</p>:null
       const compact=first||body.length>6||label==="العهد والحوالات"||primary.length>1
-      return <details key={i} open={!!expanded || !compact} className="rounded-lg border px-3 py-2">
+      return <details key={i} open={!!expanded || !compact || rest.length===1} className="rounded-lg border px-3 py-2">
         <summary className="cursor-pointer font-semibold">{label}</summary>
         {body.map((x,j)=><p key={j} className="border-t border-black/5 py-1">{x}</p>)}
       </details>
-    })}
+    })}</details>}
   </div>
 }

@@ -119,7 +119,13 @@ def explain(report, trace):
         lead.append("طابق تاريخ كل سند مع رسوم الحجز قبل التسوية. الفرق وحده لا يثبت عجزًا.")
     receipts.sort()
     invoices.sort()
-    sections = [lead]
+    summary = lead[:2]
+    if pieces:
+        summary.append("قبل التسويات · " + "، ".join(pieces))
+    if adjustments:
+        summary.append(f"تصحيحات {show(adjustments-amount(trace['discounts']))} وخصومات {show(trace['discounts'])} ريال دون صرف نقدي.")
+    summary.append(lead[-1])
+    sections = [summary, ["شرح الحساب", *lead[2:]]]
     for title, values in (("فروق الحجوزات قبل التصحيح", detail),
                           ("سندات التحصيل", receipts), ("الفواتير والتصحيحات", invoices),
                           ("مراجع ERPNext حسب النشاط", entries), ("ملاحظات المطابقة", notes)):
@@ -128,7 +134,7 @@ def explain(report, trace):
     return "\n\n".join("\n".join(section) for section in sections)
 
 
-def read_gap(prop, text, day, bounds):
+def read_gap(prop, text, day, bounds, discounts=False):
     import frappe
     from kamra.sarawat_daily import _period_read
     try:
@@ -142,8 +148,77 @@ def read_gap(prop, text, day, bounds):
         report = _period_read(prop,first,last,trace)
         if report["current"] != day or str(frappe.db.get_value("Property",prop,"business_date")) != day:
             return "تغيّر يوم العمل. أعد السؤال."
+        if discounts:
+            if first != last:
+                return "حدّد يومًا واحدًا لمراجعة الخصومات."
+            query = re.sub(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|يوم\s*\d{1,2}(?!\d)", "", text)
+            numbers = re.findall(r"\d+(?:\.\d+)?",re.sub(r"(?<=\d)[,٬،](?=\d{3})","",query))
+            if len(numbers)>1:
+                return "حدّد مبلغًا واحدًا أو اسأل عن كل الخصومات."
+            value = Decimal(numbers[0]) if numbers else None
+            if value and "الف " in query+" ":
+                value *= 1000
+            return explain_discounts(first, trace, discount_rows(prop, first), value)
         return explain(report, trace)
     except frappe.PermissionError:
         raise
     except Exception:
         return "تعذر إكمال فحص السندات. راجع تقرير الفترة قبل أي اعتماد."
+
+
+def discount_rows(prop, day):
+    import frappe
+    return frappe.db.sql("""
+        SELECT f.reservation AS stay, f.name AS folio, r.room_number AS unit,
+          c.allowance_serial AS serial, -c.amount AS value,
+          req.full_name AS requester, decider.full_name AS approver,
+          a.reason, a.reason_code, a.decision_note
+        FROM `tabFolio Charge` c
+        JOIN `tabFolio` f ON f.name=c.parent AND f.folio_type='Guest'
+        JOIN `tabReservation` s ON s.name=f.reservation AND s.property=f.property
+        LEFT JOIN `tabRoom` r ON r.name=s.room AND r.property=f.property
+        JOIN `tabAllowance Request` a ON a.property=f.property AND a.folio=f.name
+          AND a.serial=c.allowance_serial AND a.serial!='' AND a.reservation=f.reservation
+          AND a.kind='Allowance' AND a.status='Approved' AND a.amount=-c.amount
+        LEFT JOIN `tabUser` req ON req.name=a.requested_by
+        LEFT JOIN `tabUser` decider ON decider.name=a.decided_by
+        WHERE f.property=%s AND c.posting_date=%s AND c.parenttype='Folio'
+          AND c.charge_type='Allowance' AND c.amount<0 AND COALESCE(c.reversal_of,'')=''
+          AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` rev
+                          WHERE rev.parent=c.parent AND rev.reversal_of=c.name)
+        ORDER BY c.allowance_serial
+    """, (prop,day), as_dict=True)
+
+
+def explain_discounts(day, trace, rows, requested=None):
+    from collections import Counter
+    from kamra.sarawat_insights import amount, show
+    total = amount(trace["discounts"])
+    heading = f"خصومات {day} · {show(total)} ريال."
+    if not total:
+        return heading + "\nلا تظهر خصومات منفصلة مثبتة لهذا اليوم. راجع التاريخ أو سعر الحجز."
+    expected = Counter((stay, amount(value)) for stay,value in trace["cuts"])
+    found = Counter((r.stay, amount(r.value)) for r in rows)
+    if (expected != found or sum(amount(r.value) for r in rows) != total
+            or len({(r.folio,r.serial) for r in rows}) != len(rows)):
+        return heading + "\nلم تتطابق طلبات الخصم مع السندات. راجع الطلبات قبل نسبة الخصم لأي شخص."
+    if requested is not None and requested != total:
+        rows = [r for r in rows if amount(r.value) == requested]
+        if len(rows)!=1:
+            return heading + "\nالمبلغ لا يحدد سندًا واحدًا. تأكد من اليوم والمبلغ."
+    def clean(s):
+        return " ".join((s or "").split()) or "غير مسجّل"
+    lines = [heading]
+    proofs = []
+    for r in rows:
+        line = (f"{show(r.value)} · {r.unit or r.stay} · طلبه {clean(r.requester)}"
+                f" واعتمده {clean(r.approver)}. السبب المسجّل «{clean(r.reason)}»")
+        if len(lines)<=3:
+            lines.append(line if len(line)<=155 else line[:150]+"…")
+        proofs.extend([f"{r.serial} · {r.stay} · {r.folio}",line])
+        if r.reason_code or r.decision_note:
+            proofs.append(" · ".join(clean(v) for v in (r.reason_code,r.decision_note) if v))
+    if len(rows)>3:
+        lines.append(f"وباقي الطلبات ({len(rows)-3}) في التفاصيل.")
+    lines.append("الخصم خفّض الإيراد دون صرف نقدي. راجع السبب مع طلب الخصم.")
+    return "\n".join(lines)+"\n\nطلبات الخصم المعتمدة\n"+"\n".join(proofs)
