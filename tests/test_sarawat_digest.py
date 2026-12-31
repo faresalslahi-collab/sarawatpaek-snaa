@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 class Digest(unittest.TestCase):
     def test_delivery_guards(self):
-        now = datetime(2026,1,3,11,29)
+        now = datetime(2026,1,3,10,59)
         phone = '123456789'
         db = Mock()
         db.exists.side_effect = lambda table, key: table == "WhatsApp Templates"
@@ -29,13 +29,14 @@ class Digest(unittest.TestCase):
             tick = runpy.run_path("kamra/sarawat_digest.py")["tick"]
             tick.__globals__["PINNED"] = hashlib.sha256(phone.encode()).hexdigest()
             tick()
-            now = now.replace(minute=30)
+            now = now.replace(hour=11,minute=0)
             config["sarawat_finance_digest_recipient"] = "123"
             tick()
             send.assert_not_called()
             config["sarawat_finance_digest_recipient"] = phone
             tick()
             send.assert_called_once()
+            self.assertIn("view=brief&day=2026-01-02",send.call_args.args[3][6])
             self.assertEqual(send.call_args.args[1],phone)
             self.assertIn("لا توجد وردية",send.call_args.args[3][1])
             db.exists.side_effect = lambda *a:True

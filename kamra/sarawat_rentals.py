@@ -214,7 +214,7 @@ def _comparison(prop, first, last):
 
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session","view_tills")
-def report(property: str, day: str = "", span: int = 1):
+def report(property: str, day: str = "", span: int = 1, brief: int = 0):
     _guard(property)
     if is_agent_identity() or frappe.flags.get("kamra_agent_call") or not _valid():
         frappe.throw("للمالك فقط",frappe.PermissionError)
@@ -226,8 +226,14 @@ def report(property: str, day: str = "", span: int = 1):
         frappe.throw("تحقق من تاريخ التقرير.")
     trace = dict(earned=[],corrections=[],cuts=[])
     iso = selected.isoformat()
+    if int(brief) and (iso >= current or not frappe.db.exists("Night Audit Run",
+            dict(property=property,business_date=iso,status=["in",CLOSED]))):
+        return dict(day=iso, closed=False)
     data = _period_read(property,iso,iso,trace)
     result = _data(property,selected,data,trace)
+    if int(brief):
+        from kamra.sarawat_brief import details
+        return dict(**result,day=iso,closed=True,**details(iso,data,result["rows"]))
     previous = selected-timedelta(days=1)
     result["previous"] = None
     try:

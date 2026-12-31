@@ -165,3 +165,85 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
     {createPortal(<div dir="rtl" aria-hidden="true" className="rent rental-print">{content}</div>,document.body)}
   </section>
 }
+
+type Brief=Pick<Report,"rows"|"day"|"closed"|"capacity"|"occupied"|"adjustments"> & {
+  receipts:Record<string,Record<string,number>>;earned:Record<string,number>
+  revenue:number;income:number;expense:number;staff:string[][];alerts:string[];whatsapp:string;prepared:string
+}
+function briefGrids(d:Brief,shops:Outlet[]|null):Grid[]{
+  const paid=d.receipts.total
+  const sold=d.rows.filter(r=>r.priced)
+  const total=(a:(number|null)[])=>a.includes(null)?null:sum(a)
+  const rentals=(key:string)=>total(sold.filter(r=>r.sector===key).map(r=>r.net))
+  const occupancy=d.capacity?(100*d.occupied/d.capacity).toFixed(1)+"%":"—"
+  return [
+    {name:"ملخص المدير",headers:["تأجير الغرف","التحصيل","إيراد الأنشطة","إشغال الغرف"],rows:[
+      [rentals("rooms"),paid.total,d.revenue,occupancy+" · "+d.occupied+" من "+d.capacity]],
+      note:"ريال يمني · التحصيل يشمل المقدمات وقد يخص أيامًا أخرى. لا تجمعه مع الإيراد."},
+    {name:"الأنشطة الأربعة",headers:["النشاط","التحصيل","الإيراد","نقد","جيب","الكريمي","ون كاش","أخرى"],sum:[1,2,3,4,5,6,7],
+      rows:["rooms","majlis","hall","tickets"].map((k,i)=>{
+        const p=d.receipts[k]
+        return [["الغرف","المجالس","القاعة","التذاكر"][i],p.total,d.earned[k],p.Cash,p.JIB,p.KURAIMI,p.ONE_CASH,p.other]
+      })},
+    {name:"المبيعات المنفصلة",headers:["نقطة البيع","الفواتير","صافي المبيعات"],rows:shops?.map(o=>[o.title,o.count,o.net])??[["تعذرت القراءة",null,null]],
+      note:"قد تشمل البيع الآجل وعلى الغرف. لا تُضاف إلى التحصيل أعلاه."},
+    {name:"تفاصيل التأجير",headers:["الوحدة","الرسمي","التأجير","الحملة","الاستقبال","استثنائي","غير مصنف","المستحق الآن"],
+      rows:sold.map(r=>[(r.sector==="rooms"?"غرفة ":"مجلس ")+r.unit,r.official,r.net,r.offer,r.reception,r.exception,r.unclassified,r.due]),
+      sum:[1,2,3,4,5,6],note:"المستحق رصيد الفاتورة الحالي. الشرطة تعني أن القيمة غير متاحة."},
+    {name:"دفتر المنشأة",headers:["إيراد الدفتر","المصروف","الصافي","فرق التحصيل عن إيراد الأنشطة"],
+      rows:[[d.income,d.expense,d.income-d.expense,Number((paid.total-d.revenue).toFixed(2))]],
+      note:"تصحيحات غرف سابقة ضمن الحساب "+amount(d.adjustments)+" ريال. الفرق وحده لا يثبت عجزًا."},
+    {name:"العهد والمتابعة",headers:["الموظف","المراجعة"],rows:[...d.staff,...d.alerts.map(a=>["تنبيه",a])],
+      note:"حالة العهد الحالية لورديات يوم التقرير. لا يضاف تحصيل الموظفين مرة ثانية."}
+  ]
+}
+
+export function OwnerBrief({property,initial,current}:{property:string;initial:string;current:string}){
+  const [day,select]=useState(initial),[revision,reload]=useState(0)
+  const [result,set]=useState<{d:Brief;grids:Grid[]}>(),[error,fail]=useState(""),[warning,warn]=useState(false)
+  useEffect(()=>{
+    let active=true
+    set(undefined);fail("");warn(false)
+    async function read(){
+      const {message:d}=await frappeFetch<{message:Brief}>("/api/method/kamra.sarawat_rentals.report",
+        {method:"POST",cache:"no-store",body:JSON.stringify({property,day,brief:1})})
+      if(!active)return
+      if(!d.closed){fail("لم يكتمل إقفال هذا اليوم. يظهر التقرير بعد نجاح التدقيق الليلي.");return}
+      const shops=await frappeFetch<{message:{outlets:Outlet[]}}>("/api/method/kamra.sarawat_retail_report.sales?day="+d.day,
+        {method:"GET",cache:"no-store"}).then(r=>r.message.outlets).catch(()=>null)
+      if(active)set({d,grids:briefGrids(d,shops)})
+    }
+    read().catch(()=>{if(active)fail("تعذرت قراءة تقرير المدير. تحقّق من صلاحية المالك وأعد المحاولة.")})
+    return ()=>{active=false}
+  },[day,property,revision])
+  const controls=<div className="tools">
+    <input type="date" aria-label="تاريخ التقرير" max={current} value={day||result?.d.day||""} onChange={e=>select(e.target.value)}/>
+    <button onClick={()=>{select("");reload(revision+1)}}>آخر يوم مقفل</button>
+    <button onClick={()=>reload(revision+1)}>إعادة القراءة</button>
+  </div>
+  if(!result)return <div className="rent">{controls}<p className="p-4">{error||"جارٍ مراجعة الإقفال والسندات…"}</p></div>
+  const {d,grids}=result
+  async function excel(){
+    warn(false)
+    try{
+      const logoData=await fetch(logo).then(r=>{if(!r.ok)throw Error();return r.blob()}).then(blob=>new Promise<string>((resolve,reject)=>{
+        const f=new FileReader();f.onload=()=>resolve(String(f.result));f.onerror=reject;f.readAsDataURL(blob)
+      })).catch(()=>undefined)
+      const bytes=await buildRentalBook(property,d.day,grids,logoData)
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}))
+      const a=document.createElement("a");a.href=url;a.download="تقرير-المدير-"+d.day+".xlsx";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
+    }catch{warn(true)}
+  }
+  const content=<div className="owner-brief">
+    <header><img src={logo} width="54" alt="السروات بارك"/><div><h2>تقرير المدير اليومي · {d.day}</h2>
+    {property} · بعد الإقفال · ريال يمني {d.prepared&&" · جُهّز "+d.prepared.replace("T"," ").slice(0,16)}</div></header>
+    {grids.map(g=><section key={g.name}><h3>{g.name}</h3><Table grid={g}/>{g.note&&<p className="note">{g.note}</p>}</section>)}
+  </div>
+  return <div className="rent">{controls}<div className="tools">
+    <button className="primary" onClick={()=>window.print()}>طباعة A4 / PDF</button>
+    <button onClick={excel}>تنزيل Excel</button>{warning&&"تعذر إنشاء الملف"}
+    <Link to={"/assistant?view=rentals&day="+d.day}>تفاصيل السندات</Link></div>
+    {content}<p className="whitespace-pre-line p-4">واتساب · {d.whatsapp}</p>
+    {createPortal(<div dir="rtl" aria-hidden="true" className="rent rental-print">{content}</div>,document.body)}
+  </div>
+}

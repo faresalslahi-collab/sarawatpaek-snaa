@@ -229,6 +229,8 @@ def tick():
         business_date=["<", day]), pluck="business_date", order_by="business_date desc", limit_page_length=1)
     last = None
     if closed:
+        from kamra.sarawat_brief import prepare
+        _safe(prepare, closed[0])
         if str(closed[0]) == str(today - timedelta(days=1)):
             run = frappe.db.get_value("Night Audit Run", dict(property=PROPERTY, business_date=closed[0],
                 run_trigger="Scheduled", status=["in", CLOSED]), "name")

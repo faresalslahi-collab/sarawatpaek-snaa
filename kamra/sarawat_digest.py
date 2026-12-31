@@ -28,6 +28,8 @@ def _block():
         return "راجع إعداد الإرسال السابق لتجنب التكرار"
     account = frappe.db.get_value("WhatsApp Account", {"status":"Active", "is_default_outgoing":1}, "name")
     if not account:
+        if not frappe.db.exists("WhatsApp Templates", dict(actual_name=TEMPLATE, status="APPROVED", language_code="ar")):
+            return "لا يوجد حساب واتساب صادر افتراضي نشط ولا يظهر القالب العربي المعتمد " + TEMPLATE
         return "لا يوجد حساب واتساب صادر افتراضي نشط"
     if not frappe.db.exists("WhatsApp Templates", dict(actual_name=TEMPLATE, status="APPROVED",
                                                         language_code="ar", whatsapp_account=account)):
@@ -44,12 +46,12 @@ def status():
     result = {"Completed":"قبل المزود الطلب، الوصول غير مؤكد", "Failed":"فشل الطلب، راجع السجل قبل التكرار",
               "Queued":"قيد التحقق، لن يعاد الإرسال"}.get(state, "لا يوجد طلب مؤكد لهذا اليوم")
     target = ("••••" + _recipient()[-4:]) if _recipient() else "غير مثبت"
-    return (f"ملخص المالك وأداء الاستقبال · {target} · من 11:30 صباحًا بتوقيت اليمن بعد إقفال أمس فقط.\n"
+    return (f"ملخص المالك وأداء الاستقبال · {target} · من 11:00 صباحًا بتوقيت اليمن بعد إقفال أمس فقط.\n"
             + (reason or "الحساب والقالب جاهزان محليًا") + f"\nيوم العمل {day} · {result}")
 
 
 def schedule(now):
-    if (now.hour, now.minute) >= (11, 30) and _recipient():
+    if (now.hour, now.minute) >= (11, 0) and _recipient():
         day = now.date() - timedelta(days=1)
         if not frappe.db.exists("Integration Request", _key(day)):
             frappe.enqueue("kamra.sarawat_digest.tick", queue="short", enqueue_after_commit=True)
@@ -60,7 +62,7 @@ def tick():
         return
     now = _now()
     day = now.date() - timedelta(days=1)
-    if (now.hour, now.minute) < (11, 30) or frappe.db.exists("Integration Request", _key(day)):
+    if (now.hour, now.minute) < (11, 0) or frappe.db.exists("Integration Request", _key(day)):
         return
     if str(frappe.db.get_value("Property", PROPERTY, "business_date")) != str(now.date()) or _block():
         return
@@ -79,6 +81,7 @@ def tick():
     prior = sum(bool(attention(r)) for r in rows if r["day"] < str(day))
     args[5] += "، إيراد الأستاذ " + _amount(report["revenue"])
     args[6] += f"، ورديات أقدم للمتابعة {prior}، الفروقات للمراجعة"
+    args[6] += f" · https://sarawatpark-official.nvi.frappe.cloud/kamra/assistant?view=brief&day={day}"
     args = [" ".join(x.split()) for x in args]
     recipient = _recipient()
     if recipient:

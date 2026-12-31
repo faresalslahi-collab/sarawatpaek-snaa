@@ -1,3 +1,4 @@
+import {OwnerBrief} from "../components/RentalSales"
 import RentalSales from "../components/RentalSales"
 import {ProviderPanel,RoleChecks,financeAI,type Advice} from "../components/FinanceAI"
 import FinanceDesk from "../components/FinanceDesk"
@@ -22,7 +23,7 @@ type Info = { carried?: CarriedShift[]; date: string; configured: boolean; count
 export default function SarawatMonitor({ property }: { property: string }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const views = [["today","أولوياتي"],["rentals","مبيعات الغرف"],["ask","اسأل المدير المالي"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
+  const views = [["today","أولوياتي"],["brief","تقرير المدير اليومي"],["rentals","مبيعات الغرف"],["ask","اسأل المدير المالي"],["shifts","الورديات"],["transfers","الحوالات"],["invoices","المغادرات والفواتير"],["audit","التدقيق"],["advances","المقدمات"],["report","التقارير"],["manager","تنبيهات المدير"]]
   const requested = new URLSearchParams(location.search).get("view")
   const view = views.find(([key])=>key===requested)?.[0] || (location.hash==="#finance-review"?"audit":"today")
   const [info, setInfo] = useState<Info>()
@@ -198,6 +199,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
         className={"rounded-lg border px-3 py-2 text-sm "+(view===key?"bg-emerald-950 text-white":"bg-white hover:border-emerald-800")}>{label}</Link>)}
     </nav>
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
+      {view==="brief" && <OwnerBrief key={location.search+info.date+time} property={property} initial={new URLSearchParams(location.search).get("day")||""} current={info.date}/>}
       {view==="rentals" && <RentalSales key={location.search+info.date} current={info.date} property={property} initial={new URLSearchParams(location.search).get("day")||""}/>}
       {view==="today" && !answer && !plan && <RentalSales key={info.date} current={info.date} property={property} initial="" mini/>}
       <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
