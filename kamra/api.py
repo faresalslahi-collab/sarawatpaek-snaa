@@ -3590,6 +3590,8 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	                  or "Front Desk" not in frappe.get_roles()):
 		frappe.throw("لطلبات الإقامة المفتوحة فقط.", frappe.PermissionError)
 	assert_property_access(doc.property)
+	from kamra.sarawat_discount_reason import require_reason
+	require_reason(doc.property, reason)
 	from kamra import sarawat_801
 	if sarawat_801.applies(doc.name, doc.property) and doc.status == "Open":
 		return sarawat_801.approve(doc, amount, gst_rate, reason, pin, reason_code)
@@ -3804,6 +3806,9 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	if cint(preview):
 		return {"lines": lines, "total": round(total, 2), "label": label}
 	note = (reason or "").strip()
+	if not (voucher_code or "").strip():
+		from kamra.sarawat_discount_reason import require_reason
+		require_reason(doc.property, note)
 	if not (note or reason_code or (voucher_code or "").strip()):
 		frappe.throw(_("A discount needs a reason - it goes on the record."))
 	# post_allowance puts the reason code's text in front of this
@@ -3915,6 +3920,8 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 	from kamra.sarawat_stay_allowance import scoped, signed_owner
 	if scoped(prop) and not signed_owner(prop, approver):
 		frappe.throw("اعتماد الخصم للمالك فقط.", frappe.PermissionError)
+	from kamra.sarawat_discount_reason import require_reason
+	require_reason(prop, text)
 	serial = _allowance_serial(prop)
 	from kamra.folio import post_allowance as _allow
 	_allow(folio, amount, text, flt(gst_rate), approver=approver,
@@ -3975,6 +3982,13 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		frappe.throw(_("This allowance was already {0}.").format(
 			_(req.status).lower()))
 	approver = (supervisor or "").strip() or frappe.session.user
+	from kamra.sarawat_stay_allowance import scoped, signed_owner
+	if scoped(req.property):
+		if supervisor or supervisor_pin or not signed_owner(req.property, approver):
+			frappe.throw("اعتماد الخصم من حساب المالك فقط.", frappe.PermissionError)
+		if cint(approve) and req.get("kind") != "Write Off":
+			from kamra.sarawat_discount_reason import require_reason
+			require_reason(req.property, req.reason)
 	self_approval = cint(approve) and approver == req.requested_by
 	if self_approval:
 		from kamra.sarawat_stay_allowance import signed_owner, valid_input
@@ -4193,6 +4207,9 @@ def allowance_approvers(property: str):
 	"""Managers who can approve an allowance on the spot here (role from
 	the property setting, cashier PIN set). Names only."""
 	assert_property_access(property)
+	from kamra.sarawat_stay_allowance import scoped
+	if scoped(property):
+		return []
 	from kamra.authz import supervisors_for
 	return supervisors_for(property, roles=_allowance_approver_roles(property))
 

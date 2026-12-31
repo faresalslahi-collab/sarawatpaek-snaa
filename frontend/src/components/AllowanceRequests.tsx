@@ -1,3 +1,4 @@
+import { clearReason, reasonHint } from "../lib/discountReason"
 import { officialSite } from "../lib/officialWallets"
 /*  Allowances waiting for a manager. A manager approves or rejects
     (a rejection says why); at the desk, a manager can approve on the spot
@@ -110,12 +111,27 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
         .catch(() => setApprovers([]))
   }
 
+  const [sample, setSample] = useState("")
+  const policy = officialSite && showStay && status === "Pending" && (
+    <section dir="rtl" className="rounded-xl border bg-emerald-50 p-3 text-sm text-emerald-950">
+      <strong>{canDecide ? "اعتماد الخصم الاستثنائي لك وحدك برمزك الشخصي" : "اعتماد الخصم الاستثنائي من حساب المالك فقط"}</strong>
+      <p>{reasonHint}</p>
+      <details className="mt-2">
+        <summary className="cursor-pointer underline">جرّب صياغة السبب دون إرسال طلب</summary>
+        <input className={inputCls} value={sample} aria-label="تجربة سبب الخصم" maxLength={180}
+          placeholder="اكتب سببًا للتجربة" onChange={e=>setSample(e.target.value)} />
+        {sample && <p role="status">{clearReason(sample) ? "الصياغة مقبولة مبدئيًا. لم يُرسل أي طلب." : "السبب غير كافٍ. اذكر ما حدث."}</p>}
+      </details>
+    </section>
+  )
+  const weak = (r: Req) => officialSite && r.kind !== "Write Off" && !clearReason(r.reason)
   if (!rows) return error ? <p className="text-sm text-rose-600">{translate(error)}</p> : null
   if (!rows.length)
-    return showStay ? <p className="py-6 text-center text-sm text-zinc-400">{t("Nothing here.")}</p> : null
+    return showStay ? <>{policy}<p className="py-6 text-center text-sm text-zinc-400">{t("Nothing here.")}</p></> : null
 
   return (
     <div className="space-y-2">
+      {policy}
       {!showStay && (
         <p className="text-xs font-medium uppercase tracking-wider text-amber-700">
           {status === "Pending" ? t("Waiting for a manager's approval") : "طلبات الخصم والتصحيح"}
@@ -131,6 +147,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
               )}
               {r.kind === "Closed Folio Correction" && <span className="mx-1 rounded bg-blue-100 px-1 text-xs">تصحيح فاتورة مغلقة</span>}
               {r.reason}
+              {r.status==="Pending" && weak(r) && <p className="text-rose-800">السبب غير كافٍ للاعتماد. يلزم رفض الطلب وإعادة تقديمه بسبب واضح.</p>}
               {officialSite && r.folio_status !== "Closed" && canDecide && r.status === "Pending" && r.kind === "Allowance" && !r.reason?.includes("عكس قبض غير مستلم") && (
                 <span dir="rtl" className="mt-1 block text-xs text-amber-900">
                   موافقة المالك على خصم الإقامة تثبت رسم الليلة المستحقة إن لم يُسجّل، وتسوّي المقدم المطابق دون تحصيل جديد. لا تغلق الوردية.
@@ -194,7 +211,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                     {signed.id === r.name && signed.confirmed && <div className="flex flex-wrap gap-2">
                       <input className={inputCls+" w-32"} type="password" inputMode="numeric" autoComplete="off" placeholder="رمز المالك" aria-label="رمز المالك"
                         disabled={busy} value={signed.pin} onChange={e=>setSigned({...signed,pin:e.target.value.replace(/\D/g,"").slice(0,8)})}/>
-                      <Button disabled={busy || !signed.pin} onClick={()=>void decide(r.name,{approve:1,pin:signed.pin,receipt_confirmation:r.cash_review?.proof},false)}>
+                      <Button disabled={busy || !signed.pin || weak(r)} onClick={()=>void decide(r.name,{approve:1,pin:signed.pin,receipt_confirmation:r.cash_review?.proof},false)}>
                         اعتماد العكس والخصم · {r.cash_review.room}
                       </Button>
                     </div>}
@@ -206,7 +223,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                   <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off"
                     value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
                     placeholder={t("Your PIN")} aria-label={t("Your PIN")} />
-                  <Button variant="outline" disabled={busy || !pin || (r.kind !== "Write Off" && r.kind !== "Closed Folio Correction" && r.folio_status === "Closed")}
+                  <Button variant="outline" disabled={busy || !pin || weak(r) || (r.kind !== "Write Off" && r.kind !== "Closed Folio Correction" && r.folio_status === "Closed")}
                     onClick={() => void decide(r.name, { approve: 1, pin }, false)}>
                     {t("Approve")}
                   </Button>
@@ -214,7 +231,7 @@ export default function AllowanceRequests({ property, folio, cityLedgerAccount, 
                     {t("Reject")}
                   </Button>
                 </>
-              ) : onSpot !== r.name ? (
+              ) : officialSite ? <span>بانتظار قرار المالك</span> : onSpot !== r.name ? (
                 <Button variant="outline" disabled={busy} onClick={() => startOnSpot(r.name)}>
                   {t("Manager approves now")}
                 </Button>

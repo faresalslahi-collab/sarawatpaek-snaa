@@ -1,3 +1,5 @@
+import { clearReason, reasonHint } from "../lib/discountReason"
+import { officialSite } from "../lib/officialWallets"
 /*  Give a discount on a folio: a percent, or an amount for the stay or per
     room night, or a promo code. It comes off the room nights already on the
     bill and posts as an allowance (kamra.api.post_discount), so the
@@ -58,7 +60,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
   }, [folio, promo, d.kind, d.value, d.basis])
 
   const nights = preview?.lines.reduce((s, l) => s + l.nights, 0) ?? 0
-  const canGive = !!preview && (promo || d.reason.trim() || d.reason_code) && pin !== ""
+  const canGive = !!preview && (promo || (officialSite ? clearReason(d.reason) : d.reason.trim() || d.reason_code)) && pin !== ""
 
   return (
     <div className="mt-1 w-full border-t border-zinc-100 pt-3">
@@ -98,13 +100,14 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
           </select>
         )}
         <input className={`${inputCls} min-w-40 flex-1`}
-          placeholder={d.reason_code || promo ? t("Details (optional)") : t("Reason (required)")}
+          placeholder={officialSite && !promo ? "اشرح سبب الخصم" : d.reason_code || promo ? t("Details (optional)") : t("Reason (required)")}
           value={d.reason} onChange={(e) => setD({ ...d, reason: e.target.value })} />
         {pin !== null && (
           <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off" autoFocus
             value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
             placeholder={t("Your PIN")} aria-label={t("Your PIN")} />
         )}
+        {officialSite && !promo && !clearReason(d.reason) && <p className="text-sm text-amber-900">{reasonHint}</p>}
         <Button variant="outline" disabled={!canGive}
           onClick={() => act(async () => {
             const r = await call<{ pending?: boolean }>("kamra.api.post_discount", {

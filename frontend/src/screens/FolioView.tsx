@@ -1,3 +1,4 @@
+import { clearReason, reasonHint } from "../lib/discountReason"
 import { Majlis801, account801 } from "../components/Majlis801"
 import { DepartureSummary } from "../components/DepartureSummary"
 import { useCollectionTill } from "../lib/useCollectionTill"
@@ -1053,12 +1054,13 @@ export default function FolioView() {
             )}
             <input
               className={`${inputCls} min-w-40 flex-1`}
-              placeholder={allowance.reason_code ? t("Details (optional)") : t("Reason (required)")}
+              placeholder={officialSite ? "اشرح سبب الخصم" : allowance.reason_code ? t("Details (optional)") : t("Reason (required)")}
               value={allowance.reason}
               onChange={(e) =>
                 setAllowance({ ...allowance, reason: e.target.value })
               }
             />
+            {officialSite && !clearReason(allowance.reason) && <p className="w-full text-sm text-amber-900" role="status">{reasonHint}</p>}
             {allowancePin !== null && (
               <input
                 className={`${inputCls} w-24`}
@@ -1070,7 +1072,7 @@ export default function FolioView() {
             )}
             <Button
               variant="outline"
-              disabled={busy || !allowance.amount || !(allowance.reason.trim() || allowance.reason_code)
+              disabled={busy || !allowance.amount || (officialSite ? !clearReason(allowance.reason) : !(allowance.reason.trim() || allowance.reason_code))
                 || allowancePin === ""}
               onClick={() =>
                 act(async () => {
@@ -1635,9 +1637,10 @@ export default function FolioView() {
           <div className="flex flex-wrap gap-2">
             <input className={inputCls} type="number" min="0" placeholder="مبلغ الخصم" value={allowance.amount}
               onChange={(e) => setAllowance({ ...allowance, amount: e.target.value })} />
+            {officialSite && !clearReason(allowance.reason) && <p className="w-full text-sm text-amber-900" role="status">{reasonHint}</p>}
             <input className={inputCls} placeholder="سبب الطلب" value={allowance.reason}
               onChange={(e) => setAllowance({ ...allowance, reason: e.target.value })} />
-            <Button disabled={busy || !Number.isFinite(Number(allowance.amount)) || Number(allowance.amount) <= 0 || !allowance.reason.trim()}
+            <Button disabled={busy || !Number.isFinite(Number(allowance.amount)) || Number(allowance.amount) <= 0 || (officialSite ? !clearReason(allowance.reason) : !allowance.reason.trim())}
               onClick={() => act(async () => {
                 await call("kamra.api.post_allowance", withPin({ folio: folio.name, amount: Number(allowance.amount),
                   reason: allowance.reason.trim(), gst_rate: 0 }))
@@ -1659,9 +1662,10 @@ export default function FolioView() {
           <div className="flex flex-wrap gap-2">
             <input className={inputCls} type="number" min="1" placeholder="مبلغ الخصم بالريال" value={allowance.amount}
               onChange={e=>setAllowance({...allowance,amount:e.target.value})}/>
+            {officialSite && !clearReason(allowance.reason) && <p className="w-full text-sm text-amber-900" role="status">{reasonHint}</p>}
             <input className={inputCls} placeholder="سبب الخصم" maxLength={180} value={allowance.reason}
               onChange={e=>setAllowance({...allowance,reason:e.target.value})}/>
-            <Button disabled={busy || !(Number(allowance.amount)>0) || !allowance.reason.trim() || !!pendingAllowance}
+            <Button disabled={busy || !(Number(allowance.amount)>0) || (officialSite ? !clearReason(allowance.reason) : !allowance.reason.trim()) || !!pendingAllowance}
               onClick={()=>act(async()=>{
                 setAllowanceNote(null)
                 const result=await call<{pending:boolean;request:string}>("kamra.api.post_allowance",withPin({

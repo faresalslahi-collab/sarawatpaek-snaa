@@ -22,7 +22,7 @@ class Record(NS):
 class OwnerPin(unittest.TestCase):
     def setUp(self):
         self.req = r = Record(name='R', property=PROP, folio='F', reservation='S', amount=100,
-            gst_rate=0, kind='Allowance', requested_by='owner', channel='Desk', reason='stay',
+            gst_rate=0, kind='Allowance', requested_by='owner', channel='Desk', reason='تعطل المكيف',
             status='Pending', flags=NS(), serial=None, save=Mock())
         self.bill = Record(property=PROP, folio_type='Guest', reservation='S', status='Open',
                            invoice_number=None, charges=[Record(charge_type='Room')])
@@ -61,6 +61,48 @@ class OwnerPin(unittest.TestCase):
             self.decide('R', **kwargs)
         self.writer.assert_not_called()
         self.req.save.assert_not_called()
+
+    def test_reason_before_pin_or_writer(self):
+        self.req.requested_by = 'desk'
+        for value in ('خصم', 'خـصم ٥٠٪', 'خَصْم فقط', 'خصم خصم', 'خصم استثنائي',
+                      'خصم حسب طلب المدير', '...', 'discount only', '١٢٣٤', 'بدون سبب'):
+            self.req.reason = value
+            self.denied(pin='1234')
+        self.auth.verify_supervisor.assert_not_called()
+
+    def test_document_checks_before_insert(self):
+        import runpy
+        with patch.dict(sys.modules, {'frappe.model.document':NS(Document=object)}), patch.object(self.f, '_', str, create=True):
+            model = runpy.run_path('kamra/kamra/doctype/allowance_request/allowance_request.py')['AllowanceRequest']
+            self.req.is_new = lambda: True
+            self.req.reason = 'خصم'
+            with self.assertRaises(PermissionError):
+                model.validate(self.req)
+            self.req.reason = 'انقطاع المياه'
+            model.validate(self.req)
+            self.req.requested_by = 'somebody else'
+            with self.assertRaises(PermissionError):
+                model.validate(self.req)
+            self.req.requested_by = self.req.decided_by = self.f.session.user = 'manager'
+            self.req.status = 'Approved'
+            self.req.flags.kamra_decision = True
+            with self.assertRaises(PermissionError):
+                model.validate(self.req)
+            self.writer.assert_not_called()
+
+    def test_same_session_only(self):
+        self.req.requested_by = 'desk'
+        self.f.session.user = 'manager'
+        self.denied(supervisor='owner',supervisor_pin='1234')
+        self.denied(pin='1234')
+
+    def test_reason_examples(self):
+        from kamra.sarawat_discount_reason import clear_reason, require_reason
+        for reason in ['تعطل المكيف', 'تأخر تسليم الغرفة', 'انقطاع المياه', 'عكس قبض غير مستلم', 'AC stopped working']:
+            self.assertTrue(clear_reason(reason))
+        require_reason('other','خصم')
+        with self.assertRaises(PermissionError):
+            require_reason(PROP,'خصم')
 
     def test_owner_and_retry(self):
         self.decide('R', pin='1234')
