@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import frappe
 from kamra.authz import is_agent_identity, require_perm
-from kamra.sarawat_daily import CLOSED, _money, _period_read
+from kamra.sarawat_daily import CLOSED, COMPANY, _money, _period_read
 from kamra.sarawat_manager import _valid
 from kamra.sarawat_monitor import _guard
 from kamra.sarawat_reception_discount import ROOM_CODES, MAJLIS_CODES, _max_discount
@@ -90,6 +90,17 @@ def _data(prop, day, report, trace):
             hall.append(dict(booking=p.booking, paid=p.amount, mode=_tender(p), invoice=p.earned))
         elif p.activity in ("rooms","majlis"):
             payments[p.stay].append(p)
+    references = {}
+    for prior in frappe.db.sql("""
+        SELECT COALESCE(NULLIF(c.reservation,''),f.reservation) AS stay, c.posting_date,
+            c.amount+c.reception_discount_amount AS price
+        FROM `tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent
+        WHERE f.property=%(prop)s AND c.parenttype='Folio' AND c.posting_date<%(day)s
+          AND c.charge_type='Room' AND c.reception_discount_amount>0 AND c.amount>0
+          AND COALESCE(NULLIF(c.reservation,''),f.reservation) IN %(ids)s
+        ORDER BY c.posting_date DESC,c.name
+    """,dict(args,ids=tuple(s.stay for s in stays if not s.tariff) or ("",)),as_dict=True):
+        references.setdefault(prior.stay, f"قبل الخصم في {prior.posting_date} كان {_money(prior.price):,.0f} ريال")
     result = []
     for s in stays:
         items = charges[s.stay]
@@ -105,7 +116,7 @@ def _data(prop, day, report, trace):
         vouchers = cuts[s.stay]
         if not extra[s.stay] or sum(-_money(c.amount) for c in vouchers) != extra[s.stay]:
             vouchers = []
-        result.append(dict(**pricing, unit=s.unit, stay=s.stay, creator=s.creator, clerk=s.clerk,
+        result.append(dict(**pricing, reference=references.get(s.stay,"") if pricing["priced"] and not pricing["official"] else "", unit=s.unit, stay=s.stay, creator=s.creator, clerk=s.clerk,
             sector="rooms" if s.code in ROOM_CODES else "majlis", occupied=bool(s.occupied),
             bills=sorted({f.name for f in bills[s.stay]} | {c.parent for c in items}),
             due=sum(max(_money(f.balance),0) for f in bills[s.stay]) if bills[s.stay] else None,
@@ -119,6 +130,47 @@ def _data(prop, day, report, trace):
     return dict(rows=result,occupied=len(occupied),vacant=len({unit[0] for unit in units}-occupied),
         hall=hall,hallRevenue=report["books"]["groups"]["hall"]["amount"],
         adjustments=report["books"]["prior_room_corrections"])
+
+
+def _comparison(prop, first, last):
+    """Use a separate read of posted income and receipts. No historic allowance replay."""
+    from kamra.sarawat_activity import activity
+    profiles = frappe.conf.get("kamra_native_folio_services") or {}
+    accounts = {
+        "rooms": {profiles.get(k, {}).get("income_account") for k in ("1000","1010")},
+        "majlis": {((frappe.conf.get("kamra_native_private_majlis_revenue") or {}).get("mapping") or {}).get("income_account")},
+        "hall": {(frappe.conf.get("sarawat_hall_finance") or {}).get("income_account")},
+    }
+    for group in accounts.values():
+        group.discard(None)
+        group.discard("")
+    params = dict(prop=prop,day=first,last=last,company=COMPANY,rooms=tuple(sorted(ROOM_CODES)))
+    values = {k:dict(earned=None,paid=None) for k in accounts}
+    try:
+        income = dict(frappe.db.sql("""
+            SELECT a.name,SUM(g.credit-g.debit)
+            FROM `tabAccount` a LEFT JOIN `tabGL Entry` g ON g.company=a.company AND g.account=a.name
+              AND g.posting_date BETWEEN %(day)s AND %(last)s AND g.is_cancelled=0
+            WHERE a.company=%(company)s AND a.root_type='Income' AND a.is_group=0
+              AND a.account_currency='YER' AND a.disabled=0 GROUP BY a.name
+        """,params))
+        for k, names in accounts.items():
+            if names and names <= income.keys() and not any(names & v for other,v in accounts.items() if other!=k):
+                values[k]["earned"] = sum(_money(income[n]) for n in names)
+    except frappe.PermissionError:
+        raise
+    except Exception:
+        pass  # Unavailable remains null, never zero.
+    try:
+        groups = {key:dict(amount=0) for key in (*accounts, "tickets")}
+        payments = activity(params,dict(groups=groups),[])["receipts"]
+        for k in accounts:
+            values[k]["paid"] = payments[k]["total"]
+    except frappe.PermissionError:
+        raise
+    except Exception:
+        pass
+    return dict(start=str(first),end=str(last),source="دفتر ERPNext وسندات كامرا",values=values)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -141,9 +193,6 @@ def report(property: str, day: str = "", span: int = 1):
     duration = timedelta(days=int(span))
     for end in (selected,selected-duration):
         first = end-duration+timedelta(days=1)
-        period = data if first==end==selected else _period_read(property,first.isoformat(),end.isoformat())
-        periods.append(dict(start=str(first),end=str(end),values={k:dict(
-            earned=period["books"]["groups"][k]["amount"],paid=period["activity"]["receipts"][k]["total"])
-            for k in ("rooms","majlis","hall")}))
+        periods.append(_comparison(property,first,end))
     return dict(**result,day=iso,current=current,periods=periods,closed=bool(frappe.db.exists(
         "Night Audit Run",dict(property=property,business_date=iso,status=["in",CLOSED]))))

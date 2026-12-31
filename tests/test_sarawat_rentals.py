@@ -50,3 +50,21 @@ class Rentals(unittest.TestCase):
         self.env["_guard"]=Mock(side_effect=PermissionError)
         with self.assertRaises(PermissionError):
             self.env["report"]("other")
+
+    def test_comparison_separates_unavailable_income_from_real_zero(self):
+        from unittest.mock import patch
+        import sys
+        db = Mock()
+        db.sql.return_value = [("rent", 43000), ("majlis",None)]
+        self.env.update(frappe=Row(conf={"kamra_native_folio_services":{"1000":{"income_account":"rent"}},
+            "kamra_native_private_majlis_revenue":{"mapping":{"income_account":"majlis"}}},
+            db=db,PermissionError=PermissionError),COMPANY="house",ROOM_CODES={"DBL"})
+        activity = Mock(return_value={"receipts":{k:{"total":100} for k in ("rooms","majlis","hall")}})
+        with patch.dict(sys.modules,{"kamra.sarawat_activity":Row(activity=activity)}):
+            values=self.env["_comparison"]("p","2026-12-24","2026-12-30")["values"]
+            self.assertEqual(values["rooms"],dict(earned=43000,paid=100))
+            self.assertEqual(values["majlis"]["earned"],0)
+            self.assertIsNone(values["hall"]["earned"])
+            db.sql.side_effect=PermissionError
+            with self.assertRaises(PermissionError):
+                self.env["_comparison"]("p","2026-12-24","2026-12-30")

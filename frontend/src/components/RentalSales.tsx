@@ -3,8 +3,8 @@ import {Link} from "react-router-dom"
 import {frappeFetch} from "../lib/api"
 
 type Sector="rooms"|"majlis"|"hall"
-type Row={unit:string;stay:string;sector:Sector;official:number|null;reception:number;extra:number;net:number|null;cash:number;transfer:number;other:number;paid:number;due:number|null;creator:string;clerk:string;warning:string;posted:boolean;priced:boolean;bills:string[];vouchers:{id:string;by:string}[]}
-type Report={day:string;closed:boolean;occupied:number;vacant:number;rows:Row[];adjustments:number;hallRevenue:number;hall:{booking:string;paid:number;mode:string;invoice:string}[];periods:{start:string;end:string;values:Record<Sector,{paid:number;earned:number}>}[]}
+type Row={unit:string;reference:string;stay:string;sector:Sector;official:number|null;reception:number;extra:number;net:number|null;cash:number;transfer:number;other:number;paid:number;due:number|null;creator:string;clerk:string;warning:string;posted:boolean;priced:boolean;bills:string[];vouchers:{id:string;by:string}[]}
+type Report={day:string;closed:boolean;occupied:number;vacant:number;rows:Row[];adjustments:number;hallRevenue:number;hall:{booking:string;paid:number;mode:string;invoice:string}[];periods:{start:string;end:string;source:string;values:Record<Sector,{paid:number|null;earned:number|null}>}[]}
 type Outlet={title:string;net:number;count:number;employees:{employee:string;cash:number;transfers:number;room:number;credit:number;advance:number;other:number;refunds:number;net:number}[]}
 const names=["الغرف","المجالس","القاعة","البقالة","الشيش"]
 const amount=(x:number)=>Number(x).toLocaleString("en-US")
@@ -39,12 +39,12 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
   const discounts=sum(rows.map(r=>Number(r.extra)+Number(r.reception)))
   const title="مبيعات "+names[idx]+" · "+data.day+" · ريال يمني"
   const count=new Set(priced.map(r=>r.unit||r.stay)).size
-  const brief=count+" "+(idx?"مجلس":"غرفة")+" · التأجير "+(missing?"غير مكتمل":amount(total))+" · الخصومات "+amount(discounts)
+  const brief=(idx?"عدد المجالس ":"عدد الغرف ")+count+" · التأجير "+(missing?"غير مكتمل":amount(total))+" · الخصومات المسجّلة "+amount(discounts)
   if(mini)return <Link className="block rounded-xl border bg-emerald-50 p-4" to={"/assistant?view=rentals&day="+data.day}>
     <strong>{data.closed?"تقرير الصباح بعد التدقيق":"تقرير أولي"} · {data.day}</strong><p>{brief} ريال · عرض التفاصيل ←</p></Link>
   const shop=shops?.find(s=>s.title===names[idx])
-  let heads=["الوحدة","الرسمي","التأجير","الخصم","المحصّل","الرصيد الآن","نقد","حوالات","أخرى","خصم الاستقبال","إضافي","منشئ الحجز","تسجيل الدخول","اعتماد الخصم","المراجعة","الحجز","الفواتير"]
-  let cells:Cell[][]=rows.map(r=>[r.unit||"—",r.official,r.net,Number(r.reception)+Number(r.extra),r.paid,r.due,r.cash,r.transfer,r.other,r.reception,r.extra,r.creator,r.clerk,r.vouchers.map(v=>v.by+" "+v.id).join("، ")||(r.extra?"راجع الفاتورة":"—"),r.warning||(r.posted?"مرحّل":r.priced?"سعر محجوز":"قبض أو تسوية"),r.stay,r.bills.join("، ")])
+  let heads=["الوحدة","الرسمي","التأجير","الخصم","المحصّل","الرصيد الآن","نقد","حوالات","أخرى","خصم الاستقبال","إضافي","منشئ الحجز","موظف التسكين","اعتماد الخصم","المراجعة","الحجز","الفواتير","آخر تعرفة موثقة لنفس الحجز"]
+  let cells:Cell[][]=rows.map(r=>[r.unit||"—",r.official,r.net,Number(r.reception)+Number(r.extra),r.paid,r.due,r.cash,r.transfer,r.other,r.reception,r.extra,r.creator,r.clerk,r.vouchers.map(v=>v.by+" "+v.id).join("، ")||(r.extra?"راجع الفاتورة":"—"),r.warning||(r.posted?"مرحّل":r.priced?"سعر محجوز":"قبض أو تسوية"),r.stay,r.bills.join("، "),r.reference])
   let totals:Cell[]=["الإجمالي",unknown?null:official,missing?null:total,discounts,...([4,5,6,7,8,9,10].map(i=>cells.some(row=>row[i]==null)?null:sum(cells.map(row=>Number(row[i])))))]
   if(idx===2){
     heads=["الحجز","المقبوض","الطريقة","تاريخ الفاتورة"]
@@ -55,7 +55,7 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
     cells=(shop?.employees||[]).map(e=>[e.employee,e.cash,e.transfers,e.room,e.credit,e.advance,e.other,e.refunds,e.net])
     totals=["الإجمالي",...heads.slice(1).map((_,i)=>sum(cells.map(r=>Number(r[i+1]))))]
   }
-  const periods=data.periods.map(p=>[p.start+" — "+p.end,p.values[sector].earned,p.values[sector].paid])
+  const periods=data.periods.map(p=>[p.start+" — "+p.end+" · "+p.source,p.values[sector].earned,p.values[sector].paid])
   const note="التأجير بعد الخصم. التحصيل حسب تاريخ السند وقد يخص إقامة أخرى زمنيًا. الرصيد الحالي لكامل الفاتورة. — تعني غير متاح."
   async function excel(){
     warn(false)
@@ -79,7 +79,8 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
       {names.map((n,i)=><button key={n} aria-pressed={idx===i} className={i===idx?"rounded-lg bg-emerald-900 px-3 text-white":button} onClick={()=>tab(i)}>{n}</button>)}
     </div>
     {idx<2&&<><p className="rounded-lg bg-emerald-50 p-3 font-bold">{brief} {official>0&&!unknown&&" · "+(100*discounts/official).toFixed(1)+"%"} </p>
-      {idx===0&&<p>المشغول {data.occupied} · بلا إقامة مسجّلة {data.vacant} من قائمة الغرف الحالية، بما فيها المحجوبة · تصحيحات فواتير سابقة {amount(data.adjustments)} خارج سعر الليلة</p>}
+      {idx===0&&<p>إقامات مستمرة لليلة {data.occupied} · بلا إقامة مسجّلة {data.vacant} من قائمة الغرف الحالية، بما فيها المحجوبة · تصحيحات فواتير سابقة {amount(data.adjustments)} خارج سعر الليلة</p>}
+      {unknown&&<p className="rounded-lg bg-amber-50 p-2">تعرفة الليلة غير محفوظة للوحدات {priced.filter(r=>r.official==null).map(r=>r.unit).join("، ")}. لا نحتسب سعر ليلة أخرى في الإجمالي الرسمي. {priced.filter(r=>r.reference).map(r=>r.unit+" · "+r.reference).join("، ")}</p>}
       <p>{note} السعر المحجوز لم يُرحّل بعد. تنبيه حد الاستقبال يستند إلى السياسة الحالية.</p>
       {rows.some(r=>r.warning)&&<p className="bg-amber-50 p-2">للمراجعة · {rows.filter(r=>r.warning).map(r=>r.unit+" "+r.warning).join("، ")}</p>}</>}
     {idx===2&&<p>إيراد القاعة المثبت {amount(data.hallRevenue)} · الجدول لسندات القبض بتاريخها.</p>}
@@ -88,8 +89,8 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
       <tbody>{cells.map((row,i)=><tr key={i} className="border-b">{row.map((v,j)=><td key={j} className="whitespace-nowrap p-2">{j===0&&idx<2&&rows[i].bills.length?rows[i].bills.map((b,n)=><Link key={b} className="block font-bold text-emerald-900 underline" to={"/billing/"+b}>{n?b:v}</Link>):j===0&&idx===2?<Link className="underline" to={"/banquet/"+v}>{v}</Link>:typeof v==="number"?amount(v):v||"—"}</td>)}</tr>)}</tbody>
       <tfoot><tr>{totals.map((v,i)=><th key={i} className="bg-emerald-50 p-2">{typeof v==="number"?amount(v):v||"—"}</th>)}</tr></tfoot></table></div>
       {!cells.length&&<p>لا توجد بنود لهذا اليوم.</p>}
-      {idx<3&&<div className="space-y-2"><strong>مقارنة الإيراد المثبت والتحصيل</strong> {[1,7,30].map((n,i)=><button key={n} aria-pressed={span===n} className={button+" aria-pressed:bg-emerald-100"} onClick={()=>compare(n)}>{["يوم","أسبوع","30 يومًا"][i]}</button>)}
-      {periods.map(([p,e,c])=><p key={p}>{p} · الإيراد {amount(+e)} · التحصيل {amount(+c)}</p>)}</div>}
+      {idx<3&&<div className="space-y-2"><strong>مقارنة الإيراد والتحصيل</strong> {[1,7,30].map((n,i)=><button key={n} aria-pressed={span===n} className={button+" aria-pressed:bg-emerald-100"} onClick={()=>compare(n)}>{["يوم","أسبوع","30 يومًا"][i]}</button>)}
+      {periods.map(([p,e,c])=><p key={p}>{p} · الإيراد {e==null?"غير متاح":amount(+e)} · التحصيل {c==null?"غير متاح":amount(+c)}</p>)}</div>}
       <button className={button} onClick={()=>window.print()}>طباعة / حفظ PDF</button> <button className={button} onClick={excel}>تنزيل Excel</button>
       {exportError&&<p role="alert">تعذّر إنشاء الملف.</p>}</>}
   </section>
