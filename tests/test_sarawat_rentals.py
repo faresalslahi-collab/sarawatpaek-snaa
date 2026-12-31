@@ -68,3 +68,37 @@ class Rentals(unittest.TestCase):
             db.sql.side_effect=PermissionError
             with self.assertRaises(PermissionError):
                 self.env["_comparison"]("p","2026-12-24","2026-12-30")
+
+    def test_discount_sources_are_not_interchangeable(self):
+        categories=self.env["_categories"]
+        price=self.price(self.row,7500)
+        self.assertEqual(categories(price,False,True),dict(campaign=False,offer=0,exception=7500,unclassified=0))
+        self.assertEqual(categories(price,False,False)["unclassified"],7500)
+        self.assertIsNone(categories(price,True,True)["offer"])
+        price.update(reception=0,official=30000,net=19000,extra=1000)
+        self.assertEqual(categories(price,True,True)["offer"],10000)
+        self.assertEqual(categories(price,False,True)["offer"],0)
+        price["official"]=None
+        self.assertIsNone(categories(price,True,True)["offer"])
+
+    def test_snapshot_only_new_dates_preserves_history(self):
+        tree=ast.parse(Path("kamra/sarawat_report_tariff.py").read_text())
+        tree.body=[n for n in tree.body if isinstance(n,ast.FunctionDef)]
+        db=Mock()
+        db.get_value.return_value=15000
+        env=dict(frappe=Row(local=Row(site="official"),db=db),OFFICIAL="official",PROPERTY="p")
+        exec(compile(tree,"snapshot","exec"),env)
+        class Doc(dict):
+            __getattr__=dict.get
+            __setattr__=dict.__setitem__
+        old=Doc(night_rates=[Doc(stay_date="1",report_tariff=12000),Doc(stay_date="2")])
+        nights=[Doc(stay_date=str(i),rate=8000,hand_price=8000,report_tariff=111) for i in range(1,4)]
+        doc=Doc(get_doc_before_save=lambda:old,night_rates=nights,property="p",room_type="r")
+        env["remember"](doc)
+        self.assertEqual([n.report_tariff for n in nights],[12000,None,15000])
+        self.assertTrue(all(n.rate==8000 and n.hand_price==8000 for n in nights))
+        self.assertFalse(db.set_value.called)
+        doc.property="other"
+        db.reset_mock()
+        env["remember"](doc)
+        self.assertFalse(db.mock_calls)

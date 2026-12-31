@@ -12,7 +12,8 @@
   "meal_amount",
   "demand_premium_pct",
   "hand_price",
-  "reception_discount_amount"
+  "reception_discount_amount",
+  "report_tariff"
  ],
  "fields": [
   {
@@ -63,6 +64,14 @@
    "fieldtype": "Currency",
    "label": "Reception Discount per Night",
    "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "report_tariff",
+   "fieldtype": "Currency",
+   "label": "Reference tariff at booking",
+   "read_only": 1,
+   "hidden": 1,
    "no_copy": 1
   }
  ],

@@ -31,11 +31,24 @@ def _pricing(row, extra):
                 posted=posted, warning=warning, priced=bool(priced))
 
 
+def _categories(pricing, campaign, approved):
+    # Source and amount are separate facts. No inference from a similar price.
+    reception, extra = pricing["reception"], pricing["extra"]
+    gross, net = pricing["official"], pricing["net"]
+    offer = None if campaign and pricing["priced"] else Decimal(0)
+    if offer is None and gross and net is not None and not reception and 0 <= net + extra <= gross:
+        offer = gross - net - extra
+    return dict(campaign=campaign, offer=offer, exception=extra if approved else 0,
+                unclassified=0 if approved else extra)
+
+
 def _data(prop, day, report, trace):
     from kamra.sarawat_activity import _tender
+    from kamra.sarawat_campaign_capacity import is_campaign_record
     args = dict(prop=prop, day=day, codes=tuple(sorted(ROOM_CODES | MAJLIS_CODES)))
     stays = frappe.db.sql("""
         SELECT s.name AS stay, r.room_number AS unit, rt.room_type_code AS code,
+          s.property,s.source,s.idempotency_key,
           s.reception_tariff AS tariff, u.full_name AS creator, i.full_name AS clerk,
           (s.status IN ('Checked In','Checked Out') AND s.check_in_date<=%(day)s AND
            (COALESCE(s.check_out_business_date,s.check_out_date)>%(day)s OR
@@ -54,6 +67,14 @@ def _data(prop, day, report, trace):
               OR EXISTS (SELECT 1 FROM `tabFolio Charge` c WHERE c.parent=f.name AND c.posting_date=%(day)s))))
         ORDER BY r.room_number,s.name
     """,args,as_dict=True)
+    ids = tuple(s.stay for s in stays) or ("",)
+    tariffs = {}
+    if frappe.db.has_column("Reservation Night Rate", "report_tariff"):
+        tariffs = dict(frappe.db.sql("""
+            SELECT parent,report_tariff FROM `tabReservation Night Rate`
+            WHERE parenttype='Reservation' AND parent IN %(ids)s AND stay_date=%(day)s
+              AND report_tariff>0
+        """,dict(args,ids=ids)))
     bills, cuts, payments = defaultdict(list), defaultdict(list), defaultdict(list)
     for f in frappe.db.sql("""
         SELECT f.name, f.reservation AS stay, f.balance FROM `tabFolio` f
@@ -63,7 +84,7 @@ def _data(prop, day, report, trace):
     charges = defaultdict(list)
     for c in frappe.db.sql("""
         SELECT COALESCE(NULLIF(c.reservation,''),f.reservation) AS stay,c.parent,c.amount,
-          c.charge_type,c.reception_discount_amount AS discount,c.allowance_serial,
+          c.charge_type,c.reception_discount_amount AS discount,c.allowance_serial,a.reason_code,
           u.full_name AS approved
         FROM `tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent
         LEFT JOIN `tabAllowance Request` a ON a.folio=f.name AND a.property=f.property
@@ -109,6 +130,7 @@ def _data(prop, day, report, trace):
         s.lines = len(items)
         s.rental = sum(_money(c.amount) for c in items)
         s.discount = sum(_money(c.discount) for c in items)
+        s.tariff = tariffs.get(s.stay) or s.tariff
         pricing = _pricing(s, extra[s.stay])
         tender = defaultdict(Decimal)
         for p in payments[s.stay]:
@@ -116,18 +138,35 @@ def _data(prop, day, report, trace):
         vouchers = cuts[s.stay]
         if not extra[s.stay] or sum(-_money(c.amount) for c in vouchers) != extra[s.stay]:
             vouchers = []
-        result.append(dict(**pricing, reference=references.get(s.stay,"") if pricing["priced"] and not pricing["official"] else "", unit=s.unit, stay=s.stay, creator=s.creator, clerk=s.clerk,
+        campaign = is_campaign_record(s)
+        categories = _categories(pricing,campaign,bool(vouchers))
+        if campaign and not extra[s.stay] and pricing["warning"].startswith("دون"):
+            pricing["warning"] = ""
+        result.append(dict(**pricing, **categories, receipts=[dict(id=p.receipt,mode=_tender(p),amount=p.amount) for p in payments[s.stay]],
+            reference=references.get(s.stay,"") if pricing["priced"] and not pricing["official"] else "", unit=s.unit, stay=s.stay, creator=s.creator, clerk=s.clerk,
             sector="rooms" if s.code in ROOM_CODES else "majlis", occupied=bool(s.occupied),
             bills=sorted({f.name for f in bills[s.stay]} | {c.parent for c in items}),
             due=sum(max(_money(f.balance),0) for f in bills[s.stay]) if bills[s.stay] else None,
-            vouchers=[dict(id=c.allowance_serial, by=c.approved) for c in vouchers],
+            vouchers=[dict(id=c.allowance_serial, by=c.approved, reason=c.reason_code) for c in vouchers],
             paid=sum(tender.values()), cash=tender["Cash"], transfer=sum(tender.values())-tender["Cash"]-tender["other"],
             other=tender["other"]))
-    units = frappe.db.sql("""SELECT r.room_number FROM `tabRoom` r JOIN `tabRoom Type` rt
-        ON r.room_type=rt.name AND r.property=rt.property WHERE r.property=%s
-        AND rt.room_type_code IN %s""",(prop,tuple(sorted(ROOM_CODES))))
+    inventory = frappe.db.sql("""
+        SELECT r.room_number AS unit,r.housekeeping_status AS housekeeping,
+          EXISTS(SELECT 1 FROM `tabRoom Block` b WHERE b.room=r.name AND b.property=r.property
+            AND b.block_status='Active' AND b.from_date<=%(day)s AND b.to_date>%(day)s) AS blocked,
+          EXISTS(SELECT 1 FROM `tabReservation` a WHERE a.room=r.name AND a.property=r.property
+            AND a.status='Confirmed' AND a.check_in_date<=%(day)s
+            AND (a.check_out_date>%(day)s OR (a.is_day_use=1 AND a.check_in_date=%(day)s))) AS held
+        FROM `tabRoom` r JOIN `tabRoom Type` rt ON r.room_type=rt.name AND r.property=rt.property
+        WHERE r.property=%(prop)s AND rt.room_type_code IN %(rooms)s
+    """,dict(args,rooms=tuple(sorted(ROOM_CODES))),as_dict=True)
+    current = str(day)==report["current"]
     occupied = {s.unit for s in stays if s.occupied and s.code in ROOM_CODES and s.unit}
-    return dict(rows=result,occupied=len(occupied),vacant=len({unit[0] for unit in units}-occupied),
+    stock = {r.unit for r in inventory if not r.blocked and (not current or r.housekeeping!="Out of Order")}
+    available = stock - occupied - {r.unit for r in inventory if r.held}
+    return dict(rows=result,occupied=len(occupied),capacity=len(stock|occupied),
+        vacant=len(available) if current else None,
+        corrections=[dict(journal=j,amount=v,original=d) for j,v,d in trace["corrections"]],
         hall=hall,hallRevenue=report["books"]["groups"]["hall"]["amount"],
         adjustments=report["books"]["prior_room_corrections"])
 
@@ -189,6 +228,21 @@ def report(property: str, day: str = "", span: int = 1):
     iso = selected.isoformat()
     data = _period_read(property,iso,iso,trace)
     result = _data(property,selected,data,trace)
+    previous = selected-timedelta(days=1)
+    result["previous"] = None
+    try:
+        history = dict(earned=[],corrections=[],cuts=[])
+        prior = _period_read(property,str(previous),str(previous),history)
+        previous_rows = _data(property,previous,prior,history)["rows"]
+        result["previous"] = {}
+        for k in ("rooms","majlis"):
+            priced = [r for r in previous_rows if r["sector"]==k and r["priced"]]
+            if priced and all(r["net"] is not None for r in priced):
+                result["previous"][k] = sum(r["net"] for r in priced)/len(priced)
+    except frappe.PermissionError:
+        raise
+    except Exception:
+        result["previous"] = None
     periods = []
     duration = timedelta(days=int(span))
     for end in (selected,selected-duration):

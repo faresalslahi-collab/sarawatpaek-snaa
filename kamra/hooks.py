@@ -383,6 +383,7 @@ del _source
 # (reservation.*, guest.checked_in/out): queued in the transaction, sent
 # after commit (kamra.webhooks).
 doc_events["Reservation"] = {
+	"before_save": "kamra.sarawat_report_tariff.remember",
 	"after_insert": ["kamra.realtime.notify",
 	                 "kamra.channel_manager.on_reservation_change",
 	                 "kamra.webhooks.on_reservation_insert",
