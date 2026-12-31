@@ -23,14 +23,15 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch(url, image=False):
+def fetch(url, image=False, timeout=9):
     parts = urlsplit(url)
-    allowed = ({"upload.wikimedia.org", "thumb.wikimedia.org", "images.openfoodfacts.org"}
+    allowed = ({"upload.wikimedia.org", "thumb.wikimedia.org", "images.openfoodfacts.org",
+                "tse1.mm.bing.net", "deemah.com", "raniworld.com", "cdn.shopify.com"}
                if image else {"en.wikipedia.org", "world.openfoodfacts.org"})
     if parts.scheme != "https" or parts.netloc not in allowed:
         raise ValueError("Unexpected image provider")
     req = Request(url, headers={"User-Agent": "KamraProductPreview/1.0 (https://sarawatpark-official.nvi.frappe.cloud)"})
-    with build_opener(NoRedirect()).open(req, timeout=9) as response:
+    with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
         data = response.read(1050001)
     if len(data) > 1050000:
         raise ValueError("Response too large")

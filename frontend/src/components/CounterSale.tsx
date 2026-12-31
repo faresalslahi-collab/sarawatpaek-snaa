@@ -1,3 +1,4 @@
+import {NamePhotos} from "./NamePhotos"
 import {PhotoSuggestions} from "./PhotoSuggestions"
 import {ShoppingBag, LogOut, RefreshCw, List, LayoutGrid, ScanBarcode, ImageIcon, ShoppingCart} from "lucide-react"
 import {RetailPhoto} from "./RetailPhoto"
@@ -42,6 +43,7 @@ function Counter({title,activity,staff,logout}:CounterProps){
   const [table,setTable]=useState(false)
   const [discount,setDiscount]=useState(0)
   const [partial,setPartial]=useState(0)
+  const [missingOnly,filterMissing]=useState(false)
   const [stockOnly,setStockOnly]=useState(false)
   const [cart,setCart]=useState<Map<string,number>>(new Map())
   const [category,setCategory]=useState("")
@@ -54,7 +56,7 @@ function Counter({title,activity,staff,logout}:CounterProps){
   type Product=State["items"][number]
   const categoryOf=(p:Product)=>productGroup(p.item_name,activity)
   const groups=Array.from(new Set(products.map(categoryOf)))
-  const visible=retail ? products.filter(i=>(!stockOnly||Number(i.available_qty)>0)&&matchesProduct(i,query)&&(!category||categoryOf(i)===category)) : products
+  const visible=retail ? products.filter(i=>(!state?.setup||!missingOnly||!i.image)&&(!stockOnly||Number(i.available_qty)>0)&&matchesProduct(i,query)&&(!category||categoryOf(i)===category)) : products
   const lines=products.filter(p=>cart.has(p.name)).map(p=>({...p,qty:cart.get(p.name)!}))
   const short=lines.some(p=>activity==="grocery"&&Number(p.available_qty||0)<p.qty)
   function change(p:Product,delta:number){
@@ -152,6 +154,13 @@ function Counter({title,activity,staff,logout}:CounterProps){
       </div>}
       {state?.setup && <div className="space-y-1 rounded-lg bg-stone-50 p-3 text-sm">
         <strong>جاهزية {title} · فحص المالك</strong>
+        {activity==="grocery"&&<div className="flex flex-wrap items-center gap-2">
+          <button className="rounded-lg border bg-white px-3 py-2 aria-pressed:bg-blue-100" aria-pressed={missingOnly}
+            onClick={()=>{setQuery("");setCategory("");setStockOnly(false);filterMissing(!missingOnly)}}>
+            {missingOnly?"عرض جميع الأصناف":"الأصناف بدون صور · "+products.filter(i=>!i.image).length}
+          </button>
+          <NamePhotos items={visible} refresh={()=>void load()}/>
+        </div>}
         <PhotoSuggestions activity={activity} items={visible} refresh={()=>void load()}/>
         <p>أصناف متاحة {state.setup.menu} · مرتبطة بنظام ERPNext {state.setup.linked} · بسعر مطابق {state.setup.priced}</p>
         <p>حساب النقد {state.setup.cash?"موجود":"غير متاح"} · أجهزة مفعّلة {state.setup.terminals} · ورديات مفتوحة {state.setup.open}</p>
