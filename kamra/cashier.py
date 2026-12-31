@@ -613,7 +613,6 @@ def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_h
 	from kamra.sarawat_shift_guard import guard_close
 	guard_close(doc)
 	from kamra.sarawat_departures import guard_shift
-	guard_shift(doc)
 	count = cash_count_rows(doc.property, cash_count)
 	if count:
 		total = round(sum(r["amount"] for r in count), 2)
@@ -625,6 +624,7 @@ def _close_session(session: str, counted_cash, notes, pin, cash_count, *, sync_h
 				money_text(doc.property, total), money_text(doc.property, counted_cash)))
 	if counted_cash in (None, ""):
 		frappe.throw(frappe._("Give the counted cash or the count by note."))
+	guard_shift(doc, counted_cash)
 	totals = _recompute_session_totals(session)
 	doc.reload()
 	doc.cash_count = frappe.as_json(count) if count else None

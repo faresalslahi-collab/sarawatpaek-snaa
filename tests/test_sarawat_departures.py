@@ -154,7 +154,7 @@ class Departures(unittest.TestCase):
 
     def test_reminder_is_scoped_to_previous_open_shift_before_noon(self):
         from datetime import timedelta
-        self.g.update(_rows=lambda now:[], _access=lambda p:None, _events=lambda *args:[])
+        self.g.update(_rows=lambda now:[], _due=lambda *a:[], _access=lambda p:None, _events=lambda *args:[])
         for hours, offset, shift, expected in [(11,1,"S","S"), (12,1,"S",None),
                 (10,0,"S",None),(10,2,"S",None),(10,1,None,None)]:
             self.now=self.now.replace(hour=hours, minute=59)
@@ -242,3 +242,56 @@ class HallOnly(unittest.TestCase):
             events.clear()
             self.f.session.user="clerk"
             with self.assertRaises(ValueError):self.api.guard_shift(till)
+
+class EmptyOwnerShift(unittest.TestCase):
+    setUp = Departures.setUp
+
+    def test_empty_owner_only_requires_live_cover_and_zero_count(self):
+        self.f.throw.side_effect = lambda msg: (_ for _ in ()).throw(ValueError(msg))
+        till = N(name="S", property="P", outlet=None, user="owner")
+        self.f.session.user = "owner"
+        self.g["_due"] = lambda *a: [self.doc]
+        events = []
+        self.g["_events"] = lambda *a, **kw: events
+        desks = [("S", "FARES"), ("D", "ABDO")]
+        rows = []
+        self.f.db.sql.side_effect = lambda q,*a: desks if "cashier_id" in q else rows
+        balances = {}
+        def value(dt, name, fields, **kw):
+            if dt == "Room":
+                return "512"
+            return {key: balances.get(key, 0) for key in fields}
+        self.f.db.get_value.side_effect = value
+        with patch.dict("sys.modules", {"kamra.sarawat_retail":N(official_hall=lambda:"H")}):
+            self.api.guard_shift(till, 0)
+            with self.assertRaises(ValueError):
+                self.api.guard_shift(till, 10)
+            for key in ("opening_float", "system_other", "expected_cash", "drops"):
+                balances[key] = 100
+                with self.assertRaisesRegex(ValueError,"512"):
+                    self.api.guard_shift(till, 0)
+                balances.clear()
+            rows.extend([("T",None), ("R",None)])
+            with self.assertRaisesRegex(ValueError,"512"):
+                self.api.guard_shift(till, 0)
+            rows.clear()
+            desks.pop()
+            with self.assertRaisesRegex(ValueError,"512"):
+                self.api.guard_shift(till, 0)
+            desks.append(("D","AYMEN"))
+            self.api.guard_shift(till, 0)
+            events.append(N(kind="accept",payload='{"from":"D","to":"S"}'))
+            with self.assertRaisesRegex(ValueError,"512"):
+                self.api.guard_shift(till, 0)
+            events.clear()
+            self.f.session.user = till.user = "clerk"
+            with self.assertRaisesRegex(ValueError,"512"):
+                self.api.guard_shift(till, 0)
+
+    def test_all_rooms_and_accepted_handoff(self):
+        self.g["_due"] = lambda *a: [self.doc,N(**{**vars(self.doc),"name":"R2","room":"612"})]
+        self.f.db.get_value.side_effect = lambda dt,name,*a,**kw: name if dt=="Room" else "Open"
+        self.g["_events"] = lambda *a, **kw: []
+        self.assertEqual(self.api._blocking_rooms("S",self.now,False),["612","708"])
+        self.g["_events"] = lambda *a,**kw: [N(kind="accept",payload='{"from":"S","to":"D"}')] if kw["stay"]=="R" else []
+        self.assertEqual(self.api._blocking_rooms("S",self.now,True),["612"])

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom"
 import { frappeFetch } from "../lib/api"
 
 type Row = {majlis?:boolean; id:string; unit:string; type:string; end:string; state:string; staff:string; gross:number|null; paid:number|null; due:number|null; late?:string; offer?:string; mine?:boolean}
-type Board = {hallCover?:string; handoverShift?:string; untilNoon?:number; owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
+type Board = {reviewShift?:string; blockingRooms?:string[]; emptyShift?:boolean; hallCover?:string; handoverShift?:string; untilNoon?:number; owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
 type Plan = {digest:string; message:string; action:string; id:string; target:string; fee:number}
 const money = (n:number|null) => n==null?"تحتاج مراجعة":Number(n).toLocaleString("en-US")
 async function rpc<T>(name:string,property:string,args:object={}) {
@@ -92,19 +92,23 @@ export default function DepartureWatch({property,closing}:{property:string;closi
     document.addEventListener("visibilitychange",load)
     return ()=>{live=false;window.clearTimeout(expire);clearInterval(t);document.removeEventListener("visibilitychange",load)}
   },[property,tick,closing])
-  if(closing&&!open&&(!eligible||!board?.rows.some(r=>r.state==="مستحق"&&!r.late)))return null
+  const review=!!closing && closing===board?.reviewShift
+  const blocked=review ? board?.blockingRooms?.join("، ") : ""
+  const cover=board?.hallCover && ((board.emptyShift?"وردية فارغة":"وردية القاعة")+" · يتابع المغادرات "+board.hallCover)
+  if(closing&&!open&&!(review&&cover)&&!blocked&&(!eligible||!board?.rows.some(r=>r.state==="مستحق"&&!r.late)))return null
   if(failed)return <button onClick={()=>reload(t=>t+1)}>تعذّر فحص المغادرات</button>
   if(!board)return null
   const count=board.rows.filter(r=>r.state==="مستحق"&&!r.late).length
   return <>
     <button type="button" aria-live="polite" className={closing?"rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950":"text-sm"} onClick={()=>show(true)}>
-      {closing ? "راجع المغادرات قبل التسليم ("+count+")" : "متابعة المغادرات"}
+      {review && cover ? cover : blocked ? "مغادرات مستحقة دون تسليم مقبول ("+blocked+")" : closing ? "راجع المغادرات قبل التسليم ("+count+")" : "متابعة المغادرات"}
     </button>
     {open&&createPortal(<div className="fixed inset-0 z-[100] overflow-auto overscroll-contain print:hidden bg-black/40 p-4" dir="rtl" role="dialog" aria-label="متابعة المغادرات">
       <div className="mx-auto max-w-3xl space-y-3 rounded-xl bg-white p-5 text-sm text-zinc-900 [&_button]:m-1 [&_button]:rounded [&_button]:border [&_button]:p-2 [&_button:disabled]:opacity-40 [&_input]:m-1 [&_input]:border">
         <button onClick={()=>show(false)}>إغلاق</button><button onClick={()=>reload(t=>t+1)}>تحديث</button>
         <h2>مغادرات {board.day} · توقيت اليمن · ريال يمني</h2>
-        {board.hallCover && <p className="rounded bg-emerald-50 p-2">ورديتك للقاعة فقط. يتابع الاستقبال المغادرات عبر {board.hallCover}. يُعاد التحقق عند إغلاق صندوقك، وتبقى شروط إقفال اليوم سارية.</p>}
+        {!!board.blockingRooms?.length && <p className="rounded bg-amber-50 p-2">تمنع هذه المغادرات إقفال ورديتك لعدم وجود تسليم مقبول لوردية مفتوحة ({board.blockingRooms.join("، ")})</p>}
+        {board.hallCover && <p className="rounded bg-emerald-50 p-2">{cover}. يُعاد التحقق عند إغلاق صندوقك، وتبقى شروط إقفال اليوم سارية.</p>}
         <p>موعد مغادرة الغرف ظهرًا. المجالس من 12 ظهرًا حتى 4 فجر اليوم التالي دون تمديد. يشمل المستحق رسوم الإقامة المتوقعة. لا تكرر التحصيل.</p>
         {board.owner&&board.noon&&<details><summary>تقرير الظهر · {board.stamp} · {board.noon.length} إقامة</summary>
           <p>غادر {board.noon.filter(r=>r.state==="غادر").length} · مدّد {board.noon.filter(r=>r.state==="مدّد").length} · بانتظار قرار {board.noon.filter(r=>r.state==="مستحق"&&!r.late).length} · تأخير معتمد {board.noon.filter(r=>r.state==="مستحق"&&r.late).length}</p>

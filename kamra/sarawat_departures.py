@@ -157,7 +157,7 @@ def _phase(now):
 
 def _due(day, lock=False):
 	return _read("Reservation", filters={"property":PROPERTY,"status":"Checked In",
-		"check_out_date":["<=",day]}, fields=["name","room_type","check_out_date","is_day_use","planned_check_out_time"],
+		"check_out_date":["<=",day]}, fields=["name","room","room_type","check_out_date","is_day_use","planned_check_out_time"],
 		for_update=lock)
 
 
@@ -258,7 +258,9 @@ def board(property: str):
 		shift=bool(shift),handoverShift=shift if previous else None,
 		untilNoon=(12-now.hour)*3600-now.minute*60-now.second if previous else 0)
 	if result["owner"]:
-		result["hallCover"] = _hall_cover(shift, now.date())
+		coverage = _owner_cover(shift, now.date())
+		if coverage:
+			result["hallCover"], result["emptyShift"] = coverage
 		for kind in ("noon","escalation"):
 			items=_events(now.date(),kind)
 			if items:
@@ -269,17 +271,18 @@ def board(property: str):
 					result["escalation"]=len(snapshot["rows"])
 					if result["escalation"]:
 						result["phase"]="تنبيه تأخر المغادرة"
+	if shift:
+		result["reviewShift"] = shift
+		result["blockingRooms"] = [] if result.get("hallCover") else _blocking_rooms(shift, now, False)
 	return result
 
 
-def _hall_cover(session, day, lock=False):
-	"""Owner-only hall receipts. The reception shift remains subject to every departure."""
+def _owner_cover(session, day, lock=False):
+	"""Owner-only empty shift or verified hall receipts. The reception shift remains subject to every departure."""
 	if not session or not _owner():
 		return
 	from kamra.sarawat_retail import official_hall
 	venue = official_hall()
-	if not venue:
-		return
 	actor = frappe.session.user
 	suffix = " FOR UPDATE" if lock else ""
 	desks = frappe.db.sql("""
@@ -307,33 +310,57 @@ def _hall_cover(session, day, lock=False):
 		  AND t.kind='Payment' AND t.amount>0 AND t.mode IN ('Cash','Bank Transfer')
 		  AND COALESCE(t.folio,'')='' AND COALESCE(t.pos_order,'')=''
 		WHERE t.session=%s""" + suffix, (venue, session))
-	if not receipts or not all(booking for _, booking in receipts):
-		return
+	if receipts:
+		if not venue or not all(booking for _, booking in receipts):
+			return
+	else:
+		# A net zero after sales or reversals is not an empty shift.
+		fields = ["opening_float", "system_cash", "system_card", "system_upi", "system_other",
+		          "paid_outs", "drops", "petty_cash", "expected_cash", "counted_cash", "variance"]
+		values = frappe.db.get_value("Cashier Session", session, fields, as_dict=True, for_update=lock)
+		if not isinstance(values, dict) or any(key not in values or (values[key] or 0) != 0 for key in fields):
+			return
 	for row in _due(day, lock):
 		event = next((e for e in _events(day, stay=row.name, lock=lock) if e.kind=="accept"), None)
 		if event and json.loads(event.payload)["to"] == session:
 			return
-	return " / ".join(cover)
+	return " / ".join(cover), not receipts
 
 
-def guard_shift(doc):
+def guard_shift(doc, counted_cash=None):
 	if not _official(doc.property) or doc.outlet:
 		return
 	now=_now()
-	if getattr(doc,"user",None) == frappe.session.user and _hall_cover(doc.name, now.date(), True):
-		return
-	for row in _due(now.date(),True):
-		if not _deadline(row,now):
+	if getattr(doc,"user",None) == frappe.session.user:
+		coverage = _owner_cover(doc.name, now.date(), True)
+		if coverage:
+			if coverage[1] and (counted_cash is None or float(counted_cash) != 0):
+				frappe.throw("يشترط أن يكون النقد المحسوب صفراً للوردية الفارغة. راجع العدّ الفعلي.")
+			return
+	rooms = _blocking_rooms(doc.name, now, True)
+	if rooms:
+		from html import escape
+		frappe.throw("مغادرات مستحقة دون تسليم مقبول لوردية مفتوحة (" +
+		             escape("، ".join(rooms)) + "). راجع متابعة المغادرات قبل الإقفال.")
+
+
+def _blocking_rooms(session, now, lock):
+	rooms = []
+	for row in _due(now.date(), lock):
+		if not _deadline(row, now):
 			continue
-		events=_events(now.date(),stay=row.name,lock=True)
-		if _late(next((e for e in events if e.kind=="late"),None),now):
+		events = _events(now.date(), stay=row.name, lock=lock)
+		if _late(next((e for e in events if e.kind == "late"), None), now):
 			continue
-		accepted=next((e for e in events if e.kind=="accept"),None)
+		accepted = next((e for e in events if e.kind == "accept"), None)
 		if accepted:
-			data=json.loads(accepted.payload)
-			if data["from"]==doc.name and frappe.db.get_value("Cashier Session",data["to"],"status",for_update=True)=="Open":
+			data = json.loads(accepted.payload)
+			if data["from"] == session and frappe.db.get_value(
+				"Cashier Session", data["to"], "status", for_update=lock) == "Open":
 				continue
-		frappe.throw("عالج المغادرات المستحقة أو احصل على قبول التسليم من وردية أخرى قبل الإقفال.")
+		unit = frappe.db.get_value("Room", row.room, "room_number") if row.room else None
+		rooms.append(str(unit or row.name))
+	return sorted(set(rooms))
 
 
 def _handover(doc,action,target,day):
