@@ -468,7 +468,50 @@ def guard_fee(folio):
 			"رسوم التأخير تُعتمد من حساب فارس في شاشة المغادرات.")
 
 
-def _plan(doc,action,target,fee):
+def _prepare_owner_rate(doc, target, nightly, lock=False):
+	"""Prepare a direct double-room extension in memory, never post a charge."""
+	from kamra.folio import _business_date, _charge_posted, charged_nights
+	_check(_official(doc.property) and _owner() and doc.status == "Checked In")
+	_check(type(nightly) in (int, float) and 0 < nightly <= 100000000 and int(nightly) == nightly,
+		"أدخل سعر الليلة بالريال الصحيح.")
+	code = frappe.db.get_value("Room Type", {"property":PROPERTY, "name":doc.room_type}, "room_type_code")
+	_check(doc.room and code == "DBL"
+		and doc.source in ("Manual", "Walk-in", "Phone", "PMS")
+		and not any(doc.get(k) for k in ("is_day_use", "company", "group_booking", "meal_plan",
+			"agreed_rate", "rate_plan", "voucher", "ota_ref", "channel", "pets", "over_capacity_charge")),
+		"السعر الخاص متاح للإقامة المباشرة في الغرفة المزدوجة فقط.")
+	start, end, until = map(getdate, (doc.check_in_date, doc.check_out_date, target))
+	_check(start < end and end >= getdate(_business_date(doc.property)) and 0 < (until-end).days <= 365)
+	prior = {str(start + timedelta(days=i)) for i in range((end-start).days)}
+	rows = {str(r.stay_date):r for r in doc.night_rates}
+	held = charged_nights(doc.name)
+	_check(len(rows) == len(doc.night_rates) and set(rows) == set(held) == prior,
+		"راجع الليالي السابقة. لا يمكن تعديل ليلة سبق ترحيلها.")
+	_check(all(not h["tax"] and not h["levy_base"] and not h["levy_tax"]
+		and h["base"] == float(rows[d].rate) and _charge_posted(doc.name, "Room", d)
+		for d,h in held.items()) and sum(h["base"] for h in held.values()) == float(doc.amount_after_tax),
+		"رسوم الليالي السابقة لا تطابق الحجز.")
+	bills = _read("Folio", filters=dict(property=PROPERTY, reservation=doc.name,
+		folio_type="Guest", status="Open"), pluck="name", for_update=lock)
+	_check(len(bills) == 1, "يلزم حساب نزيل مفتوح واحد للتمديد.")
+	expected = {d:h["base"] for d,h in held.items()}
+	for d,row in rows.items():
+		row.hand_price = expected[d]
+	for i in range((until-end).days):
+		day = str(end + timedelta(days=i))
+		doc.append("night_rates", {"stay_date":day, "hand_price":nightly})
+		expected[day] = nightly
+	doc.auto_price = 0
+	doc.reception_tariff = doc.reception_discount_amount = 0
+	return expected
+
+
+def _match_rates(rows, expected, total):
+	_check(len(rows) == len(expected) and rows == expected and float(total) == sum(expected.values()),
+		"اختلاف في سعر الليالي. لم يُحفظ التمديد.")
+
+
+def _plan(doc,action,target,fee,nightly=None):
 	from kamra.api import amend_stay_preview
 	_check(not _majlis(doc),"لا تمديد ولا تأخير للمجالس. تنتهي الفترة الساعة 4 فجرًا.")
 	_check(action in ("extend","late") and isinstance(target,str))
@@ -479,7 +522,16 @@ def _plan(doc,action,target,fee):
 	amount=0
 	if action=="extend":
 		_check(target and getdate(target)>getdate(doc.check_out_date) and str(getdate(target))==target)
-		quote=amend_stay_preview(doc.name,str(doc.check_in_date),target)
+		if nightly is None:
+			quote=amend_stay_preview(doc.name,str(doc.check_in_date),target)
+		else:
+			from kamra.api import _reprice_preview
+			_check(_owner() and not fee)
+			shadow = _stay(doc.name, False)
+			expected = _prepare_owner_rate(shadow, target, nightly)
+			quote = _reprice_preview(shadow, check_out_date=target)
+			_check(not quote.get("charged_nights", {}).get("credit_total"))
+			_match_rates({n["date"]:float(n["rate"]) for n in quote["nights"]}, expected, quote["new_amount"])
 		amount=quote["new_amount"]
 		remaining=_extension_due(p,quote["current_amount"],amount)
 		_check(_owner() or not remaining,
@@ -499,6 +551,10 @@ def _plan(doc,action,target,fee):
 				"تحقق من موعد وصول الحجز التالي.")
 		message=f"تأخير المغادرة حتى {target} برسوم {fee:,.0f} ريال قبل الضريبة. لن تمدد الإقامة تلقائيًا."
 	plan=dict(id=doc.name,action=action,target=target,fee=fee,message=message)
+	if nightly is not None:
+		_check(action == "extend")
+		plan["nightly"] = nightly
+		plan["message"] += f" · سعر الليلة المضافة {nightly:,.0f} · إجمالي الإقامة {amount:,.0f} ريال دون تحصيل"
 	state=[plan,amount,doc.modified,doc.room,p,now.date(),frappe.session.user]
 	plan["digest"]=hashlib.sha256(json.dumps(state,default=str,sort_keys=True).encode()).hexdigest()
 	return plan,amount
@@ -506,28 +562,35 @@ def _plan(doc,action,target,fee):
 
 @frappe.whitelist(methods=["POST"])
 @require_perm("Reservation","handle_stays")
-def preview(property:str,id:str,action:str,target:str="",fee:float=0,digest:str=""):
+def preview(property:str,id:str,action:str,target:str="",fee:float=0,digest:str="",nightly:float | None=None):
 	_access(property)
-	return _plan(_stay(id,False),action,target,fee)[0]
+	return _plan(_stay(id,False),action,target,fee,nightly)[0]
 
 
 @frappe.whitelist(methods=["POST"])
 @require_perm("Reservation","handle_stays")
-def decide(property:str,id:str,action:str,target:str="",fee:float=0,digest:str=""):
+def decide(property:str,id:str,action:str,target:str="",fee:float=0,digest:str="",nightly:float | None=None):
 	from kamra.api import amend_stay, add_folio_charge
 	_access(property)
 	doc=_stay(id,True)
 	day=_now().date()
 	if action in ("offer","accept"):
 		return _handover(doc,action,target,day)
-	plan,amount=_plan(doc,action,target,fee)
+	plan,amount=_plan(doc,action,target,fee,nightly)
 	fee=plan["fee"]
 	_check(digest==plan["digest"],"تغيرت بيانات القرار. أعد المعاينة.")
 	scope=(id,action,str(_minutes(target)) if action=="late" else target,round(float(amount),2))
 	token=_consent.set(scope if _owner() else None)
 	try:
 		if action=="extend":
-			change=amend_stay(id,str(doc.check_in_date),target,confirm_price=1)
+			if nightly is None:
+				change=amend_stay(id,str(doc.check_in_date),target,confirm_price=1)
+			else:
+				from kamra.api import _amend_dates
+				expected = _prepare_owner_rate(doc, target, nightly, lock=True)
+				change = _amend_dates(doc, str(doc.check_in_date), target, confirm_price=1,
+					note=f"Owner extension at {nightly:,.0f} YER per added night")
+				_match_rates({str(r.stay_date):float(r.rate) for r in doc.night_rates}, expected, doc.amount_after_tax)
 			_check(float(change["amount_after_tax"])==float(amount))
 		else:
 			if fee:

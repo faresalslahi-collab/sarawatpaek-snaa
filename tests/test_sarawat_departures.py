@@ -295,3 +295,51 @@ class EmptyOwnerShift(unittest.TestCase):
         self.assertEqual(self.api._blocking_rooms("S",self.now,False),["612","708"])
         self.g["_events"] = lambda *a,**kw: [N(kind="accept",payload='{"from":"S","to":"D"}')] if kw["stay"]=="R" else []
         self.assertEqual(self.api._blocking_rooms("S",self.now,True),["612"])
+
+class OwnerNightlyExtension(unittest.TestCase):
+    def setUp(self):
+        Departures.setUp(self)
+        self.f.session.user = "owner"
+        self.f.db.get_value.return_value = "DBL"
+        self.doc.source = "Walk-in"
+        self.doc.room_type = "DBL"
+        self.doc.check_in_date = date(2026, 12, 27)
+        self.doc.check_out_date = date(2026, 12, 30)
+        self.doc.amount_after_tax = 30000
+        self.doc.get = lambda k: getattr(self.doc, k, None)
+        self.doc.night_rates = [N(stay_date=f"2026-12-{d}",rate=10000) for d in (27,28,29)]
+        self.doc.append = lambda k, row: getattr(self.doc,k).append(N(**row))
+        self.held = {r.stay_date:dict(base=10000,tax=0,levy_base=0,levy_tax=0) for r in self.doc.night_rates}
+        self.g["_read"] = lambda *a, **kw:["F"]
+        stub = patch.dict("sys.modules",{
+            "kamra.folio":N(_business_date=lambda p:"2026-12-30",_charge_posted=lambda *a:True,
+                            charged_nights=lambda n:self.held)})
+        stub.start()
+        self.addCleanup(stub.stop)
+
+    def prepare(self, price=8000):
+        return self.api._prepare_owner_rate(self.doc,"2027-01-01",price)
+
+    def test_previous_prices_and_total(self):
+        self.assertEqual(self.prepare(),{**{d:10000 for d in self.held},"2026-12-30":8000,"2026-12-31":8000})
+        self.assertEqual([n.hand_price for n in self.doc.night_rates],[10000]*3+[8000]*2)
+        with self.assertRaises(ValueError): self.prepare()
+
+    def test_owner_direct_only(self):
+        self.f.session.user = "clerk"
+        with self.assertRaises(ValueError): self.prepare()
+        self.f.session.user = "owner"
+        self.doc.source = "Website"
+        with self.assertRaises(ValueError): self.prepare()
+
+    def test_preserve_posted_amounts(self):
+        for rate in (0,-1,0.5,float("nan"),float("inf")):
+            with self.assertRaises(ValueError): self.prepare(rate)
+        self.held["2026-12-29"]["base"] = 8000
+        with self.assertRaises(ValueError): self.prepare()
+        self.held["2026-12-30"] = self.held["2026-12-27"]
+        with self.assertRaises(ValueError): self.prepare()
+
+    def test_reject_wrong_distribution_and_total(self):
+        with self.assertRaises(ValueError): self.api._match_rates({"A":9000,"B":9000},{"A":10000,"B":8000},18000)
+        with self.assertRaises(ValueError): self.api._match_rates({"A":8000},{"A":8000},10000)

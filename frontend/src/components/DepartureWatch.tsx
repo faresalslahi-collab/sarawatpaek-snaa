@@ -5,7 +5,7 @@ import { frappeFetch } from "../lib/api"
 
 type Row = {majlis?:boolean; id:string; unit:string; type:string; end:string; state:string; staff:string; gross:number|null; paid:number|null; due:number|null; late?:string; offer?:string; mine?:boolean}
 type Board = {reviewShift?:string; blockingRooms?:string[]; emptyShift?:boolean; hallCover?:string; handoverShift?:string; untilNoon?:number; owner:boolean; day:string; phase:string; rows:Row[]; noon?:Row[]; stamp?:string; escalation?:number; shift:boolean}
-type Plan = {digest:string; message:string; action:string; id:string; target:string; fee:number}
+type Plan = {nightly?:number; digest:string; message:string; action:string; id:string; target:string; fee:number}
 const money = (n:number|null) => n==null?"تحتاج مراجعة":Number(n).toLocaleString("en-US")
 async function rpc<T>(name:string,property:string,args:object={}) {
   const res=await frappeFetch<{message:T}>("/api/method/kamra.sarawat_departures."+name,
@@ -13,6 +13,7 @@ async function rpc<T>(name:string,property:string,args:object={}) {
   return res.message
 }
 function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;property:string;refresh:()=>void;close:()=>void}) {
+  const [nightly,setNightly]=useState("")
   const [date,setDate]=useState("")
   const [time,setTime]=useState("")
   const [fee,setFee]=useState("")
@@ -20,13 +21,13 @@ function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;prope
   const [notice,setNotice]=useState("")
   const [busy,setBusy]=useState(false)
   const lock=useRef(false)
-  async function run(action:string,target="",cost=0,confirm=""){
+  async function run(action:string,target="",cost=0,confirm="",rate?:number){
     if(lock.current)return
     lock.current=true
     setBusy(true)
     setNotice("")
     try {
-      const args={id:row.id,action,target,fee:cost,digest:confirm}
+      const args={id:row.id,action,target,fee:cost,digest:confirm,nightly:rate}
       if (!confirm && ["extend","late"].includes(action)) {
         setPlan(await rpc<Plan>("preview",property,args))
       } else {
@@ -42,13 +43,16 @@ function Decisions({row,board,property,refresh,close}:{row:Row;board:Board;prope
   return <div className="mt-2 space-y-2">
     {plan ? <div className="rounded bg-amber-50 p-3">
       <p>{plan.message}</p>
-      <button disabled={busy} onClick={()=>{void run(plan.action,plan.target,plan.fee,plan.digest);setPlan(undefined)}}>أوافق وأؤكد التنفيذ</button>
+      <button disabled={busy} onClick={()=>{void run(plan.action,plan.target,plan.fee,plan.digest,plan.nightly);setPlan(undefined)}}>أوافق وأؤكد التنفيذ</button>
       <button disabled={busy} onClick={()=>setPlan(undefined)}>إلغاء</button>
     </div> : <>
       <Link to="/in-house?tab=in-house" className="underline" onClick={close}>المغادرة وتسوية الفاتورة</Link>
       {row.majlis ? <p>ينتهي حجز المجلس الساعة 4 فجرًا دون تمديد.</p> : <>
       <div>تمديد حتى <input type="date" value={date} min={row.end} onChange={e=>setDate(e.target.value)}/>
-        <button disabled={busy||date<=row.end} onClick={()=>void run("extend",date)}>عرض سعر التمديد</button></div>
+        {board.owner && row.type.endsWith("-DBL") && <label className="mx-2">سعر الليلة المضافة بالريال
+          <input type="number" min="1" step="1" placeholder="السعر المعتاد" className="mx-1 w-32 rounded border p-1" value={nightly} onChange={e=>setNightly(e.target.value)}/>
+        </label>}
+        <button disabled={busy||date<=row.end||!!nightly&&(!Number.isSafeInteger(Number(nightly))||Number(nightly)<=0)} onClick={()=>void run("extend",date,0,"",nightly?Number(nightly):undefined)}>عرض سعر التمديد</button></div>
       {board.owner && <>
         <div>المغادرة المتأخرة <input type="time" value={time} onChange={e=>setTime(e.target.value)}/>
           <input type="number" className="w-28" min="0" placeholder="الرسم بالريال" value={fee} onChange={e=>setFee(e.target.value)}/>
