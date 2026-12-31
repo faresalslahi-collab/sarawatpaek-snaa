@@ -190,6 +190,10 @@ def prepare_reservation(doc):
 	old = None if doc.is_new() else doc.get_doc_before_save()
 	if old and old.property != doc.property and is_scoped_receptionist(old.property):
 		_no_custom_price()
+	if old and getattr(frappe.local, "site", None) == OFFICIAL:
+		from kamra.sarawat_departures import approved_extension_rates
+		if approved_extension_rates(doc, old):
+			return
 	if not is_scoped_receptionist(doc.property):
 		# A revenue manager may intentionally choose a different pricing method.
 		switch_method = old and old.get("reception_tariff") and (

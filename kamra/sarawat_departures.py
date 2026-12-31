@@ -11,6 +11,7 @@ from kamra.authz import require_perm
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 
 LOG = "Sarawat Departure Log"
+_owner_rates = ContextVar("departure_owner_rates", default=None)
 _consent = ContextVar("departure_consent", default=None)
 
 
@@ -506,6 +507,24 @@ def _prepare_owner_rate(doc, target, nightly, lock=False):
 	return expected
 
 
+def approved_extension_rates(doc, old):
+	"""Only the locked document inside decide(), with the exact reviewed nightly map."""
+	scope = _owner_rates.get()
+	if not scope or scope[0] is not doc:
+		return False
+	expected = scope[1]
+	_check(old and _official(doc.property) and old.property == doc.property
+		and old.name == doc.name and old.room == doc.room and old.room_type == doc.room_type
+		and old.status == doc.status == "Checked In"
+		and getdate(old.check_in_date) == getdate(doc.check_in_date)
+		and getdate(old.check_out_date) < getdate(doc.check_out_date)
+		and not doc.auto_price and not doc.reception_tariff and not doc.reception_discount_amount
+		and _authorized(doc, "extend", doc.check_out_date, sum(expected.values()))
+		and len(doc.night_rates) == len(expected)
+		and {str(r.stay_date):r.hand_price for r in doc.night_rates} == expected)
+	return True
+
+
 def _match_rates(rows, expected, total):
 	_check(len(rows) == len(expected) and rows == expected and float(total) == sum(expected.values()),
 		"اختلاف في سعر الليالي. لم يُحفظ التمديد.")
@@ -588,8 +607,12 @@ def decide(property:str,id:str,action:str,target:str="",fee:float=0,digest:str="
 			else:
 				from kamra.api import _amend_dates
 				expected = _prepare_owner_rate(doc, target, nightly, lock=True)
-				change = _amend_dates(doc, str(doc.check_in_date), target, confirm_price=1,
-					note=f"Owner extension at {nightly:,.0f} YER per added night")
+				rate_token = _owner_rates.set((doc, expected.copy()))
+				try:
+					change = _amend_dates(doc, str(doc.check_in_date), target, confirm_price=1,
+						note=f"Owner extension at {nightly:,.0f} YER per added night")
+				finally:
+					_owner_rates.reset(rate_token)
 				_match_rates({str(r.stay_date):float(r.rate) for r in doc.night_rates}, expected, doc.amount_after_tax)
 			_check(float(change["amount_after_tax"])==float(amount))
 		else:

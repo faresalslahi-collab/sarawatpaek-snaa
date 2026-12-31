@@ -343,3 +343,52 @@ class OwnerNightlyExtension(unittest.TestCase):
     def test_reject_wrong_distribution_and_total(self):
         with self.assertRaises(ValueError): self.api._match_rates({"A":9000,"B":9000},{"A":10000,"B":8000},18000)
         with self.assertRaises(ValueError): self.api._match_rates({"A":8000},{"A":8000},10000)
+
+    def test_tariff_guard_only_accepts_exact_locked_owner_extension(self):
+        old = N(**vars(self.doc))
+        expected = self.prepare()
+        self.doc.check_out_date = "2027-01-01"
+        allowed = self.api.approved_extension_rates
+        self.assertFalse(allowed(self.doc,old))
+        rates = self.api._owner_rates.set((self.doc,expected))
+        self.addCleanup(self.api._owner_rates.reset,rates)
+        with self.assertRaises(ValueError): allowed(self.doc,old)
+        token = self.api._consent.set(("R","extend","2027-01-01",46000))
+        self.addCleanup(self.api._consent.reset,token)
+        self.assertTrue(allowed(self.doc,old))
+        self.assertFalse(allowed(N(**vars(self.doc)),old))
+        self.f.session.user = "clerk"
+        with self.assertRaises(ValueError): allowed(self.doc,old)
+        self.f.session.user = "owner"
+        self.doc.night_rates[-1].hand_price = 9000
+        with self.assertRaises(ValueError): allowed(self.doc,old)
+
+    def test_document_save_policy_preserves_reception_limits(self):
+        import sys
+        from copy import copy
+        old = copy(self.doc)
+        old.get = lambda key: getattr(old,key,None)
+        old.night_rates = [N(get=lambda key: 0,stay_date=r.stay_date) for r in self.doc.night_rates]
+        expected = self.prepare()
+        self.doc.check_out_date = "2027-01-01"
+        self.doc.is_new = lambda: False
+        self.doc.get_doc_before_save = lambda: old
+        for row in self.doc.night_rates:
+            row.get = lambda key,row=row: getattr(row,key,None)
+        self.f._ = lambda text:text
+        self.f.PermissionError = PermissionError
+        sys.modules["frappe.utils"].flt = lambda x: float(x or 0)
+        sys.modules["frappe.utils"].cint = int
+        sys.modules["kamra.authz"].ADMIN = ()
+        with patch.dict(sys.modules,{"kamra.sarawat_departures":self.api,
+                "kamra.sarawat_retail":N(FINAL_SITE="f",UAT_SITE="u"),
+                "kamra.sarawat_campaign_price":N(guard_new_reservation=lambda d:False)}):
+            guard = runpy.run_path("kamra/sarawat_reception_discount.py")["prepare_reservation"]
+            guard.__globals__.update(is_scoped_receptionist=lambda p:True,room_code=lambda *a:"DBL")
+            with self.assertRaises(ValueError): guard(self.doc)
+            token = self.api._consent.set(("R","extend","2027-01-01",46000))
+            self.addCleanup(self.api._consent.reset,token)
+            rates = self.api._owner_rates.set((self.doc,expected))
+            guard(self.doc)
+            self.api._owner_rates.reset(rates)
+            with self.assertRaises(ValueError): guard(self.doc)
