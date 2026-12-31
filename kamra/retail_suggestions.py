@@ -30,7 +30,7 @@ def fetch(url, image=False):
     if parts.scheme != "https" or parts.netloc not in allowed:
         raise ValueError("Unexpected image provider")
     req = Request(url, headers={"User-Agent": "KamraProductPreview/1.0 (https://sarawatpark-official.nvi.frappe.cloud)"})
-    with build_opener(NoRedirect()).open(req, timeout=6) as response:
+    with build_opener(NoRedirect()).open(req, timeout=9) as response:
         data = response.read(1050001)
     if len(data) > 1050000:
         raise ValueError("Response too large")
@@ -61,12 +61,19 @@ def shisha(name):
     result = fetch("https://en.wikipedia.org/api/rest_v1/page/summary/" + quote(topic))
     url = (result.get("thumbnail") or {}).get("source")
     original = (result.get("originalimage") or {}).get("source", "")
-    if not url or not original.startswith("https://upload.wikimedia.org/wikipedia/commons/"):
+    if not url:
+        return None
+    if original.startswith(("https://thumb.wikimedia.org/wikipedia/commons/thumb/",
+                            "https://upload.wikimedia.org/wikipedia/commons/thumb/")):
+        filename = urlsplit(original).path.split("/")[-2]
+    elif original.startswith("https://upload.wikimedia.org/wikipedia/commons/"):
+        filename = urlsplit(original).path.split("/")[-1]
+    else:
         return None
     return dict(data=fetch(url, True), title=result.get("title") or topic,
                 kind="صورة عامة للشيشة" if topic == "Hookah" else "صورة توضيحية للنكهة",
                 source="Wikimedia Commons · المصدر والترخيص",
-                link="https://commons.wikimedia.org/wiki/File:" + urlsplit(original).path.split("/")[-1])
+                link="https://commons.wikimedia.org/wiki/File:" + filename)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -93,6 +100,8 @@ def suggest(activity: str, menu_item: str):
     try:
         found = grocery(barcode) if activity == "grocery" else shisha(row.item_name)
     except HTTPError as exc:
+        if exc.code in (429, 403):
+            return dict(note="المصدر قيّد البحث، حاول لاحقًا", retry=True, limited=True)
         if exc.code != 404:
             return dict(note="تعذر الاتصال بمصدر الصور", retry=True)
         found = None

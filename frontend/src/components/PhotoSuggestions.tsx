@@ -4,7 +4,7 @@ import {Images} from "lucide-react"
 import {frappeFetch} from "../lib/api"
 
 type Item = {name:string;item_name:string;item_code?:string;image?:string}
-type Match = {data?:string;title?:string;kind?:string;source?:string;link?:string;note?:string;retry?:boolean}
+type Match = {data?:string;title?:string;kind?:string;source?:string;link?:string;note?:string;retry?:boolean;limited?:boolean}
 type Entry = {item:Item;match:Match;saved?:boolean;error?:string}
 
 export function PhotoSuggestions({activity,items,refresh}:{activity:string;items:Item[];refresh:()=>void}){
@@ -22,7 +22,6 @@ export function PhotoSuggestions({activity,items,refresh}:{activity:string;items
     if(running||saving||!queue.length)return
     show(true);run(true);pause(false);stop.current=false
     count(previous.length+queue.length);setRows(previous)
-    let errors=0
     for(const item of queue){
       if(stop.current)break
       let match:Match
@@ -34,8 +33,7 @@ export function PhotoSuggestions({activity,items,refresh}:{activity:string;items
       }catch{match={note:"تعذّر البحث الآن",retry:true}}
       if(stop.current)break
       setRows(old=>[...old,{item,match}])
-      errors=match.retry?errors+1:0
-      if(errors>=3)break
+      if(match.limited)break
       await new Promise(resolve=>setTimeout(resolve,750))
     }
     run(false)
@@ -52,7 +50,8 @@ export function PhotoSuggestions({activity,items,refresh}:{activity:string;items
     }catch(e){setRows(old=>old.map(r=>r.item.name===item.name?{...r,error:String(e)}:r))}
     finally{save("")}
   }
-  const remaining=eligible.filter(p=>!rows.some(r=>r.item.name===p.name&&!r.match.retry))
+  const pending=eligible.filter(p=>!rows.some(r=>r.item.name===p.name))
+  const remaining=pending.length?pending:eligible.filter(p=>rows.some(r=>r.item.name===p.name&&r.match.retry))
   const title=activity==="grocery"?"جلب الصور بالباركود":"جلب الصور بالاسم"
   return <div className="my-2 flex flex-wrap items-center gap-2">
     <button disabled={!eligible.length||running||!!saving} className="flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-white"
@@ -69,7 +68,7 @@ export function PhotoSuggestions({activity,items,refresh}:{activity:string;items
           <p>راجع الصورة والمصدر وحقوق الاستخدام. الاعتماد يحفظ صورة عامة للصنف في ERPNext. تُفقد المقترحات غير المحفوظة عند تحديث الصفحة.</p>
           {running?<progress className="w-full" value={rows.length} max={total}/>:
           <div className="flex flex-wrap gap-3">
-            {!!remaining.length&&<button disabled={!!saving} className="text-blue-700 underline" onClick={()=>void search(remaining,rows.filter(r=>!r.match.retry))}>استكمال البحث وإعادة المحاولة</button>}
+            {!!remaining.length&&<button disabled={!!saving} className="text-blue-700 underline" onClick={()=>void search(remaining,pending.length?rows:rows.filter(r=>!r.match.retry))}>استكمال البحث وإعادة المحاولة</button>}
             {!!eligible.length&&<button disabled={!!saving} className="text-blue-700 underline" onClick={()=>void search(eligible)}>بحث جديد في النتائج الحالية</button>}
             {!ready.length&&<span>لا توجد صور بانتظار الاعتماد</span>}
           </div>}

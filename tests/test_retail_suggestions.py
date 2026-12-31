@@ -56,6 +56,12 @@ class Suggestions(unittest.TestCase):
             self.assertTrue(fetch.call_args_list[0].args[0].endswith("/Watermelon"))
         self.db.set_value.assert_not_called()
 
+    def test_large_wikimedia_original(self):
+        original = "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/53/Grapes.jpg/3840px-Grapes.jpg"
+        info = {"thumbnail": {"source": "thumb"}, "originalimage": {"source": original}}
+        with patch.object(self.m, "fetch", side_effect=[info, "preview"]):
+            self.assertTrue(self.m.shisha("شيشة عنب")["link"].endswith("File:Grapes.jpg"))
+
     def test_only_supported_sources(self):
         for url in ("http://upload.wikimedia.org/a", "https://example.org/a"):
             with self.assertRaises(ValueError):
