@@ -37,7 +37,7 @@ def _check(groups, expected, targets, entries, modes, verified):
 	return result
 
 
-def reconcile(params, rows, summary, books):
+def reconcile(params, rows, summary, books, trace=None):
 	from kamra.sarawat_activity import _tender
 	from kamra.sarawat_daily import _money
 	from kamra.sarawat_reception_discount import MAJLIS_CODES
@@ -106,6 +106,9 @@ def reconcile(params, rows, summary, books):
 				  AND (a.account_type IN ('Cash','Bank') OR g.account IN %(mapped)s)
 				GROUP BY p.source_key,p.posting_date,g.voucher_type,g.voucher_no,g.posting_date
 			""", dict(params,kind=kind,mapped=tuple(modes)),as_dict=True))
+	if trace is not None:
+		trace["ledger"] = [(targets[e.source_key], e.voucher_no, e.amount)
+			for e in entries if e.source_key in targets]
 	result = _check(groups, expected, targets, entries, modes, verified)
 	for sector, check in result.items():
 		if _money(check["amount"]) != _money(summary["receipts"][sector]["total"]):

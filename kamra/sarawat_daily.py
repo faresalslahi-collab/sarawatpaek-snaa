@@ -130,7 +130,7 @@ def _apply_allowances(params, values):
 	return unknown
 
 
-def _books(params, events=None):
+def _books(params, events=None, trace=None):
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
 	from kamra_erpnext_integration.official_counters import ADMISSION
 	from kamra_erpnext_integration.hall_finance import key
@@ -152,7 +152,7 @@ def _books(params, events=None):
 		group.discard("")
 	values = dict.fromkeys(accounts, Decimal(0))
 	lines = frappe.db.sql("""
-		SELECT fc.name, fc.source_pos_order, rt.room_type_code AS code, fc.amount
+		SELECT fc.name, fc.source_pos_order, rt.room_type_code AS code, fc.amount, s.name AS stay
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
 		LEFT JOIN `tabReservation` s ON s.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
 		  AND s.property=f.property
@@ -172,6 +172,8 @@ def _books(params, events=None):
 			original = invoice_day(pair)
 			if original and str(original) < str(day):
 				prior += pair["amount"]
+		if trace is not None:
+			trace["corrections"].append((pair["journal"], pair["amount"], str(original) if pair.get("room_pair") and original else ""))
 		values["rooms" if pair.get("room_pair") else "majlis"] -= pair["amount"]
 	sources = {}
 	for line in lines:
@@ -180,8 +182,14 @@ def _books(params, events=None):
 			continue
 		group = "rooms" if line.code in ROOM_CODES else "majlis"
 		values[group] += _money(line.amount)
-		sources[source_key(COMPANY, PROPERTY, line.source_pos_order or "folio-charge:"+line.name)] = (group, _money(line.amount))
+		k = source_key(COMPANY, PROPERTY, line.source_pos_order or "folio-charge:"+line.name)
+		sources[k] = (group, _money(line.amount))
+		if trace is not None:
+			trace["earned"].append((group, line.stay, links.get(k) or line.name, line.amount))
+	before = dict(values)
 	unknown += _apply_allowances(params, values)
+	if trace is not None:
+		trace["discounts"] = sum(before.values()) - sum(values.values())
 	for event in frappe.get_all("Venue Booking", filters={"property":PROPERTY,"status":"Completed"},
 			fields=["name","taxable_amount"]):
 		k = key(COMPANY, PROPERTY, event.name, "invoice")
@@ -190,6 +198,8 @@ def _books(params, events=None):
 				events.append(event.name)
 			values["hall"] += _money(event.taxable_amount)
 			sources[k] = ("hall", _money(event.taxable_amount))
+			if trace is not None:
+				trace["earned"].append(("hall", event.name, links[k], event.taxable_amount))
 	values["tickets"] = _money(frappe.db.sql("""
 		SELECT SUM(i.rate) FROM `tabKamra Admission Ticket` t
 		JOIN `tabPOS Order` o ON o.name=t.pos_order AND o.property=t.property AND o.business_date=t.admission_day
@@ -324,6 +334,10 @@ def _bounds(start, end, current):
 @frappe.whitelist(methods=["POST"])
 @require_perm("Cashier Session", "view_tills")
 def period(property: str, start: str, end: str):
+	return _period_read(property, start, end)
+
+
+def _period_read(property, start, end, trace=None):
 	"""Owner-only read. Each source is selected once over inclusive business dates."""
 	_guard(property)
 	if (frappe.local.site != OFFICIAL or frappe.conf.get("kamra_finance_company") != COMPANY
@@ -335,7 +349,9 @@ def period(property: str, start: str, end: str):
 	first, last = _bounds(start, end, current)
 	params = dict(prop=PROPERTY,day=first,last=last,company=COMPANY,rooms=tuple(sorted(ROOM_CODES)))
 	events, receipts = [], []
-	books = _books(params, events)
+	books = _books(params, events, trace)
 	summary = activity(params, books, events, receipts)
+	if trace is not None:
+		trace["receipts"] = receipts
 	return dict(start=str(first), end=str(last), current=str(current), books=books, activity=summary,
-		payments=reconcile(params, receipts, summary, books))
+		payments=reconcile(params, receipts, summary, books, trace))

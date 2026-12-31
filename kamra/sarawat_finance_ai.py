@@ -147,6 +147,13 @@ def assist(property: str, message: str):
         return dict(answer="حدد الفترة بتاريخين صحيحين حتى يوم العمل.",actions=[],online=False)
     key,model=_credentials()
     plan,error=_plan(key,model,_mask(message)) if key else (None,"لا يوجد ربط")
+    from kamra.sarawat_gap import asks_gap
+    if not staff(text) and asks_gap(text):
+        # Model may suggest a review link, never the range, amounts or documents.
+        answer = inquiry(property, message, 0)
+        links = [k for k in (plan or {}).get("actions", []) if k in ("audit", "report", "invoices")]
+        actions = [dict(code=k, step=ACTIONS[k]) for k in links[:1]] if answer.startswith("التحصيل ") else []
+        return dict(answer=answer, checks=[], actions=actions, online=not error)
     if error:
         return dict(answer=error+" · فحص محلي فقط\n\n"+inquiry(property,message,0),actions=[],online=False)
     reports=plan["reports"]

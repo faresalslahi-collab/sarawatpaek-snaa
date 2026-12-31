@@ -35,7 +35,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const [plan,setPlan]=useState<Proposal>()
   const [busy, setBusy] = useState(false)
   const [copyState, copied] = useState("")
-  useEffect(()=>{setAdvice(undefined);setPlan(undefined);copied("");setAnswer("");setMessage("");setSmart(false)},[view])
+  useEffect(()=>{setAdvice(undefined);setPlan(undefined);copied("");setAnswer("");setMessage("");setSmart(false)},[view,property])
   const lock = useRef(false)
   const generation = useRef(0)
   const refresh = useCallback(async () => {
@@ -70,8 +70,40 @@ export default function SarawatMonitor({ property }: { property: string }) {
     document.addEventListener("visibilitychange", visibility)
     return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", visibility) }
   }, [refresh])
+  const [contextDay,setContextDay]=useState("")
+  const [tracking,setTracking]=useState("")
+  const [expanded,setExpanded]=useState(false)
+  useEffect(()=>{setContextDay("");setTracking("");setExpanded(false)},[property,view,info?.date])
+  const gapDay=answer.match(/^التحصيل .* في (\d{4}-\d{2}-\d{2})\./)?.[1]
+  useEffect(()=>{
+    if(!gapDay || !info || document.hidden) return
+    setContextDay(gapDay)
+    let cancelled=false, pending=false
+    const timer=window.setInterval(async()=>{
+      if(document.hidden || pending) return
+      pending=true
+      try {
+        const result=await frappeFetch<{message:string}>("/api/method/kamra.sarawat_advisor.inquiry",{
+          method:"POST",body:JSON.stringify({property,message:"فسر فرق التحصيل والإيراد من السندات بتاريخ "+gapDay,smart:0})
+        })
+        if(cancelled || document.hidden) return
+        if(!result.message?.startsWith("التحصيل ")) throw new Error()
+        if(result.message!==answer){setAdvice(undefined);setAnswer(result.message)}
+        setTracking((result.message===answer?"آخر فحص محلي ":"تغيّرت النتيجة ") + new Date().toLocaleTimeString("ar"))
+      } catch {if(!cancelled)setTracking("تعذر التحديث، المعروض آخر نتيجة سابقة")}
+      finally {pending=false}
+    },60000)
+    return ()=>{cancelled=true;window.clearInterval(timer)}
+  },[gapDay,property,answer,info?.date])
   async function inquire(text:string, classify=false) {
     if (!text.trim() || busy) return
+    const follow=text.trim().replace(/[؟?]+$/,"")
+    const details=/^(?:هات|وريني|اعرض|أرني|وين|طلع لي|اريد|أريد)?\s*(?:السندات|التفاصيل|الفواتير|المراجع|سنداتها)$/.test(follow)
+    const repeat=/^(?:ليش|كيف حسبتها|من وين جاء الفرق|ايش السبب|وش السبب|وضح أكثر|اختصر|راجعها)$/.test(follow)
+    if(contextDay && (details || repeat)) text="فسر فرق التحصيل والإيراد من السندات بتاريخ "+contextDay
+    else if(contextDay && /^و\s*(?:أمس|امس|اليوم|يوم \d{1,2})$/.test(follow)) text="فسر فرق التحصيل والإيراد من السندات "+follow.slice(1)
+    setExpanded(!!contextDay && details)
+    setContextDay("");setTracking("")
     const current=generation.current
     setAdvice(undefined); copied(""); setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
     try {
@@ -151,7 +183,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || !!plan} className="rounded-full border bg-amber-50 px-3 py-2" onClick={()=>void inquire("أقفل يوم "+info.date)}>معاينة إقفال اليوم</button>
           <button type="button" disabled={busy || !!plan} className="rounded-lg border border-emerald-700 px-3 py-2 text-sm" onClick={()=>void inquire("راجع إقفال أمس")}>راجع يوم العمل السابق</button>
-          {["أولويات اليوم","فسّر فرق التحصيل والإيراد","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام"].map(q=>
+          {["أولويات اليوم","فسّر فرق التحصيل والإيراد","فسّر فرق أمس من السندات","أداء الاستقبال اليوم","أداء الاستقبال أمس","العهد لكل الأيام"].map(q=>
             <button type="button" key={q} disabled={busy || !!plan} className="rounded-lg border px-2 py-1 text-sm" onClick={()=>void inquire(q)}>{q}</button>)}
           <details><summary className="cursor-pointer p-2 text-sm font-semibold">أسئلة أخرى</summary>
           {["تحصيل أمس","مقارنة الأسبوع","مقارنة الشهر","حالة واتساب","ملخص اليوم","التحصيل والمصروفات","تدقيق ERPNext","العهد والحوالات","أرصدة الغرف","الحضور"].map(q=>
@@ -168,11 +200,12 @@ export default function SarawatMonitor({ property }: { property: string }) {
           <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && linked?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
           <div aria-live="polite" className="space-y-3">
             {answer && <div className="flex items-center justify-between gap-2">
-              <strong>نتيجة المراجعة</strong><button className="underline" type="button" onClick={()=>{setAnswer("");setMessage("")}}>إغلاق النتيجة</button>
+              <strong>نتيجة المراجعة</strong><button className="underline" type="button" onClick={()=>{setAnswer("");setMessage("");setContextDay("")}}>إغلاق النتيجة</button>
               <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
-            {answer && <Answer key={answer} text={answer}/>}
+            {answer && <Answer key={answer} text={answer} expanded={expanded}/>}
+            {contextDay && <p className="text-xs">متابعة فرق {contextDay} · اسأل «هات السندات» أو «وأمس؟» {gapDay && (tracking || "· تُراجع السندات محليًا كل دقيقة أثناء عرض النتيجة")}</p>}
             {answer && <details key={answer}><summary className="cursor-pointer text-sm">متابعة المراجعة</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
               <Link to="/assistant?view=today" onClick={()=>{setAnswer("");setMessage("")}}>قائمة المتابعة</Link>
               {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
@@ -235,7 +268,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
   </main>
 }
 
-function Answer({text}:{text:string}){
+function Answer({text,expanded}:{text:string,expanded?:boolean}){
   const parts=text.split("\n\n")
   const first=parts.find(p=>p.startsWith("أولويات المراجعة\n"))
   const lines=(part:string)=>part.split("\n").filter(Boolean)
@@ -251,7 +284,7 @@ function Answer({text}:{text:string}){
       const [label,...body]=lines(p)
       if(!body.length)return label?<p key={i}>{label}</p>:null
       const compact=first||body.length>6||label==="العهد والحوالات"||primary.length>1
-      return <details key={i} open={!compact} className="rounded-lg border px-3 py-2">
+      return <details key={i} open={!!expanded || !compact} className="rounded-lg border px-3 py-2">
         <summary className="cursor-pointer font-semibold">{label}</summary>
         {body.map((x,j)=><p key={j} className="border-t border-black/5 py-1">{x}</p>)}
       </details>

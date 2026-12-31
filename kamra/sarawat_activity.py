@@ -50,7 +50,7 @@ def activity(params, books, events, collected=None):
 	args = dict(params, last=params.get("last", params["day"]), majlis=tuple(sorted(MAJLIS_CODES)), outlet=ADMISSION,
 		events=tuple(events) or ("",))
 	rows = frappe.db.sql("""
-		SELECT fp.name AS receipt, fp.payment_kind, fp.parent AS folio, fp.posting_date AS collected, fp.mode, fp.amount,
+		SELECT fp.name AS receipt, s.name AS stay, fp.payment_kind, fp.parent AS folio, fp.posting_date AS collected, fp.mode, fp.amount,
 			CASE WHEN rt.room_type_code IN %(rooms)s THEN 'rooms' ELSE 'majlis' END AS activity,
 			(SELECT CASE WHEN COUNT(DISTINCT v.provider)=1 THEN MAX(v.provider) END
 			 FROM `tabKamra Transfer Review` v WHERE v.property=f.property AND v.status='Approved'

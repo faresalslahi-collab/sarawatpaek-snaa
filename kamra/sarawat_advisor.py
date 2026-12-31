@@ -349,7 +349,9 @@ def inquiry(property: str, message: str, smart: int = 0):
         text = "تدقيق التحصيل والايراد والعهد والحوالات امس"
     if not staff(text) and re.search("كم (باقي|تبقي|بقى) (عليه|معه)|كم سلم هو|كم سلم[؟?]?$", text) and not re.search("غرف|نزيل",text):
         return "تقصد أي موظف؟ اكتب اسمه ويوم العمل."
-    topics = {"custody"} if _cash_question(text) else _topics(text)
+    from kamra.sarawat_gap import asks_gap, read_gap
+    gap = not review_previous and not staff(text) and asks_gap(text)
+    topics = {"money"} if gap else ({"custody"} if _cash_question(text) else _topics(text))
     lines = []
     if smart == 1 and not review_previous:
         try:
@@ -375,6 +377,8 @@ def inquiry(property: str, message: str, smart: int = 0):
         ranges = windows(text, day)
     except ValueError:
         return "تحقق من التاريخين. اختر فترة لا تتجاوز 366 يومًا وتنتهي في يوم العمل أو قبله."
+    if gap:
+        return read_gap(property, text, day, ranges)
     if _cash_question(text):
         try:
             answer = _cash_answer(property, day, text, ranges)
