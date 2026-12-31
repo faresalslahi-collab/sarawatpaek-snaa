@@ -87,7 +87,7 @@ def _mask(text):
                    if unicodedata.category(c) not in ("Mn","Cf") and c!="ـ")
     if re.search(r"sk-|password|pin\b|api[_ -]?key|كلم[هة] (?:المرور|السر)|رمز (?:التحقق|الدخول)|مفتاح|https?://|@|[0-9٠-٩]{7}",text,re.I):
         return None
-    text = re.sub(r"عبد\s*الواحد|عبد\s*واحد|عبده|عبدو|[أا]يمن|فارس|حلمي|نور\s*الدين|abdo|aymen|fares|hilmi|noureddin", "الموظف", text,flags=re.I)
+    text = re.sub(r"عبد\s*الواحد|عبد\s*واحد|عبده|عبدو|عبد واحد|[أا]يمن|فارس|حلمي|نور\s*الدين|abdo|aymen|ayman|fares|hilmi|noureddin", "الموظف", text,flags=re.I)
     text = re.sub(r"[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*","رقم",text)
     return text
 
@@ -132,7 +132,7 @@ def connect(property: str, password: str = "", save: int = 0):
 @rate_limit(limit=60, seconds=3600)
 def assist(property: str, message: str):
     day=_owner(property,"assist")
-    from kamra.sarawat_advisor import inquiry,_normalize
+    from kamra.sarawat_advisor import inquiry,_normalize,_cash_question
     from kamra.sarawat_followup import windows,staff,red_flags
     from kamra.sarawat_daily import period
     from kamra.sarawat_insights import ledger_alerts
@@ -150,6 +150,10 @@ def assist(property: str, message: str):
     if error:
         return dict(answer=error+" · فحص محلي فقط\n\n"+inquiry(property,message,0),actions=[],online=False)
     reports=plan["reports"]
+    direct_cash = _cash_question(text)
+    if direct_cash:
+        plan["actions"]=["custody"]
+        reports=["staff"]
     if not reports:
         return dict(answer="حدد الموظف أو الغرفة أو الفترة والسؤال المالي المطلوب.",actions=[],online=True)
     if ("staff" in reports or "حاسب" in text) and not staff(text) and not re.search("الموظفين|الكل|الاستقبال",text):
@@ -163,7 +167,7 @@ def assist(property: str, message: str):
     else:
         query=" ".join([text]+[REPORTS[r] for r in reports if r!="prior"])
         if "staff" in reports and staff(text):
-            query="حاسب "+text
+            query=text if direct_cash else "حاسب "+text
         if len(query)>500:
             query=text
     manager=inquiry(property,query,0)

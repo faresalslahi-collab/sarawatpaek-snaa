@@ -31,7 +31,7 @@ class AgentTest(unittest.TestCase):
             "kamra.sarawat_worklist":N(_access=self.access),
             "kamra.sarawat_owner_command":N(_gate=self.verify),
             "kamra.sarawat_monitor":N(_provider=lambda p:None),
-            "kamra.sarawat_advisor":N(inquiry=self.read,_normalize=lambda x:x.replace("إ","ا").replace("أ","ا")),
+            "kamra.sarawat_advisor":N(inquiry=self.read,_cash_question=lambda t:"باقي" in t and "عبدالواحد" in t,_normalize=lambda x:x.replace("إ","ا").replace("أ","ا")),
             "kamra.sarawat_daily":N(period=self.period),
             "kamra.sarawat_insights":N(ledger_alerts=self.alert),
             "kamra.sarawat_followup":N(windows=lambda *a:[],staff=lambda s:"عبدالواحد" in s,red_flags=lambda *a:[]),
@@ -52,6 +52,13 @@ class AgentTest(unittest.TestCase):
         self.assertFalse(req["json"]["store"])
         self.assertNotIn("عبدالواحد",req["json"]["messages"][1]["content"])
         self.assertNotIn("٥١٢",req["json"]["messages"][1]["content"])
+        self.write.assert_not_called()
+
+    def test_staff_overrides_generic_plan(self):
+        q = "كم باقي على عبدالواحد"
+        result = self.a.assist("P", q)
+        self.read.assert_called_once_with("P", q, 0)
+        self.assertEqual([a["code"] for a in result["actions"]], ["custody"])
         self.write.assert_not_called()
 
     def test_invalid_plan(self):

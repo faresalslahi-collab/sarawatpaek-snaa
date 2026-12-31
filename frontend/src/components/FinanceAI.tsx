@@ -63,14 +63,14 @@ export function ProviderPanel({property,ready}:{property:string;ready:(active:bo
 export function RoleChecks({result,preview}:{result:Advice;preview:()=>void}){
   return <div className="space-y-2 text-sm">
     <strong>{result.online?"فهم الطلب عبر OpenAI · الأرقام من كامرا":"التحليل المحلي"}</strong>
-    {result.checks?.length?<div className="rounded-lg bg-sky-50 p-3"><strong>المدقق المستقل · فحص الدفتر</strong>
-      {result.checks.map((x,i)=><p key={i}>{x}</p>)}</div>:null}
+    {result.checks?.length?<details className="rounded-lg bg-sky-50 p-3" open={result.checks.some(x=>/راجع|تعذر|لم تثبت|مخالفة/.test(x))}><summary className="cursor-pointer font-semibold">تدقيق المنشأة بالكامل</summary>
+      {result.checks.map((x,i)=><p key={i}>{x}</p>)}</details>:null}
     {result.actions?.length?<div className="rounded-lg border p-3"><strong>المساعد التنفيذي · للمراجعة قبل اعتمادك</strong>
       {result.actions.map(a=><div key={a.code} className="mt-2 flex flex-wrap justify-between gap-2 border-t pt-2">
         <span>{a.step}</span>{a.code==="close"?<button type="button" className="underline" onClick={preview}>معاينة الإقفال فقط</button>:
         Object.prototype.hasOwnProperty.call(paths,a.code)&&<Link className="font-semibold text-emerald-900 underline" to={paths[a.code][0]}>{paths[a.code][1]}</Link>}</div>)}
       <p className="mt-2 text-xs">لم تُنفّذ حركة مالية. بعد اعتمادك راجع المستند في قائمة المتابعة.</p>
     </div>:null}
-    <strong>المدير المالي · نتائج الفحص</strong>
+
   </div>
 }

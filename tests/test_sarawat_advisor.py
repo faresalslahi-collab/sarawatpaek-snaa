@@ -170,6 +170,41 @@ class Advisor(unittest.TestCase):
         self.assertFalse(ledger_alerts(self.result["books"],self.result["payments"]))
 
 
+    def cash_rows(self):
+        row = dict(cashier="AYMEN", session="a", day=self.day, state="open",
+                   received=0, voucher="", transfers=[], collection=dict(review=False,total=46000,cash=46000,due=46000))
+        rows = [row, dict(row,session="b",day="2026-01-01",state="received",received=32000,
+                voucher="entry",collection=dict(review=False,total=32000,cash=32000,due=0))]
+        sys.modules["kamra.sarawat_custody"].overview=lambda p:dict(rows=rows)
+        return rows
+
+    def test_plain_yemeni(self):
+        self.cash_rows()
+        for q in ("تاكد من عمل ايمن ما ادخل وما المتبقي", "كم باقي على أيمن؟","ايش سلّم أيمن اليوم؟","كم بقى مع ايمن"):
+            msg=self.ask(q)
+            self.assertTrue(msg.startswith("المتبقي على أيمن للتسليم 46,000"),msg)
+            self.assertIn("تقديري", msg.split("\n\n")[0])
+            self.assertNotIn("32,000",msg)
+        self.period.assert_not_called()
+
+    def test_prior_day_not_today(self):
+        self.cash_rows()
+        msg=self.ask("ايش سلم ايمن امس")
+        self.assertIn("استُلم من العهدة 32,000",msg)
+        self.assertNotIn("46,000",msg)
+
+    def test_uncertain_cash(self):
+        rows=self.cash_rows()
+        rows[0]["collection"]["due"]=None
+        self.assertIn("لا أستطيع تأكيد", self.ask("كم باقي على ايمن"))
+        rows.append(rows[0])
+        self.assertIn("أوقفت الجمع",self.ask("كم باقي على ايمن"))
+
+    def test_clarify_before_reporting(self):
+        self.assertIn("أي موظف",self.ask("كم باقي عليه؟"))
+        self.assertIn("أي يوم",self.ask("ايمن كم سلم يوم 30"))
+        self.assertIn("لم أجد",self.ask("كم باقي على أيمن"))
+
     def test_account_employee_by_month(self):
         row = dict(cashier="ABDO", session="x", day="2026-01-01",state="pending",
                    received=0, voucher="", transfers=[],collection=dict(review=False,total=500,cash=400,due=400,JIB=100))

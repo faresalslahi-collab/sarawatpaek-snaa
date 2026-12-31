@@ -35,7 +35,51 @@ def _number(value):
 
 def _normalize(message):
     value = message.lower().translate(str.maketrans("أإآة٠١٢٣٤٥٦٧٨٩", "اااه0123456789"))
-    return re.sub("[ً-ْـ]", "", value)
+    return " ".join(re.sub("[ً-ْـ]", "", value).split())
+
+
+def _cash_question(text):
+    if re.search("غرف|اقام|حجز|حضور|غياب|دوام|اداء|اخطاء|خصم|مصروف|تقييم|ايراد|مقارنه|قارن|كل الايام|من اول|من البدايه", text):
+        return False
+    return bool(staff(text) and re.search(
+        "دخل|ادخل|سجل|حصل|تحصيل|قبض|جاب|ورد|سلم|عهد|باقي|بقي|بقى|تبق|متبق|عليه|ذمته|معه|فلوس|حاسب|كشف حساب|عمل|شغل|نقد|كاش|حوال", text))
+
+
+def _cash_answer(prop, day, text, ranges):
+    from kamra.sarawat_custody import overview
+    names = staff(text)
+    if len(names) != 1:
+        return "تقصد أي موظف؟ اكتب اسمًا واحدًا لكشف عهدته."
+    if (not ranges and re.search(r"\d|السابق|الماضي|بكره|غدا|منذ", text)) or (
+            ("اليوم" in text and "امس" in text) or "اول امس" in text or re.search(r"\bمن (?:امس|البارح)", text)):
+        return "أي يوم تقصد؟ اكتب التاريخ كاملًا أو حدّد بداية الفترة ونهايتها."
+    start, end = ranges[0] if ranges else (day, day)
+    span = start if start == end else f"{start} إلى {end}"
+    name = {"AYMEN":"أيمن", "ABDO":"عبدالواحد", "FARES":"فارس",
+            "HILMI":"حلمي", "NOUREDDIN":"نور الدين"}[next(iter(names))]
+    rows = overview(prop)["rows"]
+    group = selected_rows(rows, day, text, (start, end))
+    if not group:
+        return f"لم أجد وردية باسم {name} في {span}. لا أستطيع تأكيد المبلغ."
+    if len({r["session"] for r in group}) != len(group):
+        return f"تكررت وردية في كشف {name} في {span}. أوقفت الجمع حتى تراجعها."
+    if any(r["state"] in ("review", "conflict") or r["collection"].get("review")
+           or r["collection"].get("due") is None or (r["state"] == "received" and not r.get("voucher"))
+           or (r.get("variance") and r.get("opening_review") != "verified") for r in group):
+        summary = [f"عهدة {name} في {span} تحتاج مطابقة. لا أستطيع تأكيد المتبقي."]
+    else:
+        def total(field):
+            return sum(Decimal(str(r["collection"][field])) for r in group)
+        received = sum(Decimal(str(r["received"])) for r in group if r["state"] == "received")
+        summary = [f"المتبقي على {name} للتسليم {_number(total('due'))} ريال.",
+                   f"تحصيل {span} بلغ {_number(total('total'))} ريال، منه {_number(total('cash'))} نقدًا. استُلم من العهدة {_number(received)} ريال."]
+        if any(r["state"] == "open" for r in group):
+            summary.append("المتبقي تقديري لأن الوردية مفتوحة. يتأكد بعد عدّ النقد.")
+        if any(r["state"] == "corrected" for r in group):
+            summary.append("يشمل الكشف عهدة مصحّحة. التصحيح ليس تسليمًا نقديًا.")
+        if any(r["collection"].get("pending") or r["collection"].get("approved") for r in group):
+            summary.append("هناك حوالات غير مرحّلة خارج التحصيل.")
+    return "\n".join(summary) + "\n\nالعهد والحوالات\n" + "\n".join(_shifts(rows, day, text, (start, end), prop))
 
 
 def _topics(text):
@@ -303,7 +347,9 @@ def inquiry(property: str, message: str, smart: int = 0):
         review_previous = True
     if review_previous:
         text = "تدقيق التحصيل والايراد والعهد والحوالات امس"
-    topics = _topics(text)
+    if not staff(text) and re.search("كم (باقي|تبقي|بقى) (عليه|معه)|كم سلم هو|كم سلم[؟?]?$", text) and not re.search("غرف|نزيل",text):
+        return "تقصد أي موظف؟ اكتب اسمه ويوم العمل."
+    topics = {"custody"} if _cash_question(text) else _topics(text)
     lines = []
     if smart == 1 and not review_previous:
         try:
@@ -329,6 +375,16 @@ def inquiry(property: str, message: str, smart: int = 0):
         ranges = windows(text, day)
     except ValueError:
         return "تحقق من التاريخين. اختر فترة لا تتجاوز 366 يومًا وتنتهي في يوم العمل أو قبله."
+    if _cash_question(text):
+        try:
+            answer = _cash_answer(property, day, text, ranges)
+        except frappe.PermissionError:
+            raise
+        except Exception:
+            return "تعذرت قراءة العهدة كاملة. راجع كشف الوردية قبل اعتماد أي مبلغ."
+        if str(frappe.db.get_value("Property", property, "business_date")) != day:
+            return "تغيّر يوم العمل. أعد السؤال."
+        return answer
     if len(ranges) == 2 and topics == {"money"}:
         result = _comparison(property, ranges)
         if str(frappe.db.get_value("Property", property, "business_date")) != day:
@@ -392,7 +448,16 @@ def inquiry(property: str, message: str, smart: int = 0):
             critical.extend(ledger_alerts(p["books"], p["payments"]))
             if p["activity"]["receipts"]["total"]["other"]:
                 critical.append("توجد مقبوضات بطريقة أخرى. طابق طريقة الدفع مع السند.")
-            return _finance(p) + variance(p, SECTORS) + _audit(p)
+            amounts = _finance(p)
+            differences = variance(p, SECTORS)
+            if not brief and not staff(text) and differences and "money" in topics:
+                if explain:
+                    lines.insert(0, differences[0])
+                elif re.search("تحصيل|حصلنا|جبنا|دخلنا", text):
+                    lines.insert(0, f"تحصيل اليوم {_number(p['activity']['receipts']['total']['total'])} ريال.")
+                elif "ايراد" in text:
+                    lines.insert(0, f"إيراد اليوم {_number(p['activity']['revenue'])} ريال.")
+            return amounts + differences + _audit(p)
         section("التحصيل والإيراد", accounts)
         section("دفتر الأستاذ", lambda: _ledger(day))
     if "custody" in topics:

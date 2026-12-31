@@ -172,7 +172,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
               <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={async()=>{
                 try {await navigator.clipboard.writeText(answer);copied("تم النسخ")} catch {copied("تعذر النسخ. حدد النص يدويًا")}
               }}>{copyState || "نسخ النتيجة"}</button></div>}
-            {answer && <details open><summary className="cursor-pointer text-sm">متابعة المراجعة</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
+            {answer && <Answer key={answer} text={answer}/>}
+            {answer && <details key={answer}><summary className="cursor-pointer text-sm">متابعة المراجعة</summary><nav aria-label="متابعة النتيجة" className="flex flex-wrap gap-3 text-sm text-emerald-900 underline">
               <Link to="/assistant?view=today" onClick={()=>{setAnswer("");setMessage("")}}>قائمة المتابعة</Link>
               {/عهد|وردي|صندوق|التسليم|المعدود/.test(answer) && <Link to="/cashier/custody">تفاصيل العهدة</Link>}
               {/سند|مطابق|فرق/.test(answer) && <Link to="/assistant?view=shifts">سندات الورديات</Link>}
@@ -183,7 +184,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
               {/الفترة|إيراد|تحصيل/.test(answer) && <Link to="/assistant?view=report">تفاصيل التقرير</Link>}
             </nav></details>}
             {answer && advice && <RoleChecks result={advice} preview={()=>void inquire("أقفل يوم "+info.date)}/>}
-            {answer && <Answer key={answer} text={answer}/>}
+
           </div>
         </form>}
       </section>
@@ -248,8 +249,8 @@ function Answer({text}:{text:string}){
     </section>
     {rest.map((p,i)=>{
       const [label,...body]=lines(p)
-      if(!body.length)return label&&!first?<p key={i}>{label}</p>:null
-      const compact=first||body.length>6||label==="العهد والحوالات"
+      if(!body.length)return label?<p key={i}>{label}</p>:null
+      const compact=first||body.length>6||label==="العهد والحوالات"||primary.length>1
       return <details key={i} open={!compact} className="rounded-lg border px-3 py-2">
         <summary className="cursor-pointer font-semibold">{label}</summary>
         {body.map((x,j)=><p key={j} className="border-t border-black/5 py-1">{x}</p>)}
