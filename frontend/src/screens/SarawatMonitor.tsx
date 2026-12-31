@@ -1,3 +1,4 @@
+import {ProviderPanel,RoleChecks,financeAI,type Advice} from "../components/FinanceAI"
 import FinanceDesk from "../components/FinanceDesk"
 import LateInvoices from "../components/LateInvoices"
 import { Link, useLocation, useNavigate } from "react-router-dom"
@@ -26,13 +27,15 @@ export default function SarawatMonitor({ property }: { property: string }) {
   const [info, setInfo] = useState<Info>()
   const [time, setTime] = useState("")
   const [error, setError] = useState(false)
+  const [linked,setLinked] = useState(false)
+  const [advice,setAdvice] = useState<Advice>()
   const [smart,setSmart] = useState(false)
   const [message, setMessage] = useState("")
   const [answer, setAnswer] = useState("")
   const [plan,setPlan]=useState<Proposal>()
   const [busy, setBusy] = useState(false)
   const [copyState, copied] = useState("")
-  useEffect(()=>{setPlan(undefined);copied("");setAnswer("");setMessage("");setSmart(false)},[view])
+  useEffect(()=>{setAdvice(undefined);setPlan(undefined);copied("");setAnswer("");setMessage("");setSmart(false)},[view])
   const lock = useRef(false)
   const generation = useRef(0)
   const refresh = useCallback(async () => {
@@ -70,7 +73,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
   async function inquire(text:string, classify=false) {
     if (!text.trim() || busy) return
     const current=generation.current
-    copied(""); setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
+    setAdvice(undefined); copied(""); setPlan(undefined); setBusy(true); setAnswer(""); setMessage(text)
     try {
       const command=text.trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632))
       const routes:Record<string,string> = {
@@ -109,6 +112,11 @@ export default function SarawatMonitor({ property }: { property: string }) {
         if (current===generation.current && p.day===day) setPlan(p)
         return
       }
+      if(classify){
+        const advice=await financeAI<Advice>("assist",{property,message:text})
+        if(current===generation.current){setAdvice(advice);setAnswer(advice.answer)}
+        return
+      }
       const result=await frappeFetch<{message:string}>("/api/method/kamra.sarawat_advisor.inquiry", {
         method:"POST",body:JSON.stringify({property,message:text,smart:classify?1:0})
       })
@@ -132,7 +140,8 @@ export default function SarawatMonitor({ property }: { property: string }) {
     {error ? <p role="alert">تعذرت قراءة البيانات. تحقق من الاتصال وصلاحية المراجع المالي.</p> : !info ? <p>جارٍ التحقق…</p> : <>
       <section className="space-y-3 rounded-xl border border-emerald-200 bg-white p-4">
         <h2 className="font-semibold">اسأل المدير المالي</h2>
-        <p className="text-xs text-zinc-600">الفحص محلي من سجلات الفندق. السؤال لا يعتمد أي حركة مالية.{!info.configured && " اختيار التقارير عبر OpenAI غير متاح حاليًا."}</p>
+        <p className="text-xs text-zinc-600">الأرقام من سجلات الفندق. الاعتماد المالي لك وحدك. أزرار التقارير تعمل محليًا.</p>
+        <ProviderPanel key={property} property={property} ready={setLinked}/>
         <details><summary className="cursor-pointer text-sm">أين أراجع الفواتير والعهد والخصومات؟</summary><p className="text-sm text-zinc-600">اختر سؤالًا لقراءة السجلات أو افتح إجراءً للمراجعة. لا يُنفّذ الإقفال بمجرد السؤال.</p>
         <div className="flex flex-wrap gap-3 text-sm font-medium text-emerald-900 underline">
           <Link to="/assistant?view=invoices">مراجعة الفواتير المتأخرة</Link>
@@ -149,14 +158,14 @@ export default function SarawatMonitor({ property }: { property: string }) {
             <button key={q} disabled={busy || !!plan} className="rounded-full border bg-emerald-50 px-3 py-2 text-sm text-emerald-900" onClick={()=>void inquire(q)}>{q}</button>)}
           </details>
         </div>
-        {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>{setPlan(undefined);setMessage("")}} done={msg=>{setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
-        <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && info.configured)}}>
+        {plan && plan.day===info.date ? <OwnerClose plan={plan} property={property} dismiss={()=>{setPlan(undefined);setMessage("")}} done={msg=>{setAdvice(undefined);setPlan(undefined);setAnswer(msg);setMessage("");void refresh()}}/> :
+        <form className="space-y-3" onSubmit={e=>{e.preventDefault();void inquire(message,smart && linked)}}>
           <textarea rows={1} dir="auto" aria-label="سؤال المدير المالي" placeholder="اسأل مثلًا «ليش فرق أيمن؟» أو «كم حصلنا أمس؟» أو «هل عبدالواحد سلّم؟»" className="w-full rounded-lg border p-3" disabled={busy} maxLength={500} value={message} onChange={e=>{setMessage(e.target.value);setAnswer("")}}/>
-          {info.configured && <label className="flex items-start gap-2 text-sm">
+          {linked && <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={smart} disabled={busy} onChange={e=>setSmart(e.target.checked)}/>
-            استخدام OpenAI لاختيار التقرير عند إرسال سؤالي. يُرسل نص السؤال فقط وقد تُحتسب تكلفة. تجنّب البيانات الشخصية والأسرار.
+            تحليل سؤالي مع OpenAI ثم التدقيق والتجهيز داخل كامرا. يُرسل نص السؤال بعد حجب الأرقام وأسماء الموظفين المعروفة، دون إرسال السجلات. قد تُحتسب تكلفة. لا تكتب أسماء النزلاء أو الأسرار.
           </label>}
-          <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && info.configured?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
+          <button className={button} disabled={busy || !message.trim()}>{busy?"جارٍ فحص السجلات…":smart && linked?"اسأل بمساعدة OpenAI":"اسأل داخل كامرا"}</button>
           <div aria-live="polite" className="space-y-3">
             {answer && <div className="flex items-center justify-between gap-2">
               <strong>نتيجة المراجعة</strong><button className="underline" type="button" onClick={()=>{setAnswer("");setMessage("")}}>إغلاق النتيجة</button>
@@ -173,6 +182,7 @@ export default function SarawatMonitor({ property }: { property: string }) {
               {/خصم/.test(answer) && <Link to="/allowances">مراجعة الخصم</Link>}
               {/الفترة|إيراد|تحصيل/.test(answer) && <Link to="/assistant?view=report">تفاصيل التقرير</Link>}
             </nav></details>}
+            {answer && advice && <RoleChecks result={advice} preview={()=>void inquire("أقفل يوم "+info.date)}/>}
             {answer && <Answer key={answer} text={answer}/>}
           </div>
         </form>}
