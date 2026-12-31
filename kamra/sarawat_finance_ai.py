@@ -8,7 +8,6 @@ from frappe.rate_limiter import rate_limit
 from kamra.authz import require_perm
 from kamra.sarawat_owner_command import _gate
 from kamra.sarawat_worklist import _access
-from kamra.sarawat_monitor import _provider
 
 FIELD = "sarawat_finance_openai_key"
 MODEL = "gpt-4.1-mini"
@@ -49,14 +48,9 @@ def _key():
     return get_decrypted_password("User",frappe.session.user,FIELD,raise_exception=False)
 
 
-def _credentials(prop):
-    key = _key()
-    if key:
-        return key,MODEL
-    provider = _provider(prop)
-    if provider:
-        return provider.get_password("api_key"),provider.model or MODEL
-    return None,MODEL
+def _credentials():
+    # Do not silently inherit a legacy site credential or a different endpoint.
+    return _key(),MODEL
 
 
 def _parse(text):
@@ -103,7 +97,7 @@ def _mask(text):
 def status(property: str):
     _owner(property,"status")
     try:
-        key,model = _credentials(property)
+        key,model = _credentials()
         return dict(configured=bool(key),model=model)
     except Exception:
         return dict(configured=False,model=MODEL,error="تعذرت قراءة إعداد الموفر")
@@ -120,7 +114,7 @@ def connect(property: str, password: str = "", save: int = 0):
             return dict(ok=False,note="راجع تنسيق مفتاح المشروع.")
         key,model=password,MODEL
     else:
-        key,model=_credentials(property)
+        key,model=_credentials()
     if not key:
         return dict(ok=False,note="لا يوجد مفتاح متاح. أدخله في خانة الربط فقط.")
     plan,error=_plan(key,model,"فسر فرق التحصيل والإيراد")
@@ -151,7 +145,7 @@ def assist(property: str, message: str):
         bounds=windows(text,day)
     except ValueError:
         return dict(answer="حدد الفترة بتاريخين صحيحين حتى يوم العمل.",actions=[],online=False)
-    key,model=_credentials(property)
+    key,model=_credentials()
     plan,error=_plan(key,model,_mask(message)) if key else (None,"لا يوجد ربط")
     if error:
         return dict(answer=error+" · فحص محلي فقط\n\n"+inquiry(property,message,0),actions=[],online=False)

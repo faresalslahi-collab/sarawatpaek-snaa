@@ -61,6 +61,12 @@ class AgentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.a._parse(json.dumps(obj))
 
+    def test_no_legacy_key(self):
+        self.keyread.return_value=None
+        self.assertFalse(self.a.status("P")["configured"])
+        self.assertFalse(self.a.connect("P")["ok"])
+        self.network.assert_not_called()
+
     def test_no_authority(self):
         self.verify.side_effect=PermissionError
         for fn,args in [(self.a.assist,("P","فحص")),(self.a.connect,("P",self.key,1)),(self.a.status,("P",))]:
