@@ -54,3 +54,16 @@
  .rental-print .owner-brief h3{font-size:10pt}
  .rental-print .owner-brief .note{font-size:9pt}
 }
+.rent .summary-cards{grid-template-columns:repeat(3,minmax(0,1fr));text-align:center}
+.rent .summary-cards div{padding:10px 2px;overflow-wrap:anywhere}
+.rent .summary-cards strong{font-size:clamp(15px,4vw,24px)}
+@media screen and (max-width:540px){
+ .rent .paper{padding:10px 6px}
+ .rent .summary-cards{gap:3px;font-size:12px}
+ .rent table:not(.wide) :is(td,th){padding:7px 4px;font-size:12px;white-space:normal}
+}
+@media print{
+ .rent.rental-print header{display:flex!important;position:static!important;break-inside:avoid}
+ .rent.rental-print .summary-cards strong{font-size:17pt}
+ .rent.rental-print .owner-brief .paper :is(td,th){font-size:11pt;padding:2mm}
+}

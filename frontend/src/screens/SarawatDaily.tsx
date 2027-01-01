@@ -17,11 +17,15 @@ function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books
   const modes = (Object.keys(tenders) as Tender[]).filter(m => m !== "other" || receipts.total.other > 0)
   return <section className="space-y-3">
     <h3 className="font-semibold">إيرادات الأنشطة ومقبوضاتها · <bdi>{data.day}</bdi></h3>
-    {correctionNote(data.books) && <p>{correctionNote(data.books)}</p>}
+
     <div className="grid grid-cols-2 gap-2">
       <div className="rounded-lg bg-emerald-50 p-3">إيراد مثبت قبل الضريبة<strong dir="ltr" className="block text-right text-xl">{num(revenue)}</strong></div>
       <div className="rounded-lg bg-sky-50 p-3">{span?"مقبوضات الفترة":"مقبوضات يوم العمل"}<strong dir="ltr" className="block text-right text-xl">{num(receipts.total.total)}</strong></div>
     </div>
+    <p>تحصيل الغرف <b>{num(receipts.rooms.total)}</b> · إيراد الغرف <b>{num(data.books.groups.rooms.amount)}</b> ريال</p>
+    {correctionNote(data.books) && <p>{correctionNote(data.books)}</p>}
+    <p className="text-sm">التحصيل يشمل المقدمات. لا تجمعه مع الإيراد.</p>
+    <details><summary className="cursor-pointer font-semibold">تفاصيل الأنشطة وطرق الدفع وسندات القاعة</summary>
     <div className="overflow-x-auto"><table className={grid}>
       <thead><tr><th>النشاط</th><th>الإيراد</th>{!span && <th>تاريخ الإثبات</th>}{modes.map(m=><th key={m}>{tenders[m]}</th>)}<th>المقبوض</th></tr></thead>
       <tbody>{(Object.keys(departments) as Sector[]).map(k=>{
@@ -43,7 +47,7 @@ function ActivitySummary({data,span}: {data: Pick<Report,"day"|"activity"|"books
           <td>{tenders[h.mode]}</td><td dir="ltr">{num(h.amount)}</td><td><bdi>{h.earned || "لم يُثبت بعد"}</bdi></td></tr>)}</tbody>
       </table></div>
       <p className="text-sm text-zinc-600">يشمل التفصيل سندات الفواتير المعروضة حتى لو قُبضت سابقًا. يدخل كل سند في إجمالي يوم قبضه مرة واحدة.</p>
-    </>}
+    </>}</details>
   </section>
 }
 
@@ -77,7 +81,8 @@ function PeriodPanel({property, dates, back}: {property:string; dates:string[]; 
       <PeriodActions report={result} property={property} />
       {end===result.current && <p className="rounded-lg bg-amber-50 p-2">تشمل الفترة يوم العمل المفتوح وقد تتغير أرقامه.</p>}
       <ActivitySummary data={{...result, day:start+" – "+end}} span={result}/>
-      <h3 className="font-semibold">مطابقة الفترة مع دفتر أستاذ ERPNext</h3>
+      <details open={Object.values(result.books.groups).some(g=>!["equal","empty"].includes(g.state))||Object.values(result.payments).some(g=>!["equal","empty"].includes(g.state))}>
+      <summary className="font-semibold cursor-pointer">مراجعة حسابات الفترة</summary>
       <p className="text-sm">الفرق يساوي الأستاذ ناقص Kamra. تُطابق المقبوضات بقيود القبض المرتبطة فقط، وتُستبعد قيود تسوية الدفعات.</p>
       {(["groups","payments"] as const).map(type=><div key={type}>
         <h4 className="mb-2 font-medium">{type==="groups"?"الإيرادات":"المقبوضات"}</h4>
@@ -91,7 +96,7 @@ function PeriodPanel({property, dates, back}: {property:string; dates:string[]; 
           })}</tbody>
         </table></div>
       </div>)}
-      <p className="text-sm">حركات تحتاج مراجعة {result.books.pending} · رسوم غير مصنفة {result.books.unknown} · إيرادات أخرى في الأستاذ {num(result.books.other)}</p>
+      <p className="text-sm">حركات تحتاج مراجعة {result.books.pending} · رسوم غير مصنفة {result.books.unknown} · إيرادات أخرى في الأستاذ {num(result.books.other)}</p></details>
     </>}
   </div>
 }
@@ -203,6 +208,7 @@ export default function SarawatDaily({ property, updated, view, carried, busines
     </header>}
     {!data ? failed ? <p role="alert">تعذر تحميل التقرير. لم تُحتسب أي أرقام. <button className="underline" onClick={()=>setDay("")}>العودة لليوم الجاري</button></p> : <p>جارٍ مطابقة الحسابات…</p> : <>
       <p className="text-sm text-zinc-600">{data.day} · ريال يمني · {day ? "يوم مقفل" : "تقرير مبدئي قبل الإقفال"} · للقراءة فقط</p>
+      {view==="report"&&<ActivitySummary data={data}/> }
       {["audit","advances","report"].includes(view)&&<section className="space-y-2" dir="rtl">
         <h3 className="font-semibold">مراجعة ما بعد التدقيق الليلي · ERPNext</h3>
         <p className="text-xs">يُفحص اليوم بعد إقفاله فقط. المقدمات مرتبطة بالإقامة وقد تظهر لأكثر من ليلة. لا تجمعها ولا تُعد التحصيل.</p>
@@ -247,8 +253,7 @@ export default function SarawatDaily({ property, updated, view, carried, busines
         <p className="mt-2 text-xs text-zinc-600">تقدير وقت العرض بعد خصم الدفعات المسجلة، يشمل الرسوم غير المثبتة ولا يضاف إلى الإيراد أو المقبوضات.</p>
       </section>}
       {view==="report" && <>
-      <ActivitySummary data={data} />
-      <h3 className="font-semibold">الغرف والأجنحة · {data.occupied} وحدات مؤجرة</h3>
+      <details><summary className="cursor-pointer font-semibold">تفاصيل حسابات الغرف والأجنحة</summary>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
         {([["received","مقبوضات اليوم مع العربون"],["refund","المسترد اليوم"],["discount","خصم الاستقبال المسجل"],["allowance","خصومات وتسويات أخرى"],["due","المتبقي حاليًا"],["credit","أرصدة دائنة حاليًا"]] as const).map(([k,label])=>
           <div key={k} className="rounded-lg bg-zinc-50 p-3"><div className="text-xs text-zinc-600">{label}</div><strong dir="ltr">{num(data.totals[k])}</strong></div>)}
@@ -259,7 +264,7 @@ export default function SarawatDaily({ property, updated, view, carried, busines
         <tbody>{data.rows.map(r=><tr key={r.stay}><td>{r.unit} · {r.code}</td><td dir="ltr">{r.stay}</td>
           {[r.nightly,r.offered,r.rental,r.received,r.refund,r.due,r.credit].map((x,i)=><td dir="ltr" key={i}>{num(x)}</td>)}
           <td>{!r.folios ? "حساب غير متاح" : r.discrepancies ? "فرق في الرصيد" : !r.occupied ? "حركة أو مغادرة" : !r.rental ? "راجع رسم الليلة" : "إقامة"}</td></tr>)}</tbody>
-      </table></div> : <p>لا توجد إقامات أو حركات غرف ضمن نطاق اليوم.</p>}
+      </table></div> : <p>لا توجد إقامات أو حركات غرف ضمن نطاق اليوم.</p>}</details>
       </>}
       {["report","audit"].includes(view) && <details className="rounded-xl border p-3"><summary className="cursor-pointer font-semibold">تفاصيل مطابقة ERPNext</summary>
       <h3 className="font-semibold">مطابقة إيراد اليوم مع دفتر أستاذ ERPNext</h3>

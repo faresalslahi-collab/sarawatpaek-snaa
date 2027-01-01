@@ -42,7 +42,8 @@ def _categories(pricing, campaign, approved):
                 unclassified=0 if approved else extra)
 
 
-def _data(prop, day, report, trace):
+def _data(prop, day, report, trace, *, breakdown=False):
+    from kamra.sarawat_room_allocations import load_refs, split
     from kamra.sarawat_activity import _tender
     from kamra.sarawat_campaign_capacity import is_campaign_record
     args = dict(prop=prop, day=day, codes=tuple(sorted(ROOM_CODES | MAJLIS_CODES)))
@@ -111,6 +112,7 @@ def _data(prop, day, report, trace):
             hall.append(dict(booking=p.booking, paid=p.amount, mode=_tender(p), invoice=p.earned))
         elif p.activity in ("rooms","majlis"):
             payments[p.stay].append(p)
+    refs = load_refs(prop, COMPANY, day, payments) if breakdown else {}
     references = {}
     for prior in frappe.db.sql("""
         SELECT COALESCE(NULLIF(c.reservation,''),f.reservation) AS stay, c.posting_date,
@@ -145,6 +147,7 @@ def _data(prop, day, report, trace):
         result.append(dict(**pricing, **categories, receipts=[dict(id=p.receipt,mode=_tender(p),amount=p.amount) for p in payments[s.stay]],
             reference=references.get(s.stay,"") if pricing["priced"] and not pricing["official"] else "", unit=s.unit, stay=s.stay, creator=s.creator, clerk=s.clerk,
             sector="rooms" if s.code in ROOM_CODES else "majlis", occupied=bool(s.occupied),
+            allocation=split(day, payments[s.stay], refs) if breakdown and s.code in ROOM_CODES else None,
             bills=sorted({f.name for f in bills[s.stay]} | {c.parent for c in items}),
             due=sum(max(_money(f.balance),0) for f in bills[s.stay]) if bills[s.stay] else None,
             vouchers=[dict(id=c.allowance_serial, by=c.approved, reason=c.reason_code) for c in vouchers],
@@ -230,7 +233,7 @@ def report(property: str, day: str = "", span: int = 1, brief: int = 0):
             dict(property=property,business_date=iso,status=["in",CLOSED]))):
         return dict(day=iso, closed=False)
     data = _period_read(property,iso,iso,trace)
-    result = _data(property,selected,data,trace)
+    result = _data(property,selected,data,trace,breakdown=True)
     if int(brief):
         from kamra.sarawat_brief import details
         return dict(**result,day=iso,closed=True,**details(iso,data,result["rows"]))

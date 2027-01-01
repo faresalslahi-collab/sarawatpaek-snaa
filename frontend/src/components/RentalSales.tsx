@@ -6,7 +6,7 @@ import {Link} from "react-router-dom"
 import {frappeFetch} from "../lib/api"
 
 type Sector="rooms"|"majlis"|"hall"
-type Row={offer:number|null;campaign:boolean;exception:number;unclassified:number;receipts:{id:string;mode:string;amount:number}[];unit:string;reference:string;stay:string;sector:Sector;official:number|null;reception:number;extra:number;net:number|null;cash:number;transfer:number;other:number;paid:number;due:number|null;creator:string;clerk:string;warning:string;posted:boolean;priced:boolean;bills:string[];vouchers:{id:string;by:string}[]}
+type Row={allocation?:{prior:number;sameDay:number;advances:number;review:number}|null;offer:number|null;campaign:boolean;exception:number;unclassified:number;receipts:{id:string;mode:string;amount:number}[];unit:string;reference:string;stay:string;sector:Sector;official:number|null;reception:number;extra:number;net:number|null;cash:number;transfer:number;other:number;paid:number;due:number|null;creator:string;clerk:string;warning:string;posted:boolean;priced:boolean;bills:string[];vouchers:{id:string;by:string}[]}
 type Report={capacity:number;previous:Partial<Record<Sector,number>>|null;corrections:{journal:string;amount:number;original:string}[];day:string;closed:boolean;occupied:number;vacant:number|null;rows:Row[];adjustments:number;hallRevenue:number;hall:{booking:string;paid:number;mode:string;invoice:string}[];periods:{start:string;end:string;source:string;values:Record<Sector,{paid:number|null;earned:number|null}>}[]}
 type Outlet={title:string;net:number;count:number;employees:{employee:string;cash:number;transfers:number;room:number;credit:number;advance:number;other:number;refunds:number;net:number}[]}
 const names=["الغرف","المجالس","القاعة","البقالة","الشيش","كل الأنشطة"]
@@ -25,6 +25,47 @@ function Table({grid:g}:{grid:Grid}){
   </table></div>
 }
 const bill=(r:Row)=>r.bills.length?"/billing/"+r.bills[0]:""
+function shortGrid(rows:Row[],name:string):Grid{
+  const sold=rows.filter(r=>r.priced)
+  return {name,headers:["الوحدة","السعر الرسمي","الخصم","سعر التأجير"],sum:[2,3],link:sold.map(bill),
+    rows:sold.map(r=>[r.unit,r.official,discount(r),r.net]),
+    note:"سعر التأجير بعد الخصم. الشرطة تعني أن الرقم غير متاح."}
+}
+
+function roomMoney(rows:Row[],paid:number):Grid{
+  const rooms=rows.filter(r=>r.sector==="rooms")
+  const review=rooms.some(r=>!r.allocation||Number(r.allocation.review)>0)
+  const exact=Math.round(sum(rooms.map(r=>r.paid))*100)===Math.round(paid*100)
+  const sums=[1,2,3,4]
+  if(review)sums.push(5)
+  return {name:"توزيع تحصيل الغرف",headers:["الغرفة","إيجار اليوم","عن اليوم","عن أيام سابقة","مقدمات",...(review?["للمراجعة"]:[]),"المتبقي الآن"],
+    rows:rooms.map(r=>[r.unit||r.stay,r.priced?r.net:0,r.allocation?.sameDay??null,
+      r.allocation?.prior??null,r.allocation?.advances??null,...(review?[r.allocation?.review??r.paid]:[]),r.due]),
+    sum:[...sums,review?6:5],link:rooms.map(bill),
+    note:(!exact?"تحصيل الغرف لا يطابق مجموع الصفوف. راجع السندات. ":"")+
+      (review?"لم يثبت توزيع بعض السندات. ":"")+
+      "المقدمات حسب سند القبض. المتبقي هو رصيد الإقامة وقت فتح التقرير. الشرطة تعني أن القيمة غير متاحة."}
+}
+
+function MoneyTable({grid}:{grid:Grid}){
+  return <><h3>كيف توزّع تحصيل الغرف؟</h3><Table grid={grid}/>
+    <p className={grid.note?.startsWith("المقدمات")?"note":"flag"}>{grid.note}</p></>
+}
+
+function highlights(rows:Row[],paid:number,majlis=false):Grid{
+  const sold=rows.filter(r=>r.priced)
+  const units=new Set(sold.map(r=>r.unit||r.stay)).size
+  const net=sold.some(r=>r.net==null)?null:sum(sold.map(r=>r.net))
+  const label=majlis?"المجالس":"الغرف"
+  return {name:"ملخص "+label,headers:[label+" المؤجرة","إيجار اليوم","تحصيل "+label],
+    rows:[[units,net,paid]]}
+}
+
+function Cards({grid}:{grid:Grid}){
+  return <div className="cards summary-cards">{grid.headers.map((h,i)=>
+    <div key={h}>{h}<strong>{show(grid.rows[0][i])}</strong></div>)}</div>
+}
+
 function owner(rows:Row[],name:string):Grid{
   const sold=rows.filter(r=>r.priced)
   return {name,headers:["الوحدة","الرسمي","التأجير","الخصم المسجل","نسبته","منشئ الحجز"],link:sold.map(bill),sum:[1,2,3],percent:[4],
@@ -49,6 +90,7 @@ function outlet(o:Outlet):Grid{
 }
 
 export default function RentalSales({property,current,initial,mini=false}:{property:string;current:string;initial:string;mini?:boolean}){
+  const [more,toggle]=useState(false)
   const [mode,choose]=useState(0)
   const [day,select]=useState(initial),[idx,tab]=useState(0),[span,compare]=useState(1)
   const [data,set]=useState<Report>(),[error,fail]=useState(false),[revision,reload]=useState(0)
@@ -80,10 +122,11 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
   const paid=sum(rows.map(r=>r.paid))
   const closed=data.closed?"مدقّق ليليًا":"أولي"
   if(mini)return <Link className="block rounded-xl border bg-emerald-50 p-4" to={"/assistant?view=rentals&day="+data.day}>
-    <strong>{data.closed?"تقرير الصباح بعد التدقيق":"تقرير أولي"} · {data.day}</strong><p>عدد الغرف {count} · التأجير {show(sales)} · الخصومات المسجّلة {show(cuts)} ريال · عرض التفاصيل ←</p></Link>
+    <strong>{data.closed?"تقرير الصباح بعد التدقيق":"تقرير أولي"} · {data.day}</strong><p>عدد الغرف {count} · التأجير {show(sales)} · تحصيل الغرف {show(paid)} ريال · عرض التفاصيل ←</p></Link>
+  const distribution=roomMoney(data.rows,sum(data.rows.filter(r=>r.sector==="rooms").map(r=>r.paid)))
   const shopsGrids=(shops||[]).map(outlet)
   const all=data.rows
-  const main=owner(rows,idx===1?"المجالس":"المالك")
+  const main=more?owner(rows,idx===1?"المجالس":"المالك"):shortGrid(rows,names[idx])
   const extraRows=rows.filter(r=>!r.priced)
   const missing=priced.filter(r=>r.official==null)
   const alerts=rows.filter(r=>r.warning||r.unclassified)
@@ -114,7 +157,7 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
       const logoData=await fetch(logo).then(r=>{if(!r.ok)throw Error();return r.blob()}).then(blob=>new Promise<string>((resolve,reject)=>{
         const f=new FileReader();f.onload=()=>resolve(String(f.result));f.onerror=reject;f.readAsDataURL(blob)
       })).catch(()=>undefined)
-      const bytes=await buildRentalBook(property,data!.day,[owner(all.filter(r=>r.sector==="rooms"),"المالك"),owner(all.filter(r=>r.sector==="majlis"),"المجالس"),summary,accounts(all),audit(all),docs(all),employees(all),hall,...shopsGrids,corrections,...(idx<3?[{...comparison,name:"مقارنة "+names[idx]}]:[])],logoData)
+      const bytes=await buildRentalBook(property,data!.day,[highlights(all.filter(r=>r.sector==="rooms"),sum(all.filter(r=>r.sector==="rooms").map(r=>r.paid))),distribution,owner(all.filter(r=>r.sector==="rooms"),"المالك"),owner(all.filter(r=>r.sector==="majlis"),"المجالس"),summary,accounts(all),audit(all),docs(all),employees(all),hall,...shopsGrids,corrections,...(idx<3?[{...comparison,name:"مقارنة "+names[idx]}]:[])],logoData)
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}))
       const a=document.createElement("a");a.href=url;a.download="السروات-مبيعات-"+data!.day+".xlsx";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
     }catch{warn(true)}
@@ -128,12 +171,17 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
     </header>
     <div className="paper">
       {idx<2&&<>
-        <div className="cards">{[[idx?"عدد المجالس":"عدد الغرف",count],["التأجير",sales],["متوسط السعر",avg],["الخصم المسجّل",cuts]].map(([k,v])=><div key={k}>{k}<strong>{show(v)}</strong></div>)}</div>
+        <Cards grid={highlights(rows,paid,idx===1)}/>
+        {!data.closed&&<p className="flag">الإيجار مبدئي ويشمل الليالي المحجوزة قبل الترحيل.</p>}
+        {!more&&mode===0&&extraRows.length>0&&<p>يشمل التحصيل {amount(sum(extraRows.map(r=>r.paid)))} ريال دون إيجار جديد للوحدات {extraRows.map(r=>r.unit).join("، ")}.</p>}
+        {(more||mode!==0)&&<><p>متوسط سعر التأجير {show(avg)} · الخصومات {show(cuts)}</p>
         <p>تحصيل اليوم <b>{amount(paid)}</b> ريال {extraRows.length>0&&"· يشمل "+amount(sum(extraRows.map(r=>r.paid)))+" دون تأجير جديد للوحدات "+extraRows.map(r=>r.unit).join("، ")}</p>
         {idx===0&&<p>إشغال الليلة {data.occupied} من {data.capacity} {data.capacity>0&&"("+amount(Math.round(data.occupied*1000/data.capacity)/10)+"%)"} · {data.vacant==null?"بحسب مخزون الغرف الحالي والحجب المسجّل للتاريخ":"شاغرة دون حجب أو حجز مسند "+data.vacant}</p>}
-        <p className="note">متوسط أمس {previous==null?"غير متاح":amount(Math.round(previous))} {previous!=null&&avg!=null&&" · التغيّر "+amount(avg-Math.round(previous))+" ريال"} · {data.closed?"الأسعار بعد الخصم":"يشمل أسعار الليالي المحجوزة قبل الترحيل"}</p>
+        <p className="note">متوسط أمس {previous==null?"غير متاح":amount(Math.round(previous))} {previous!=null&&avg!=null&&" · التغيّر "+amount(avg-Math.round(previous))+" ريال"} · {data.closed?"الأسعار بعد الخصم":"يشمل أسعار الليالي المحجوزة قبل الترحيل"}</p></>}
       </>}
-      {idx===2&&<p>إيراد القاعة المثبت {amount(data.hallRevenue)} · المقبوضات أدناه حسب تاريخ السند.</p>}
+      {idx===2&&<p>إيراد القاعة {amount(data.hallRevenue)} · التحصيل {amount(sum(data.hall.map(h=>h.paid)))}</p>}
+      {(idx===3||idx===4)&&shops?.filter(o=>o.title===names[idx]).map(o=><p key={o.title}>عدد الفواتير {o.count} · صافي المبيعات <b>{amount(o.net)}</b></p>)}
+      {idx===0&&mode===0&&<><MoneyTable grid={distribution}/><h3>أسعار الغرف المؤجرة</h3></>}
       {target?<><Table grid={target}/>{target.note&&<p className="note">{target.note}</p>}</>:<p>{shops?"تعذرت قراءة المنفذ":"جارٍ قراءة المبيعات…"}</p>}
       {idx<2&&<>
         <p>خصم الحملة <b>{rows.some(r=>r.offer==null)?"غير مكتمل":amount(sum(rows.map(r=>r.offer)))}</b> · الاستقبال <b>{amount(sum(rows.map(r=>r.reception)))}</b> · الاستثنائي المعتمد <b>{amount(sum(rows.map(r=>r.exception)))}</b> {rows.some(r=>r.unclassified)?" · غير مصنّف "+amount(sum(rows.map(r=>r.unclassified))):""}</p>
@@ -144,7 +192,7 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
         {mode===2&&<><h3>المبيعات حسب منشئ الحجز</h3><Table grid={stats}/><p className="note">{stats.note}</p>
           <p className="note">الحملة حسب مرجع الحجز. الاستثنائي حسب القسيمة المعتمدة. حد الاستقبال وفق السياسة الحالية.</p></>}
       </>}
-      {idx<3&&<><div className="tools"><strong>المقارنة</strong>{[1,7,30].map((n,i)=><button key={n} aria-pressed={span===n} onClick={()=>compare(n)}>{["يوم","أسبوع","30 يومًا"][i]}</button>)}</div>
+      {idx<3&&(more||mode!==0)&&<><div className="tools"><strong>المقارنة</strong>{[1,7,30].map((n,i)=><button key={n} aria-pressed={span===n} onClick={()=>compare(n)}>{["يوم","أسبوع","30 يومًا"][i]}</button>)}</div>
         <h3>إيراد ERPNext وتحصيل كامرا</h3><Table grid={comparison}/></>}
     </div>
     <footer><span>توقيع المحاسب ................</span><span>توقيع المدير ................</span><span>طُبع في {new Date().toLocaleDateString("en-GB",{timeZone:"Asia/Aden"})}</span></footer>
@@ -161,6 +209,7 @@ export default function RentalSales({property,current,initial,mini=false}:{prope
     {shops?.length===0&&<p role="alert">تعذرت قراءة المنافذ. التصدير لا يشملها.</p>}
     <div className="rail">{names.map((n,i)=><button key={n} aria-pressed={idx===i} onClick={()=>{tab(i);choose(0)}}>{n}</button>)}</div>
     {idx<2&&<div className="tools">{["المالك","المحاسب","المدقق"].map((n,i)=><button key={n} aria-pressed={mode===i} onClick={()=>choose(i)}>{n}</button>)}</div>}
+    {idx<3&&mode===0&&<div className="tools"><button aria-expanded={more} onClick={()=>toggle(!more)}>{more?"العودة إلى الملخص":"عرض التفاصيل والمقارنة"}</button></div>}
     {content}
     {createPortal(<div dir="rtl" aria-hidden="true" className="rent rental-print">{content}</div>,document.body)}
   </section>
@@ -177,7 +226,10 @@ function briefGrids(d:Brief,shops:Outlet[]|null):Grid[]{
   const rentals=(key:string)=>total(sold.filter(r=>r.sector===key).map(r=>r.net))
   const occupancy=d.capacity?(100*d.occupied/d.capacity).toFixed(1)+"%":"—"
   return [
-    {name:"ملخص المدير",headers:["تأجير الغرف","التحصيل","إيراد الأنشطة","إشغال الغرف"],rows:[
+    highlights(d.rows.filter(r=>r.sector==="rooms"),d.receipts.rooms.total),
+    roomMoney(d.rows,d.receipts.rooms.total),
+    shortGrid(d.rows.filter(r=>r.sector==="rooms"),"أسعار الغرف"),
+    {name:"التحصيل والإشغال",headers:["تأجير الغرف","التحصيل","إيراد الأنشطة","إشغال الغرف"],rows:[
       [rentals("rooms"),paid.total,d.revenue,occupancy+" · "+d.occupied+" من "+d.capacity]],
       note:"ريال يمني · التحصيل يشمل المقدمات وقد يخص أيامًا أخرى. لا تجمعه مع الإيراد."},
     {name:"الأنشطة الأربعة",headers:["النشاط","التحصيل","الإيراد","نقد","جيب","الكريمي","ون كاش","أخرى"],sum:[1,2,3,4,5,6,7],
@@ -199,6 +251,7 @@ function briefGrids(d:Brief,shops:Outlet[]|null):Grid[]{
 }
 
 export function OwnerBrief({property,initial,current}:{property:string;initial:string;current:string}){
+  const [full,setFull]=useState(false)
   const [day,select]=useState(initial),[revision,reload]=useState(0)
   const [result,set]=useState<{d:Brief;grids:Grid[]}>(),[error,fail]=useState(""),[warning,warn]=useState(false)
   useEffect(()=>{
@@ -237,13 +290,24 @@ export function OwnerBrief({property,initial,current}:{property:string;initial:s
   const content=<div className="owner-brief">
     <header><img src={logo} width="54" alt="السروات بارك"/><div><h2>تقرير المدير اليومي · {d.day}</h2>
     {property} · بعد الإقفال · ريال يمني {d.prepared&&" · جُهّز "+d.prepared.replace("T"," ").slice(0,16)}</div></header>
-    {grids.map(g=><section key={g.name}><h3>{g.name}</h3><Table grid={g}/>{g.note&&<p className="note">{g.note}</p>}</section>)}
+    <div className="paper">
+      <Cards grid={grids[0]}/>
+      <MoneyTable grid={grids[1]}/>
+      <p>إيراد الغرف <b>{amount(d.earned.rooms)}</b> ريال. {d.adjustments>0&&<>يشمل تصحيح فواتير سابقة بمبلغ {amount(d.adjustments)} ريال دون صرف نقدي.</>}</p>
+      <h3>الغرف والمجالس والقاعة والتذاكر معًا</h3>
+      <p>التحصيل <b>{amount(d.receipts.total.total)}</b> · الإيراد <b>{amount(d.revenue)}</b> ريال</p>
+      <p className="note">يشمل الإجمالي الغرف. لا تجمع التحصيل مع الإيراد.</p>
+      {!full&&d.alerts.map((a,i)=><p key={i} className="flag">{a}</p>)}
+      {!full&&grids.some(g=>g.rows.some(r=>r[0]==="تعذرت القراءة"))&&<p className="flag">تعذرت قراءة منافذ البيع.</p>}
+    </div>
+    {full&&grids.slice(2).map(g=><section key={g.name}><h3>{g.name}</h3><Table grid={g}/>{g.note&&<p className="note">{g.note}</p>}</section>)}
   </div>
   return <div className="rent">{controls}<div className="tools">
     <button className="primary" onClick={()=>window.print()}>طباعة A4 / PDF</button>
     <button onClick={excel}>تنزيل Excel</button>{warning&&"تعذر إنشاء الملف"}
-    <Link to={"/assistant?view=rentals&day="+d.day}>تفاصيل السندات</Link></div>
-    {content}<p className="whitespace-pre-line p-4">واتساب · {d.whatsapp}</p>
+    <button aria-expanded={full} onClick={()=>setFull(!full)}>{full?"العودة للملخص":"عرض التقرير الكامل"}</button>
+    <Link to={"/assistant?view=rentals&day="+d.day}>الأسعار والسندات</Link></div>
+    {content}<details className="p-4"><summary>حالة إرسال واتساب</summary><p className="whitespace-pre-line">{d.whatsapp}</p></details>
     {createPortal(<div dir="rtl" aria-hidden="true" className="rent rental-print">{content}</div>,document.body)}
   </div>
 }
