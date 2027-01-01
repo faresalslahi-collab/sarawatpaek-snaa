@@ -252,6 +252,16 @@ function briefGrids(d:Brief,shops:Outlet[]|null):Grid[]{
 
 export function OwnerBrief({property,initial,current}:{property:string;initial:string;current:string}){
   const [full,setFull]=useState(false)
+  const [sendStatus,showSend]=useState("")
+  async function sendDec30(){
+    if(sendStatus||!window.confirm("إرسال تقرير 30 ديسمبر 2026 مرة واحدة من 777222884 إلى رقم المالك المنتهي بـ1664؟"))return
+    showSend("جارٍ الإرسال…")
+    try{
+      const {message}=await frappeFetch<{message:string}>("/api/method/kamra.sarawat_rentals.send_dec30",
+        {method:"POST",cache:"no-store",body:JSON.stringify({property})})
+      showSend(message)
+    }catch{showSend("تعذر التأكد. راجع سجل الإرسال قبل إعادة المحاولة.")}
+  }
   const [day,select]=useState(initial),[revision,reload]=useState(0)
   const [result,set]=useState<{d:Brief;grids:Grid[]}>(),[error,fail]=useState(""),[warning,warn]=useState(false)
   useEffect(()=>{
@@ -307,6 +317,8 @@ export function OwnerBrief({property,initial,current}:{property:string;initial:s
     <button onClick={excel}>تنزيل Excel</button>{warning&&"تعذر إنشاء الملف"}
     <button aria-expanded={full} onClick={()=>setFull(!full)}>{full?"العودة للملخص":"عرض التقرير الكامل"}</button>
     <Link to={"/assistant?view=rentals&day="+d.day}>الأسعار والسندات</Link></div>
+    {d.day==="2026-12-30"&&<div className="tools print:hidden">{sendStatus?<span role="status">{sendStatus}</span>:
+      <button onClick={sendDec30}>إرسال تقرير 30 ديسمبر للمالك عبر واتساب مرة واحدة</button>}</div>}
     {content}<details className="p-4"><summary>حالة إرسال واتساب</summary><p className="whitespace-pre-line">{d.whatsapp}</p></details>
     {createPortal(<div dir="rtl" aria-hidden="true" className="rent rental-print">{content}</div>,document.body)}
   </div>

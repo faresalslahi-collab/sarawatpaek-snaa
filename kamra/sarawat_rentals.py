@@ -259,3 +259,27 @@ def report(property: str, day: str = "", span: int = 1, brief: int = 0):
         periods.append(_comparison(property,first,end))
     return dict(**result,day=iso,current=current,periods=periods,closed=bool(frappe.db.exists(
         "Night Audit Run",dict(property=property,business_date=iso,status=["in",CLOSED]))))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session","view_tills")
+def send_dec30(property: str):
+    """Single closed-day owner request. No configurable destination or date."""
+    _guard(property)
+    if is_agent_identity() or frappe.flags.get("kamra_agent_call") or not _valid():
+        frappe.throw("للمالك فقط", frappe.PermissionError)
+    from kamra.sarawat_digest import _block, _deliver, _key, _now, _recipient
+    day = date(2026, 12, 30)
+    if day >= _now().date() or str(frappe.db.get_value("Property", property, "business_date")) <= str(day):
+        return "يوم العمل لم ينتهِ"
+    if frappe.db.exists("Integration Request", _key(day)):
+        return "يوجد طلب سابق لهذا اليوم. لم يتكرر الإرسال."
+    blocked = _block()
+    if blocked or not (_recipient() or "").endswith("1664"):
+        return blocked or "راجع رقم المالك"
+    result = _deliver(day)
+    if result is True:
+        return "قبلت ميتا طلب إرسال تقرير 30 ديسمبر. التسليم غير مؤكد."
+    if result is False:
+        return "تعذر تأكيد الإرسال. راجع سجل الطلب قبل أي محاولة أخرى."
+    return "لم يُرسل التقرير. راجع إقفال اليوم وسجل الإرسال."

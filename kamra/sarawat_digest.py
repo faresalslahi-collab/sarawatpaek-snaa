@@ -107,6 +107,10 @@ def tick():
         return
     if str(frappe.db.get_value("Property", PROPERTY, "business_date")) != str(now.date()) or _block():
         return
+    return _deliver(day)
+
+
+def _deliver(day):
     audit = frappe.db.get_value("Night Audit Run", dict(property=PROPERTY, business_date=day,
         status=["in", CLOSED]), ["name", "report_pack"], as_dict=True)
     if not audit:
