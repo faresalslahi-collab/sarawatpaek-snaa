@@ -17,6 +17,12 @@ export default function ReceptionDiscount({ discount, draft, onChange, daily = f
   if (!(discount.tariff > 0)) {
     return <p role="alert" className="text-sm text-rose-700">{daily ? t("An official daily rate is required for this majlis.") : t("An official nightly rate is required for this room type.")}</p>
   }
+  if (discount.requestOnly) return (
+    <div dir="rtl" className="rounded-xl border p-3 text-sm">
+      <strong>{daily ? "السعر اليومي" : "سعر الليلة"} {money(discount.tariff)}</strong>
+      <p>لأي خصم إضافي، افتح فاتورة الإقامة وأرسل «طلب خصم الإقامة» مع السبب لاعتماد المالك.</p>
+    </div>
+  )
   return (
     <div className="w-full space-y-2 rounded-xl border border-brand-200 bg-brand-50/40 p-3 text-sm">
       <div className="flex justify-between gap-3">

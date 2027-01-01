@@ -85,10 +85,20 @@ def _max_discount(tariff, code):
 	return tariff * MAX_PERCENT / 100
 
 
+def _request_only(prop):
+	return getattr(frappe.local, "site", None) == OFFICIAL and prop == PROPERTY
+
+
+def _check_reception_amount(prop, amount, previous=0):
+	if _request_only(prop) and flt(amount) and flt(amount) != flt(previous):
+		frappe.throw(_("الخصم يحتاج اعتماد المالك. أرسل طلب خصم الإقامة من الفاتورة مع توضيح السبب."))
+
+
 def policy_options(property, rooms):
 	if not is_scoped_receptionist(property):
 		return None
 	return {
+		"request_only": _request_only(property),
 		"min_percent": float(MIN_PERCENT), "max_percent": float(MAX_PERCENT),
 		"daily_majlis": [r.name for r in rooms if r.room_type_code in MAJLIS_CODES],
 		"tariffs": {r.name: float(r.base_price or 0) for r in rooms if r.room_type_code in RECEPTION_CODES},
@@ -146,6 +156,7 @@ def booking_terms(property, room_type, first, last, amount=None, *, night_prices
 		if amount not in (None, "", 0, "0") or flt(ota_total) or any((rate_plan, voucher, company, group_booking)):
 			_no_custom_price()
 		return {}
+	_check_reception_amount(property, amount)
 	code = room_code(property, room_type) if is_scoped_receptionist(property) else None
 	if code not in RECEPTION_CODES:
 		if amount not in (None, "", 0, "0"):
@@ -207,6 +218,8 @@ def prepare_reservation(doc):
 		         ("reception_tariff", "reception_discount_amount")):
 			_no_custom_price()
 		return
+	_check_reception_amount(doc.property, doc.get("reception_discount_amount"),
+	                        old.get("reception_discount_amount") if old else 0)
 	code = room_code(doc.property, doc.room_type)
 	eligible = code in RECEPTION_CODES
 	covered = eligible_stay(code, doc.check_in_date, doc.check_out_date)
