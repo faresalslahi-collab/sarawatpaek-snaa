@@ -204,6 +204,8 @@ def tick():
     now = _now()
     from kamra.sarawat_digest import schedule
     _safe(schedule, now)
+    from kamra.sarawat_pdf import schedule as schedule_pdf
+    _safe(schedule_pdf, now)
     today = now.date()
     hr = _safe(_staff, today.replace(day=1), today)
     devices = _safe(_devices)

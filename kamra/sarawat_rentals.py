@@ -283,3 +283,13 @@ def send_dec30(property: str):
     if result is False:
         return "تعذر تأكيد الإرسال. راجع سجل الطلب قبل أي محاولة أخرى."
     return "لم يُرسل التقرير. راجع إقفال اليوم وسجل الإرسال."
+
+
+@frappe.whitelist(methods=["POST"])
+@require_perm("Cashier Session","view_tills")
+def send_dec30_pdf(property: str):
+    _guard(property)
+    if is_agent_identity() or frappe.flags.get("kamra_agent_call") or not _valid():
+        frappe.throw("للمالك فقط", frappe.PermissionError)
+    from kamra.sarawat_pdf import deliver
+    return deliver(date(2026, 12, 30))
