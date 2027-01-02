@@ -2217,6 +2217,18 @@ def run_night_audit(property: str, business_date: str | None = None,
 	if mode == "manual":
 		# acknowledged in the End of Day wizard (each with its own reason)
 		drafted = {a["key"]: a for a in na.draft_acknowledgements(draft_name)}
+		reviewed = frappe.flags.get("sarawat_reviewed_tills")
+		if reviewed:
+			if ([c["key"] for c in blockers] != ["open_tills"]
+					or reviewed != (property, business_date, sorted(r["session"] for r in blockers[0]["items"]))
+					or blockers[0].get("truncated") or blockers[0]["count"] != len(reviewed[2])
+					or set(drafted) - {"open_tills"}):
+				frappe.throw("تغيرت موانع الإقفال. اطلب معاينة جديدة.")
+			prior = drafted.get("open_tills")
+			current_ack = na.acknowledgement_rows(blockers, ["open_tills"], note)[0]
+			if prior:
+				current_ack["previous"] = prior
+			drafted["open_tills"] = current_ack
 		keys = na.parse_keys(acknowledge)
 		missing = [c for c in blockers
 		           if c["key"] not in keys and c["key"] not in drafted]

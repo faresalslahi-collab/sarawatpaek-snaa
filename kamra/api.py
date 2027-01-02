@@ -4528,6 +4528,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		return record_run(property, "Manual", lambda: _run(
 			property, business_date, acknowledge=acknowledge, note=note, mode="manual"))
 	finally:
+		frappe.flags.pop("sarawat_reviewed_tills", None)
 		frappe.flags.pop("sarawat_approval", None)
 
 

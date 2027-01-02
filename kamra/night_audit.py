@@ -1820,6 +1820,15 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	checks = run_checks(property, bd)
 	state = _loads(run.eod_state, {})
 	acks = _loads(run.acknowledgements, [])
+	from kamra.sarawat_close import PROPERTY, protected
+	if property == PROPERTY and protected():
+		for check in checks:
+			if check["key"] == "open_tills" and check["count"]:
+				# The old acknowledgement remains on the document, not a live clearance.
+				acks = [a for a in acks if a["key"] != "open_tills"]
+				check.update(title="وردية مفتوحة · لاستمرارها استخدم المدير المالي ← معاينة إقفال اليوم",
+				             action="طابق الوردية واعتمد من معاينة الإقفال بحساب فارس.",
+				             resolve="/assistant", severity="block")
 	return {**base, "business_date": bd, "audit": draft, "ran": False,
 	        "status": "Draft", "current_step": cint(run.eod_step) or 1,
 	        "notes": run.auditor_notes, "acknowledgements": acks,

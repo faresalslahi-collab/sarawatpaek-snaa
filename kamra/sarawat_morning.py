@@ -1,5 +1,6 @@
 """Official hotel only. Retry held audits for yesterday only, under the property lock."""
 from contextvars import ContextVar
+from kamra.sarawat_audit_draft import inspect_draft
 from datetime import timedelta
 from decimal import Decimal
 
@@ -91,7 +92,7 @@ def _reasons(day, carry):
 
     if int(get_setting(PROPERTY, "night_audit_auto") or 0):
         return ["يوجد جدول تدقيق آخر مفعّل"]
-    if frappe.db.exists("Night Audit Run", dict(property=PROPERTY, business_date=day)):
+    if not inspect_draft(day, lock=True)[0]:
         return ["توجد مسودة أو عملية تدقيق سابقة"]
     checks = run_checks(PROPERTY, day, audit_clock(PROPERTY))
     blocked = [c["title"] for c in open_blockers(checks) if c.get("key") != "open_tills"]
@@ -168,6 +169,6 @@ def tick():
         slot_age = timedelta(minutes=now.minute % 15, seconds=now.second, microseconds=now.microsecond)
         if elapsed <= slot_age or elapsed > now - now.replace(hour=11, minute=0, second=0, microsecond=0):
             return
-        if frappe.db.exists("Night Audit Run", dict(property=PROPERTY, business_date=day)):
+        if not inspect_draft(day, lock=True)[0]:
             return
     return record_run(PROPERTY, "Scheduled", lambda: _attempt(day))

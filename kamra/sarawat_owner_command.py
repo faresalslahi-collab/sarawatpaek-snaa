@@ -27,7 +27,7 @@ def _gate(prop, day, method):
 def _review(day, lock=False):
     from kamra.cashier import _recompute_session_totals
     from kamra.folio import audit_clock
-    from kamra.night_audit import run_checks, open_blockers, draft_acknowledgements
+    from kamra.night_audit import run_checks, open_blockers
     from kamra.sarawat_daily import daily
     report = daily(PROPERTY)
     _check(report["day"] == day)
@@ -79,13 +79,25 @@ def _review(day, lock=False):
     reasons.extend(blocked)
     if report["auto"]:
         reasons.append("التدقيق التلقائي مفعّل")
-    draft = frappe.db.get_value("Night Audit Run", dict(property=PROPERTY,business_date=day,status="Draft"), "name")
-    if draft_acknowledgements(draft):
-        reasons.append("توجد استثناءات سابقة في مسودة التدقيق. راجعها أولًا")
+    from kamra.sarawat_audit_draft import inspect_draft
+    from kamra.sarawat_manager import _receipt_alerts
+    from kamra.sarawat_shift_guard import outstanding
+    from kamra.sarawat_daily import COMPANY
+    from kamra.sarawat_morning import _snapshot
+    valid, draft = inspect_draft(day, lock, frappe.session.user, len(carry))
+    if not valid:
+        reasons.append("يوجد تدقيق سابق أو مسودة تحتاج مراجعة. لم يُرحّل شيء من هذه المعاينة.")
+    reasons.extend(_receipt_alerts(day))
+    if outstanding(COMPANY):
+        reasons.append("حوالات بانتظار الترحيل")
+    if lock and _snapshot(day, checks) is None:
+        reasons.append("تعذرت مطابقة الورديات عند الاعتماد")
     summary = dict(day=day, tomorrow=str(date.fromisoformat(day)+timedelta(days=1)),
                    carry=carry, reasons=reasons, occupied=report["occupied"],
                    alerts=[c["title"] for c in checks if c["count"] and c["key"]!="open_tills"])
-    return summary, [(c["key"], c["count"], c["severity"]) for c in checks], report["totals"], balances
+    if valid and draft and draft[2] and carry:
+        summary["alerts"].append("سيُحفظ الاستثناء السابق ويُسجّل اعتماد جديد للوردية المعروضة.")
+    return summary, [(c["key"], c["count"], c["severity"]) for c in checks], report["totals"], balances, draft
 
 
 def _phrase(day, carry):
@@ -123,6 +135,7 @@ def confirm(prop, day, typed, token):
     frappe.cache.delete_value(key)
     frappe.flags.sarawat_approval = (frappe.session.user, prop, day)
     if carry:
+        frappe.flags.sarawat_reviewed_tills = (prop, day, [t["session"] for t in carry])
         detail = "، ".join(f"{t['cashier']} ({t['session']}) نقد {t['cash']} متوقع {t['expected']}" for t in carry)
         return ["open_tills"], f"اعتمد فارس استمرار الورديات دون جرد أو استلام عهدة · {detail} ريال"
     return [], "اعتماد فارس من المدير المالي"
