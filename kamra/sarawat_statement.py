@@ -127,6 +127,11 @@ def build(day=None):
                 tenders[payment["mode"]] += paid
                 boxes[payment["account"]][0] += 1
                 boxes[payment["account"]][1] += paid
+    # Separate room-cart income: reception receipts are already counted
+    # through Cashier Transaction above. Never add any tender here.
+    from kamra.sarawat_posnext_room_revenue import collect as collect_room, merge_room_revenue
+    room_cart = collect_room(args,retail["claimed"])
+    merge_room_revenue(sales,room_posts,room_cart)
     vouchers = frappe.get_all("Petty Cash Voucher", filters={"property": PROPERTY, "voucher_date": day,
         "status": "Posted"}, fields=["name","session","category","payee","reason","amount"], order_by="creation")
     discounts = frappe.db.sql("""
@@ -145,7 +150,7 @@ def build(day=None):
         if attendance_count:
             names = frappe.get_all("Attendance", filters={**filters, "status":"Absent"},
                 pluck="employee_name", order_by="employee_name")
-    return dict(day=str(day), occupancy=occupancy(day), sales=sales, posts=room_posts, posnext=retail,
+    return dict(day=str(day), occupancy=occupancy(day), sales=sales, posts=room_posts, posnext=retail, posnext_room=room_cart,
         tenders=tenders, boxes=dict(boxes), gross=gross, advance=kinds.get("Advance",0),
         settlement=kinds.get("Payment",0), deposit=kinds.get("Security Deposit",0),
         reconciliation=reconcile_cash(args, txns, conf), discounts=sum(discounts), expenses=expenses, refunds=outflows["Refund"],

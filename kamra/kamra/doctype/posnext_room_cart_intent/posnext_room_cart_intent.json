@@ -1,0 +1,210 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:ticket",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "module": "Kamra",
+ "name": "POSNext Room Cart Intent",
+ "permissions": [],
+ "links": [],
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "ticket",
+  "site",
+  "property",
+  "company",
+  "operator",
+  "profile",
+  "shift",
+  "reservation",
+  "room",
+  "folio",
+  "fingerprint",
+  "items_json",
+  "amount",
+  "business_date",
+  "status",
+  "invoice",
+  "receipt_json",
+  "acknowledged_at",
+  "abandoned_by",
+  "abandoned_reason",
+  "acknowledged_by",
+  "acknowledgment_reason",
+  "abandoned_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "ticket",
+   "label": "Ticket",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "site",
+   "label": "Site",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "property",
+   "label": "Property",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Property",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "operator",
+   "label": "Operator",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "profile",
+   "label": "POS profile",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "shift",
+   "label": "Original opening shift",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "reservation",
+   "label": "Reservation",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Reservation",
+   "reqd": 1
+  },
+  {
+   "fieldname": "room",
+   "label": "Room",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Room",
+   "reqd": 1
+  },
+  {
+   "fieldname": "folio",
+   "label": "Folio",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Folio",
+   "reqd": 1
+  },
+  {
+   "fieldname": "fingerprint",
+   "label": "Quote fingerprint",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "items_json",
+   "label": "Canonical items",
+   "fieldtype": "Code",
+   "read_only": 1,
+   "options": "JSON",
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "label": "Amount",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "business_date",
+   "label": "Business date",
+   "fieldtype": "Date",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "options": "Pending\nPosted\nAcknowledged\nAbandoned",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "invoice",
+   "label": "Invoice",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Sales Invoice"
+  },
+  {
+   "fieldname": "receipt_json",
+   "label": "Verified receipt",
+   "fieldtype": "Code",
+   "read_only": 1,
+   "options": "JSON"
+  },
+  {
+   "fieldname": "acknowledged_at",
+   "label": "Acknowledged at",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "abandoned_by",
+   "label": "Abandoned by",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "abandoned_reason",
+   "label": "Abandon reason",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "acknowledged_by",
+   "label": "Acknowledged by",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "acknowledgment_reason",
+   "label": "Acknowledgment reason",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "abandoned_at",
+   "label": "Abandoned at",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  }
+ ]
+}

@@ -67,6 +67,29 @@ def quote_cart(items, resolve, outlet_account, cost_center, warehouse, context):
         raise ValueError("Incomplete quote scope")
     if context["site"] != "sarawatpark-final.frappe.cloud" or not TICKET.fullmatch(context["ticket"]):
         raise ValueError("Only isolated Final room tickets are supported")
+    return _price_cart(items, resolve, outlet_account, cost_center, warehouse, context)
+
+
+def quote_release_cart(items, resolve, scope, context):
+    """New namespace requires a trusted, already-authorized release scope.
+
+    This is internal server code, not a client-selectable override. Keep the
+    existing Final-only quote entry point unchanged for prior witnesses.
+    """
+    from kamra.sarawat_posnext_room_release_policy import FINAL, OFFICIAL, ProfileScope, TICKET as RELEASE_TICKET
+    required = {"site", "property", "company", "user", "profile", "shift", "reservation", "folio", "business_date", "ticket"}
+    if (not isinstance(scope, ProfileScope) or set(context) != required
+            or any(not isinstance(v,str) or not v for v in context.values())
+            or any(context[k] != getattr(scope,k) for k in ("site","property","company","user","profile"))
+            or not RELEASE_TICKET.fullmatch(context["ticket"])
+            or not ((scope.site==FINAL and scope.mode=="synthetic" and context["reservation"] in scope.test_reservations)
+                    or (scope.site==OFFICIAL and scope.mode=="live" and not scope.test_reservations))
+            or OUTLETS.get(scope.income_code, (None,))[0] != scope.center_code):
+        raise ValueError("Unauthorized release quote scope")
+    return _price_cart(items,resolve,scope.income_code,scope.center_code,scope.warehouse,context)
+
+
+def _price_cart(items, resolve, outlet_account, cost_center, warehouse, context):
     clean = clean_request(items)
     priced = []
     total = Decimal(0)

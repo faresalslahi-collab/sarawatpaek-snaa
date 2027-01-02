@@ -9,6 +9,7 @@ from kamra.authz import assert_property_access
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 from kamra.sarawat_retail import FINAL_SITE
 from kamra.sarawat_posnext_retail import collect, MAPPING
+from kamra.sarawat_posnext_room_revenue import collect as collect_room
 
 no_cache=1
 
@@ -41,6 +42,16 @@ def get_context(context):
             a=abs(p["amount"])
             g[key]+=a
             accounts[p["account"]][key]+=a
+    room_report=collect_room({"company":company,"property":PROPERTY,"day":first,"last":last},report["claimed"])
+    room_groups={label:{"revenue":Decimal(0),"returned":Decimal(0),"count":0,"cancelled":0} for label,_ in MAPPING.values()}
+    for row in room_report["rows"]:
+        group=room_groups[row["sector"]]
+        group["revenue"]+=row["revenue"];group["returned"]+=row.get("returned",0)
+        group["count"]+=row["count"];group["cancelled"]+=int(row["cancelled"])
+    context.room_report=room_report
+    context.room_groups=room_groups
+    context.combined_revenue=report["verified_revenue"]+room_report["verified_revenue"]
+    context.room_verified=report["state"]=="verified" and room_report["state"]=="verified"
     context.no_cache=1
     context.show_sidebar=False
     context.report=report

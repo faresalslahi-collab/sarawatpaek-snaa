@@ -19,10 +19,19 @@ form{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}butto
 {% if report.state == "verified" or report.state == "review" %}
 {% if report.state == "review" %}<p class="note">التقرير غير مكتمل: {{report.issues|length}} فاتورة تحتاج مراجعة خارج الإجمالي المطابق.</p>
 {% else %}<p class="ok">جميع فواتير POSNext المحددة للفترة طابقت القيود المتاحة، بما في ذلك عدم وجود حركة إن كان الإجمالي صفرًا.</p>{% endif %}
-<div class="scroll"><table><thead><tr><th>النشاط</th><th>صافي عدد الفواتير</th><th>صافي الإيراد</th><th>المقبوض</th><th>المردود</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>النشاط</th><th>صافي عدد الفواتير</th><th>صافي الإيراد المباشر</th><th>مقبوض المنفذ</th><th>مردود المنفذ</th></tr></thead><tbody>
 {% for label,g in groups.items() %}<tr><th>{{label|e}}</th>{% for key in ("sales","revenue","paid","refund") %}<td><bdi>{{fmt(g[key])}}</bdi></td>{% endfor %}</tr>{% endfor %}
 </tbody><tfoot><tr><th>الإجمالي المطابق</th>{% for key in ("sales","revenue","paid","refund") %}<td><bdi>{{fmt(totals[key])}}</bdi></td>{% endfor %}</tr></tfoot></table></div>
 <p>الإيراد المثبت غير المقبوض لا يُعامل كتحصيل. المردود منفصل. لا تجمع هذا التقرير مرة ثانية مع تقرير كمارا اليومي إن كانت الأرقام مشمولة فيه.</p>
+<h2>إيرادات السلال المحمّلة على الغرف</h2>
+<p>هذه إيرادات مثبتة في الذمة، لا تُضاف إلى مقبوضات المنفذ. تحصيلها أو ردها يظهر في كشف الاستقبال منفصلًا.</p>
+{% if room_report.state in ("verified","review") %}
+<div class="scroll"><table><thead><tr><th>النشاط</th><th>صافي عدد الفواتير</th><th>صافي المحمّل</th><th>مرتجعات مثبتة</th><th>إلغاء غير محصّل</th></tr></thead><tbody>
+{% for label,g in room_groups.items() %}<tr><th>{{label|e}}</th>{% for key in ("count","revenue","returned","cancelled") %}<td><bdi>{{fmt(g[key])}}</bdi></td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+<p class="{{ 'ok' if room_verified else 'note' }}"><strong>{{ 'الإيراد الإجمالي المطابق' if room_verified else 'مجموع الإيرادات المطابقة فقط (الكشف غير مكتمل)' }}:</strong> <bdi>{{fmt(combined_revenue)}}</bdi> ريال (المباشر + المحمّل على الغرف).</p>
+{% if room_report.issues %}<p class="note">تحميلات تحتاج مراجعة: {{room_report.issues|length}}</p><ul>{% for issue in room_report.issues %}<li>{{issue.cart|e}} · {{issue.reason|e}}</li>{% endfor %}</ul>{% endif %}
+{% else %}<p class="note">تعذر التحقق من تحميلات الغرف؛ لا يعتبر هذا القسم صفريًا معتمدًا.</p>{% endif %}
 <h2>مطابقة المقبوضات مع حسابات الصناديق والمحافظ</h2>
 <div class="scroll"><table><thead><tr><th>الحساب</th><th>المقبوض</th><th>المردود</th></tr></thead><tbody>
 {% for account,g in accounts.items() %}<tr><td>{{account|e}}</td><td><bdi>{{fmt(g.paid)}}</bdi></td><td><bdi>{{fmt(g.refund)}}</bdi></td></tr>{% else %}<tr><td colspan="3">لا توجد مقبوضات مطابقة في الفترة.</td></tr>{% endfor %}

@@ -117,6 +117,12 @@ def pos_post_room_charge(property: str, ticket_id: str, amount: float,
 	ticket_id = (ticket_id or "").strip()
 	if not ticket_id or len(ticket_id) > 140:
 		frappe.throw(_("ticket_id is required (the POS check number, up to 140 characters)."))
+	# Reserved release ticket namespace: generic external POS callers must
+	# not race or bypass the canonical cart/intent and native stock proof.
+	from kamra.sarawat_posnext_room_release_policy import FINAL, OFFICIAL, PROPERTY
+	if (frappe.local.site in (FINAL, OFFICIAL) and property == PROPERTY
+	        and ticket_id.upper().startswith("POSNEXT-ROOM-")):
+		frappe.throw(_("Use the verified POSNext room cart."), frappe.PermissionError)
 	if charge_type not in CHARGE_TYPES:
 		frappe.throw(_("charge_type must be one of: {0}.").format(", ".join(CHARGE_TYPES)))
 	description = (description or "").strip()

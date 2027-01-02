@@ -1,0 +1,275 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:request_id",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "request_id",
+  "site",
+  "property",
+  "company",
+  "ticket",
+  "folio",
+  "original_charge",
+  "original_invoice",
+  "original_hash",
+  "amount",
+  "reason",
+  "request_digest",
+  "requested_by",
+  "approved_by",
+  "approved_at",
+  "status",
+  "posted_at",
+  "reversal_row",
+  "operation",
+  "receipt",
+  "receipt_txn",
+  "folio_payment",
+  "cash_account",
+  "refund_amount",
+  "source_amount",
+  "credit_invoice",
+  "refund_entry",
+  "refund_txn",
+  "refund_till",
+  "folio_refund",
+  "cash_confirmed_by",
+  "cash_confirmed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_id",
+   "label": "Request ID",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "site",
+   "label": "Site",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "property",
+   "label": "Property",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Property",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "ticket",
+   "label": "Original ticket",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "folio",
+   "label": "Folio",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Folio",
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_charge",
+   "label": "Original charge row",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_invoice",
+   "label": "Original Sales Invoice",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Sales Invoice",
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_hash",
+   "label": "Original cart hash",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "label": "Amount",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "reason",
+   "label": "Correction reason",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "request_digest",
+   "label": "Review digest",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "label": "Requested by",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "label": "Approved by",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "approved_at",
+   "label": "Approved at",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "options": "Pending\nApproved\nPosted",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "posted_at",
+   "label": "Posted at",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reversal_row",
+   "label": "Native reversal row",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "operation",
+   "label": "Correction operation",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "options": "unpaid\npaid",
+   "reqd": 1
+  },
+  {
+   "fieldname": "receipt",
+   "label": "Original receipt",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Payment Entry"
+  },
+  {
+   "fieldname": "receipt_txn",
+   "label": "Original cashier transaction",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "folio_payment",
+   "label": "Original folio payment",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_account",
+   "label": "Original cash account",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Account"
+  },
+  {
+   "fieldname": "refund_amount",
+   "label": "Refund amount",
+   "fieldtype": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_amount",
+   "label": "Original receipt amount",
+   "fieldtype": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credit_invoice",
+   "label": "Credit invoice",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Sales Invoice"
+  },
+  {
+   "fieldname": "refund_entry",
+   "label": "Refund entry",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Payment Entry"
+  },
+  {
+   "fieldname": "refund_txn",
+   "label": "Refund cashier transaction",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_till",
+   "label": "Refund cashier session",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Cashier Session"
+  },
+  {
+   "fieldname": "folio_refund",
+   "label": "Refund folio row",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_confirmed_by",
+   "label": "Cash handover confirmed by",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "cash_confirmed_at",
+   "label": "Cash handover confirmed at",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "module": "Kamra",
+ "name": "POSNext Room Cart Correction",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

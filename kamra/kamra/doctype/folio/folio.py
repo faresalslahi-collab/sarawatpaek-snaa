@@ -25,6 +25,12 @@ class Folio(Document):
 		self.stamp_payment_currency()
 		from kamra.ledger import stamp_gl_codes
 		stamp_gl_codes(self)
+		from kamra.sarawat_posnext_room_release_mutations import guard_folio
+		guard_folio(self)
+
+	def on_trash(self):
+		from kamra.sarawat_posnext_room_release_mutations import guard_delete
+		guard_delete(self)
 
 	def on_update(self):
 		from kamra.ledger import sync_rounding_ledger

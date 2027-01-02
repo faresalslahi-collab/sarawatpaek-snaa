@@ -42,7 +42,8 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}.ledger+.ledger{mar
 {% for issue in statement.posnext.issues %}<p><bdi>{{ issue.invoice|e }}</bdi> · {{ issue.reason|e }}</p>{% endfor %}{% endif %}{% endif %}
 </div>
 {% endif %}
-<p class="room-posting"><strong>من المبيعات المرحّلة إلى الغرف</strong><span>المغسلة {{ statement.fmt(statement.posts.get("المغسلة",0)) }} ريال، البقالة {{ statement.fmt(statement.posts.get("البقالة",0)) }} ريال.</span></p></section>
+{% if statement.posnext_room is defined %}{% if statement.posnext_room.state == "review" or statement.posnext_room.state == "unavailable" %}<p>تنبيه: تحميلات POSNext للغرف غير مكتملة المطابقة، لا تعتبر المستثنى إيرادًا صفريًا.</p>{% endif %}{% if statement.posnext_room.issues %}{% for issue in statement.posnext_room.issues %}<p><bdi>{{issue.cart|e}}</bdi> · {{issue.reason|e}}</p>{% endfor %}{% endif %}{% endif %}
+<p class="room-posting"><strong>من المبيعات المرحّلة إلى الغرف</strong><span>الشيش {{ statement.fmt(statement.posts.get("الشيش",0)) }} ريال، المغسلة {{ statement.fmt(statement.posts.get("المغسلة",0)) }} ريال، البقالة {{ statement.fmt(statement.posts.get("البقالة",0)) }} ريال.</span></p></section>
 <section class="band" aria-labelledby="collections-heading"><div class="section-heading"><h2 id="collections-heading">التحصيل والخصومات</h2></div>
 <div class="payment-band"><div class="receipts"><h3>إجمالي التحصيل</h3><p><bdi>{{ statement.fmt(statement.gross) }}</bdi> <span>ريال</span></p></div><dl class="payment-methods" aria-label="التحصيل حسب طريقة الدفع">{% for mode,n in statement.tenders.items() %}{{ entry(mode,n) }}{% endfor %}</dl></div>
 <div class="finance-columns"><div><h3>العربون والسداد والخصومات</h3><dl class="flow-strip">{{ entry("العربون المقبوض",statement.advance) }}{{ entry("سداد الإقامة",statement.settlement) }}{{ entry("التأمين المقبوض",statement.deposit) }}{{ entry("الخصومات الممنوحة",statement.discounts) }}</dl></div>

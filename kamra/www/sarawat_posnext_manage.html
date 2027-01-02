@@ -1,0 +1,42 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token|e }}"><title>مراجعة تحميل الغرف | السروات بارك</title>
+<style>body{background:#f7f5ef;color:#23201b;font:16px/1.6 Arial,sans-serif}main{max-width:760px;background:#fff;margin:24px auto;padding:24px;border:1px solid #ded5c5}h1{border-bottom:3px solid #ab843e}fieldset{margin:12px 0;padding:12px;border:1px solid #d6d0c4}button,input,textarea{font:inherit;padding:8px;border-radius:4px;border:1px solid #a6a096}input,textarea{box-sizing:border-box;width:100%}button{background:#29241d;color:white;cursor:pointer;margin:4px}button:disabled{opacity:.45;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f1e8;padding:12px}label{display:block;margin:8px 0}.note{background:#fff4d6;padding:12px}input[type=checkbox]{width:auto}a{color:#775b25}</style></head><body><main>
+<h1>مراجعة تحميل نقاط البيع على الغرف</h1>
+<p>فندق ومنتجع السروات بارك · {% if is_test %}Final الاختباري فقط{% else %}النظام الرسمي{% endif %}</p>
+<p class="note">المرجع المعلّق لا يعني أن البيع لم يسجل. تحقق أولًا. لا تكرر البيع أو القبض. المرتجع الكامل النقدي يحتاج موافقة مستقلة وتسليم النقد الفعلي. الجزئي والتحويل الإلكتروني غير متاحين في هذه الصفحة.</p>
+<label>مرجع السلة <input id="ticket" dir="ltr" autocomplete="off" placeholder="POSNEXT-ROOM-…" maxlength="85"></label>
+<button id="listPending">عرض المراجع المعلقة</button><ul id="pendingList"></ul><button id="inspectRecovery">تحقق من المرجع المعلق</button><button id="inspectCorrection">تحقق من طلب الإلغاء أو المرتجع</button>
+<pre id="output" role="status" aria-live="polite">أدخل المرجع ثم اختر نوع المراجعة.</pre>
+<fieldset id="recovery" hidden><legend>تسوية المرجع فقط (لا تنشئ قيدًا)</legend><label>سبب القرار<textarea id="reason" maxlength="140"></textarea></label>
+<button id="abandon" hidden>إلغاء مرجع لم يرحّل</button><button id="ack" hidden>اعتماد المرجع المرحّل بعد المطابقة</button></fieldset>
+<fieldset id="correction" hidden><legend>طلب إلغاء أو مرتجع كامل</legend>
+<button id="approve" hidden>اعتماد الطلب بعد المراجعة</button>
+<div id="executeBox" hidden><label>رمز صندوق المدير<input id="pin" type="password" autocomplete="off"></label>
+<label id="cashBox" hidden><input id="cashConfirmed" type="checkbox"> أؤكد تسليم مبلغ المرتجع النقدي فعليًا (محاكاة فقط في Final)</label>
+<button id="execute">تنفيذ الطلب المعتمد</button></div></fieldset>
+<a href="/sarawat_retail_posnext">كشف إيرادات نقاط البيع</a>
+</main><script>
+const $=id=>document.getElementById(id), api="kamra.sarawat_posnext_room_release_api";
+let current=null,busy=false;
+const labels={ticket:"المرجع",status:"الحالة",operator:"الموظف",profile:"المنفذ",shift:"الوردية",amount:"المبلغ (ريال)",business_date:"تاريخ التشغيل",invoice:"الفاتورة",corrected:"تم تصحيح الفاتورة",operation:"نوع الطلب",reason:"السبب",requested_by:"طالب الإجراء",approved_by:"المعتمد",credit:"فاتورة المرتجع",refund_entry:"سند الرد",reversal:"مرجع العكس"};
+const states={Pending:"معلق",Posted:"مرحّل",Acknowledged:"مطابق",Abandoned:"ألغي دون ترحيل",Approved:"معتمد",paid:"مرتجع نقدي كامل",unpaid:"إلغاء كامل غير محصّل"};
+function show(r){$("output").textContent=Object.entries(labels).filter(([k])=>r[k]!=null).map(([k,l])=>l+": "+(states[r[k]]??(r[k]===true?"نعم":r[k]===false?"لا":r[k]))).join("\n");}
+function reset(){current=null;$("recovery").hidden=true;$("correction").hidden=true;$("pin").value="";$("cashConfirmed").checked=false;}
+async function call(method,args){
+ const response=await fetch("/api/method/"+api+"."+method,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Frappe-CSRF-Token":document.querySelector('meta[name=csrf-token]').content},body:JSON.stringify(args)});
+ const r=await response.json();if(!response.ok||r.exc||!r.message)throw Error("لم يكتمل التحقق أو التنفيذ. لا تكرر البيع أو الرد؛ تحقق من المرجع نفسه.");
+ return r.message;
+}
+async function run(fn){if(busy)return;busy=true;for(const b of document.querySelectorAll("button"))b.disabled=true;try{await fn();}catch(e){reset();$("output").textContent=e.message;}finally{$("pin").value="";busy=false;for(const b of document.querySelectorAll("button"))b.disabled=false;}}
+function ticket(){const t=$("ticket").value.trim();if(!/^POSNEXT-ROOM-[A-Z0-9-]{8,72}$/.test(t))throw Error("أدخل مرجع السلة الصحيح.");return t;}
+$("ticket").addEventListener("input",()=>{reset();$("output").textContent="تحقق من المرجع الجديد.";});
+$("listPending").onclick=()=>run(async()=>{reset();const r=await call("unresolved_for_manager",{});const list=$("pendingList");list.replaceChildren();
+ for(const row of r.rows||[]){const li=document.createElement("li"),b=document.createElement("button");b.textContent=row.ticket;b.onclick=()=>{$("ticket").value=row.ticket;reset();$("inspectRecovery").click();};li.append(b,document.createTextNode(" · "+row.operator+" · "+(states[row.status]||row.status)+" · "+row.amount+" ريال"));list.append(li);}
+ $("output").textContent=(r.rows||[]).length?"اختر مرجعًا للتحقق منه.":"لا توجد مراجع معلقة.";if(r.more)$("output").textContent+=" يوجد المزيد؛ راجع المراجع الظاهرة أولًا.";});
+$("inspectRecovery").onclick=()=>run(async()=>{reset();const t=ticket(),r=await call("inspect_recovery",{ticket:t});if(r.ticket!==t||ticket()!==t)throw Error("المرجع غير مطابق.");current=r;show(r);$("recovery").hidden=!(r.can_abandon||r.can_acknowledge);$("abandon").hidden=!r.can_abandon;$("ack").hidden=!r.can_acknowledge;});
+$("inspectCorrection").onclick=()=>run(async()=>{reset();const t=ticket(),r=await call("inspect_correction",{ticket:t});if(r.ticket!==t||ticket()!==t)throw Error("المرجع غير مطابق.");current=r;show(r);$("correction").hidden=!(r.can_approve||r.can_execute);$("approve").hidden=!r.can_approve;$("executeBox").hidden=!r.can_execute;$("cashBox").hidden=r.operation!=="paid";});
+async function recovery(action){if(!current||current.ticket!==ticket())throw Error("تحقق من المرجع أولًا.");const reason=$("reason").value.trim();if(reason.length<3)throw Error("اكتب سبب القرار.");if(!confirm(action==="abandon"?"إلغاء مرجع لم يرحّل؟":"اعتماد مرجع مطابق دون إنشاء قيد؟"))return;const r=await call("recover_cart",{ticket:current.ticket,reason,action});reset();show(r);}
+$("abandon").onclick=()=>run(()=>recovery("abandon"));$("ack").onclick=()=>run(()=>recovery("acknowledge"));
+$("approve").onclick=()=>run(async()=>{if(!current?.can_approve||current.ticket!==ticket())throw Error("تحقق من الطلب.");if(!confirm("تؤكد اعتماد الطلب المحدد؟"))return;const r=await call("approve_correction",{request_id:current.request_id,digest:current.digest,operation:current.operation});reset();show(r);$("output").textContent+="\nأعد التحقق لتنفيذ الطلب المعتمد."});
+$("execute").onclick=()=>run(async()=>{if(!current?.can_execute||current.ticket!==ticket()||!$("pin").value)throw Error("تحقق من الطلب وأدخل الرمز.");const paid=current.operation==="paid";if(paid&&!$("cashConfirmed").checked)throw Error("يلزم تأكيد التسليم النقدي الفعلي.");if(!confirm("تؤكد تنفيذ الطلب المعتمد مرة واحدة؟"))return;const r=await call("execute_correction",{request_id:current.request_id,digest:current.digest,operation:current.operation,pin:$("pin").value,cash_handed_back:paid?1:0});reset();show(r);});
+</script></body></html>

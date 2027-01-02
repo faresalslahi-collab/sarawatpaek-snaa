@@ -174,12 +174,16 @@ class ReportContext(unittest.TestCase):
         calls=[]
         def collect(args):
             calls.append(args)
-            return {"state":"verified","issues":[],"rows":[{"sector":"البقالة","count":1,"revenue":Decimal(100),"payment":[{"account":"Till","amount":Decimal(100)}]},{"sector":"البقالة","count":-1,"revenue":Decimal(-20),"payment":[{"account":"Till","amount":Decimal(-20)}]}]}
+            return {"state":"verified","issues":[],"claimed":{"DIRECT"},"verified_revenue":Decimal(80),"rows":[{"sector":"البقالة","count":1,"revenue":Decimal(100),"payment":[{"account":"Till","amount":Decimal(100)}]},{"sector":"البقالة","count":-1,"revenue":Decimal(-20),"payment":[{"account":"Till","amount":Decimal(-20)}]}]}
+        def collect_room(args,claimed):
+            self.assertEqual(args,calls[0]);self.assertEqual(claimed,{"DIRECT"})
+            return {"state":"verified","issues":[],"verified_revenue":Decimal(150),
+                    "rows":[{"sector":"البقالة","count":1,"revenue":Decimal(150),"cancelled":False}]}
         def throw(*args): raise PermissionError(args)
         f=Row(local=Row(site="Final"),session=Row(user="Administrator"),PermissionError=PermissionError,throw=throw,
               only_for=lambda role:self.assertEqual(role,"System Manager"),conf={"kamra_finance_company":"sarawatpark","kamra_finance_property":"P"},form_dict={"from_date":"2027-01-02","to_date":"2027-01-02"})
         env={"frappe":f,"FINAL_SITE":"Final","OFFICIAL":"Official","PROPERTY":"P","assert_property_access":lambda prop:self.assertEqual(prop,"P"),
-             "getdate":lambda x:x if isinstance(x,date) else date.fromisoformat(x), "today":lambda:"2027-01-02","collect":collect,"MAPPING":{"4116-01":("البقالة","SP-05")}}
+             "getdate":lambda x:x if isinstance(x,date) else date.fromisoformat(x), "today":lambda:"2027-01-02","collect":collect,"collect_room":collect_room,"MAPPING":{"4116-01":("البقالة","SP-05")}}
         exec(compile(tree,"report","exec"),env)
         c=Row()
         env["get_context"](c)
@@ -187,6 +191,9 @@ class ReportContext(unittest.TestCase):
         self.assertEqual(c.totals["revenue"],80)
         self.assertEqual(c.totals["paid"],100)
         self.assertEqual(c.totals["refund"],20)
+        self.assertEqual(c.combined_revenue,230)
+        self.assertEqual(c.room_groups["البقالة"]["revenue"],150)
+        self.assertTrue(c.room_verified)
         self.assertEqual(c.fmt(2000),"2,000")
         f.form_dict={"from_date":"2027-01-01","to_date":"2027-01-03"}
         with self.assertRaises(PermissionError): env["get_context"](Row())
