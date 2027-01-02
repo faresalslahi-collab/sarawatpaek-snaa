@@ -132,6 +132,18 @@ def _apply_allowances(params, values, trace=None):
 	return unknown
 
 
+def _split_closings(rows):
+	"""Keep unverified vouchers in reconciliation. Only separate completed ERPNext closings."""
+	operations, closings = [], []
+	for row in rows:
+		if row.voucher_type != "Period Closing Voucher" or not row.closing:
+			operations.append(row)
+			continue
+		closings.append(dict(day=str(row.posting_date), voucher=row.voucher_no,
+			account=row.account, net=float(_money(row.net))))
+	return operations, closings
+
+
 def _books(params, events=None, trace=None):
 	from kamra_erpnext_integration.owner_control_scope import company_is_verified_property
 	from kamra_erpnext_integration.official_counters import ADMISSION
@@ -210,11 +222,16 @@ def _books(params, events=None, trace=None):
 		  AND o.paid=1 AND o.status='Delivered'
 	""", dict(params,outlet=ADMISSION))[0][0])
 	gl = frappe.db.sql("""
-		SELECT g.account, g.voucher_type, g.voucher_no, SUM(g.credit-g.debit) AS net
+		SELECT g.account, g.voucher_type, g.voucher_no, g.posting_date, pc.name AS closing, SUM(g.credit-g.debit) AS net
 		FROM `tabGL Entry` g JOIN `tabAccount` a ON a.name=g.account AND a.company=g.company
+		LEFT JOIN `tabPeriod Closing Voucher` pc ON g.voucher_type='Period Closing Voucher'
+		  AND pc.name=g.voucher_no AND pc.company=g.company AND pc.docstatus=1
+		  AND pc.period_end_date=g.posting_date AND pc.gle_processing_status='Completed'
 		WHERE g.company=%(company)s AND g.posting_date BETWEEN %(day)s AND %(last)s AND g.is_cancelled=0 AND a.root_type='Income'
-		GROUP BY g.account,g.voucher_type,g.voucher_no
+		GROUP BY g.account,g.voucher_type,g.voucher_no,g.posting_date,pc.name
+		ORDER BY g.posting_date,g.voucher_no,g.account
 	""", params, as_dict=True) if verified else []
+	gl, closings = _split_closings(gl)
 	valid = set(frappe.get_all("Account", filters={"company":COMPANY,"root_type":"Income","is_group":0,
 		"disabled":0,"account_currency":"YER"}, pluck="name")) if verified else set()
 	result = {}
@@ -231,7 +248,7 @@ def _books(params, events=None, trace=None):
 		result[group] = _compare(values[group], sum(_money(g.net) for g in entries), available, missing[group])
 		result[group]["unlinked"] = missing[group] if available else None
 	return dict(prior_room_corrections=float(prior), before_prior=float(sum(values.values()) + prior),
-		groups=result, unknown=unknown, verified=verified,
+		groups=result, closings=closings, unknown=unknown, verified=verified,
 		other=float(sum(_money(g.net) for g in gl if not any(g.account in names for names in accounts.values()))) if verified else None,
 		pending=sum(m.status in ("Needs Review","Draft Created","Failed") for m in markers))
 

@@ -5,7 +5,7 @@ from frappe.utils import getdate, now_datetime
 from kamra.sarawat_daily import COMPANY, CLOSED, _books, _money
 from kamra.sarawat_finance_scope import OFFICIAL, PROPERTY
 
-CACHE = "sarawat_closed_day_review_v4"
+CACHE = "sarawat_closed_day_review_v5"
 
 
 def _night_checks(p):
@@ -272,7 +272,7 @@ def _check(day):
 				pending.append(item)
 			else:
 				notes.append(item+" · "+flag)
-	return dict(day=str(day), issues=notes, pending=pending, advances=float(total), settled=float(cleared),
+	return dict(day=str(day), issues=notes, closings=books["closings"], pending=pending, advances=float(total), settled=float(cleared),
 		revenue=float(sum(_money(g["amount"]) for g in books["groups"].values())),
 		checked=now_datetime().strftime("%Y-%m-%d %H:%M"))
 
@@ -323,6 +323,6 @@ def review(dates, selected=None):
 		if not row:
 			row = _safe(day)
 			frappe.cache.set_value(CACHE+day,row,expires_in_sec=300)
-		if day==days[0] or row["issues"] or row["pending"]:
+		if day==days[0] or row["issues"] or row["pending"] or row.get("closings"):
 			reports.append(row)
 	return reports

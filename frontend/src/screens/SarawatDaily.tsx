@@ -7,6 +7,17 @@ import { call } from "../lib/api"
 import { departments, statuses, tenders, type Period, type Span, type Report, type Sector, type Tender } from "../lib/periodData"
 const num = (n: number | null) => n == null ? "—" : Number(n).toLocaleString("en-US", {maximumFractionDigits: 2})
 const grid = "w-full whitespace-nowrap text-right text-sm [&_th]:px-3 [&_th]:py-3 [&_th]:bg-zinc-50 [&_td]:p-3 [&_tr]:border-b"
+function ClosingEntries({rows}: {rows:Report["books"]["closings"]}) {
+  if (!rows?.length) return null
+  const net = rows.reduce((total,row)=>total+row.net,0)
+  return <section className="rounded-lg bg-zinc-50 p-3 text-sm">
+    <strong>إقفال السنة المالية · خارج الإيراد التشغيلي</strong>
+    <p>صافي إقفال حسابات الإيراد {num(Math.abs(net))} ريال {net<0?"مدين":net>0?"دائن":""}</p>
+    {rows.map(row=><p key={JSON.stringify([row.day,row.voucher,row.account])}>
+      <bdi>{row.day}</bdi> · <bdi>{row.voucher}</bdi> · {row.account} · {num(Math.abs(row.net))} ريال {row.net<0?"مدين":row.net>0?"دائن":""}
+    </p>)}
+  </section>
+}
 function correctionNote(books:Report["books"]) {
   return books.prior_room_corrections && books.before_prior!=null
     ? "الإيراد قبل التصحيح "+num(books.before_prior)+" · تصحيحات فواتير سابقة مخصومة "+num(books.prior_room_corrections)+" ريال · دون صرف نقدي"
@@ -96,6 +107,7 @@ function PeriodPanel({property, dates, back}: {property:string; dates:string[]; 
           })}</tbody>
         </table></div>
       </div>)}
+      <ClosingEntries rows={result.books.closings} />
       <p className="text-sm">حركات تحتاج مراجعة {result.books.pending} · رسوم غير مصنفة {result.books.unknown} · إيرادات أخرى في الأستاذ {num(result.books.other)}</p></details>
     </>}
   </div>
@@ -217,6 +229,7 @@ export default function SarawatDaily({ property, updated, view, carried, busines
           <strong>{r.day} · {r.issues.length?"تحتاج مراجعة":r.pending.length?"مقدمات لحجوزات قائمة":"مطابق"}</strong>
           {r.checked && <><p>إيراد كَمرا {num(r.revenue ?? null)} · الدفعات المقدمة {num(r.advances ?? null)} · ثبتت تسويتها {num(r.settled ?? null)} ريال</p>
             <p className="text-xs">وقت الفحص {r.checked}</p></>}
+          <ClosingEntries rows={r.closings} />
           {r.issues.length > 0 && <div role="alert" className="rounded-lg bg-red-50 p-3 text-red-950">
             <strong>تحتاج مراجعة ({r.issues.length})</strong>
             {r.issues.map((s,i)=><p key={i}>{s}</p>)}
@@ -276,6 +289,7 @@ export default function SarawatDaily({ property, updated, view, carried, busines
         return <tr key={k}><td>{departments[k]}</td><td dir="ltr">{num(g.amount)}</td><td dir="ltr">{num(g.ledger)}</td><td dir="ltr">{num(g.delta)}</td>
         <td className={g.state==="equal"?"text-emerald-700":g.state==="empty"?"":"text-amber-800"}>{statuses[g.state]}{g.unlinked ? " · مستندات تحتاج مراجعة "+g.unlinked : ""}</td></tr>
       })}</tbody></table></div>
+      <ClosingEntries rows={data.books.closings} />
       <p className="text-sm">حركات تكامل تحتاج مراجعة {data.books.pending} · رسوم إقامة غير مصنفة {data.books.unknown} · صافي حسابات إيراد أخرى في الأستاذ {num(data.books.other)}</p>
       <p className="text-xs leading-6 text-zinc-600">تُطابق الرسوم حسب تاريخ الترحيل قبل الضريبة. تُحتسب القاعة بتاريخ فاتورة الإيجار المرتبطة، والتذاكر من التذاكر الصادرة. لا تُضاف المقبوضات إلى الإيراد. الشرطة تعني أن البيانات غير متاحة.</p></details>}
     </>}
