@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إيرادات نقاط البيع | السروات بارك</title>
+<style>
+body{margin:0;background:#f7f5ef;font:16px/1.6 Tahoma,Arial,sans-serif;color:#242424}
+main{max-width:900px;margin:20px auto;background:white;border:1px solid #d6d0c4;padding:28px}h1{font-size:1.6rem;margin:0;color:#221f19}h2{font-size:1.1rem}a{color:#775b25}header{border-bottom:3px solid #ad843d;padding-bottom:14px}
+form{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}button,input{font:inherit;border:1px solid #b7b0a3;padding:6px 10px;border-radius:3px}button{background:#292620;color:#fff;cursor:pointer}table{border-collapse:collapse;width:100%;table-layout:auto}th,td{border-bottom:1px solid #ddd;padding:8px;text-align:right}thead,tfoot{background:#f1ede3}bdi{font-variant-numeric:tabular-nums}.scroll{overflow:auto}.note{background:#fcf4dd;border-right:4px solid #ad843d;padding:10px}.ok{border-right:4px solid #427e57;padding:10px;background:#f0f7f0}
+@media(max-width:700px){main{padding:14px;margin:8px}th,td{font-size:.85rem;padding:6px}}
+@media print{body{background:#fff;font-size:10pt}main{border:0;margin:0;padding:0;max-width:none}.controls{display:none}thead,tfoot{background:white}table{break-inside:avoid}}
+</style></head><body><main>
+<header><h1>إيرادات نقاط البيع POSNext</h1><p>فندق ومنتجع السروات بارك · دفتر أستاذ ERPNext · ريال يمني</p>{% if is_test %}<strong>بيئة Final الاختبارية فقط</strong>{% endif %}</header>
+<div class="controls"><form method="get">
+<label>من تاريخ <input type="date" name="from_date" required max="{{current}}" value="{{first}}"></label>
+<label>إلى تاريخ <input type="date" name="to_date" required max="{{current}}" value="{{last}}"></label>
+<button type="submit">عرض الفترة</button><button type="button" onclick="window.print()">طباعة</button>
+</form><a href="/sarawat_daily">الكشف اليومي للتشغيل والتحصيل</a></div>
+<p>تاريخ إثبات ERPNext من <bdi>{{first}}</bdi> إلى <bdi>{{last}}</bdi> شاملًا. ليس بالضرورة يوم تدقيق كمارا.</p>
+{% if report.state == "verified" or report.state == "review" %}
+{% if report.state == "review" %}<p class="note">التقرير غير مكتمل: {{report.issues|length}} فاتورة تحتاج مراجعة خارج الإجمالي المطابق.</p>
+{% else %}<p class="ok">جميع فواتير POSNext المحددة للفترة طابقت القيود المتاحة، بما في ذلك عدم وجود حركة إن كان الإجمالي صفرًا.</p>{% endif %}
+<div class="scroll"><table><thead><tr><th>النشاط</th><th>صافي عدد الفواتير</th><th>صافي الإيراد</th><th>المقبوض</th><th>المردود</th></tr></thead><tbody>
+{% for label,g in groups.items() %}<tr><th>{{label|e}}</th>{% for key in ("sales","revenue","paid","refund") %}<td><bdi>{{fmt(g[key])}}</bdi></td>{% endfor %}</tr>{% endfor %}
+</tbody><tfoot><tr><th>الإجمالي المطابق</th>{% for key in ("sales","revenue","paid","refund") %}<td><bdi>{{fmt(totals[key])}}</bdi></td>{% endfor %}</tr></tfoot></table></div>
+<p>الإيراد المثبت غير المقبوض لا يُعامل كتحصيل. المردود منفصل. لا تجمع هذا التقرير مرة ثانية مع تقرير كمارا اليومي إن كانت الأرقام مشمولة فيه.</p>
+<h2>مطابقة المقبوضات مع حسابات الصناديق والمحافظ</h2>
+<div class="scroll"><table><thead><tr><th>الحساب</th><th>المقبوض</th><th>المردود</th></tr></thead><tbody>
+{% for account,g in accounts.items() %}<tr><td>{{account|e}}</td><td><bdi>{{fmt(g.paid)}}</bdi></td><td><bdi>{{fmt(g.refund)}}</bdi></td></tr>{% else %}<tr><td colspan="3">لا توجد مقبوضات مطابقة في الفترة.</td></tr>{% endfor %}
+</tbody></table></div>
+<h2>الفواتير المطابقة</h2>
+<div class="scroll"><table><thead><tr><th>رقم الفاتورة</th><th>النشاط</th><th>صافي الإيراد المثبت</th></tr></thead><tbody>
+{% for row in report.rows %}<tr><td><bdi>{{row.invoice|e}}</bdi></td><td>{{row.sector|e}}</td><td><bdi>{{fmt(row.revenue)}}</bdi></td></tr>{% else %}<tr><td colspan="3">لا توجد فواتير مطابقة في الفترة.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if report.issues %}<h2>استثناءات المطابقة</h2><ul>{% for issue in report.issues %}<li><bdi>{{issue.invoice|e}}</bdi> · {{issue.reason|e}}</li>{% endfor %}</ul>{% endif %}
+{% else %}<p class="note">لم تتوفر بيانات ربط POSNext والتحقق من الشركة والفندق. لم تُحتسب أي إيرادات أو مقبوضات. ليس هذا كشفًا صفريًا معتمدًا.</p>{% endif %}
+</main></body></html>

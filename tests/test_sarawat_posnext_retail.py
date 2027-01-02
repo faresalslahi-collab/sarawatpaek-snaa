@@ -5,6 +5,7 @@ from types import SimpleNamespace as Row
 import unittest
 import re
 import sqlite3
+from datetime import date
 
 MODULE = Path("kamra/sarawat_posnext_retail.py")
 def load():
@@ -165,5 +166,32 @@ class QueryFixture(unittest.TestCase):
     def test_property_uncertain(self):
         self.src.get_all=lambda *a,**kw:["P","other"]
         self.assertEqual(self.query()["state"],"unavailable")
+
+class ReportContext(unittest.TestCase):
+    def test_dated_report_and_separate_totals(self):
+        tree=ast.parse(Path("kamra/www/sarawat_retail_posnext.py").read_text())
+        tree.body=[n for n in tree.body if not isinstance(n,(ast.Import,ast.ImportFrom)) or (isinstance(n,ast.ImportFrom) and n.module in ("collections","decimal"))]
+        calls=[]
+        def collect(args):
+            calls.append(args)
+            return {"state":"verified","issues":[],"rows":[{"sector":"البقالة","count":1,"revenue":Decimal(100),"payment":[{"account":"Till","amount":Decimal(100)}]},{"sector":"البقالة","count":-1,"revenue":Decimal(-20),"payment":[{"account":"Till","amount":Decimal(-20)}]}]}
+        def throw(*args): raise PermissionError(args)
+        f=Row(local=Row(site="Final"),session=Row(user="Administrator"),PermissionError=PermissionError,throw=throw,
+              only_for=lambda role:self.assertEqual(role,"System Manager"),conf={"kamra_finance_company":"sarawatpark","kamra_finance_property":"P"},form_dict={"from_date":"2027-01-02","to_date":"2027-01-02"})
+        env={"frappe":f,"FINAL_SITE":"Final","OFFICIAL":"Official","PROPERTY":"P","assert_property_access":lambda prop:self.assertEqual(prop,"P"),
+             "getdate":lambda x:x if isinstance(x,date) else date.fromisoformat(x), "today":lambda:"2027-01-02","collect":collect,"MAPPING":{"4116-01":("البقالة","SP-05")}}
+        exec(compile(tree,"report","exec"),env)
+        c=Row()
+        env["get_context"](c)
+        self.assertEqual(calls,[{"company":"sarawatpark","property":"P","day":date(2027,1,2),"last":date(2027,1,2)}])
+        self.assertEqual(c.totals["revenue"],80)
+        self.assertEqual(c.totals["paid"],100)
+        self.assertEqual(c.totals["refund"],20)
+        self.assertEqual(c.fmt(2000),"2,000")
+        f.form_dict={"from_date":"2027-01-01","to_date":"2027-01-03"}
+        with self.assertRaises(PermissionError): env["get_context"](Row())
+        f.local.site="Other"
+        with self.assertRaises(PermissionError): env["get_context"](Row())
+        self.assertEqual(len(calls),1)
 
 if __name__ == "__main__": unittest.main()

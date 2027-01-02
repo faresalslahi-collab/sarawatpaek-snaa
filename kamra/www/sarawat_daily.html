@@ -25,7 +25,7 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}.ledger+.ledger{mar
 .tools form{display:flex;align-items:center;gap:.6em}.tools a{color:var(--green)} @media print{.tools{display:none!important}}
 </style>
 </head><body>
-<div class="tools"><a href="/kamra/reports/flash">تقارير كمارا</a><form method="get"><label for="day">يوم العمل</label><input id="day" type="date" name="day" value="{{ statement.day }}"><button type="submit">عرض</button></form><button type="button" onclick="window.print()">طباعة الكشف</button></div>
+<div class="tools"><a href="/kamra/reports/flash">تقارير كمارا</a><a href="/sarawat_retail_posnext?from_date={{ statement.day }}&amp;to_date={{ statement.day }}">تفصيل POSNext بتاريخ الإثبات</a><form method="get"><label for="day">يوم العمل</label><input id="day" type="date" name="day" value="{{ statement.day }}"><button type="submit">عرض</button></form><button type="button" onclick="window.print()">طباعة الكشف</button></div>
 {% macro entry(label,n) %}<div class="entry"><dt>{{ label|e }}</dt><dd><bdi>{{ statement.fmt(n) }}</bdi></dd></div>{% endmacro %}<main class="sheet">
 <header class="masthead"><div class="logo-slot"><img class="hotel-logo" src="/assets/kamra/images/sarawat-statement-logo.png" alt="فندق ومنتجع السروات بارك"></div>
 <div class="titles"><p class="property">فندق ومنتجع السروات بارك</p><h1>الكشف اليومي للتشغيل والتحصيل</h1><p class="form-status">كشف الإدارة اليومي</p></div>
