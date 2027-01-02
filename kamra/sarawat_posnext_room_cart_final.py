@@ -23,6 +23,23 @@ PROFILES = {
 # The only stock items available to the new grocery trial are explicitly synthetic.
 GROCERY_ITEMS = {"POSNEXT-ROOM-TEST-STOCK-20270102", "POSNEXT-TEST-SERVICE-20270102"}
 FLAG = "sarawat_posnext_room_cart"
+# Separate ordinary-cash witness; the prior Jaib folio remains intentionally
+# protected by the native integration's fixture-wide guard. No general stay
+# search or real guest is admitted. Only these two service profiles may use
+# the new exact synthetic tuple; existing grocery proof stays on old fixture.
+CASH_RESERVATION = "RES-2027-00001"
+CASH_GUEST = "G-02040"
+CASH_GUEST_NAME = "UAT-POSNEXT-CASH-20270102 اختبار تحصيل الاستقبال فقط"
+CASH_FOLIO = "FOLIO-2027-02043"
+CASH_PROFILES = frozenset({"POSNEXT-TEST-SHISHA-20270102", "POSNEXT-TEST-LAUNDRY-TENDERS-20270102"})
+
+
+def _fixture(profile, reservation):
+    if reservation == RESERVATION and profile in PROFILES:
+        return GUEST, GUEST_NAME, FOLIO
+    if reservation == CASH_RESERVATION and profile in CASH_PROFILES:
+        return CASH_GUEST, CASH_GUEST_NAME, CASH_FOLIO
+    deny("الإقامة ليست من بيانات تجربة Final المعتمدة لهذا المنفذ.")
 
 
 def _money(n):
@@ -36,8 +53,9 @@ def _same(a, b):
 def _scope(profile, shift, reservation, ticket, lock=False):
     cfg = PROFILES.get(profile)
     if (frappe.local.site != SITE or not cfg or frappe.session.user != cfg[0]
-            or reservation != RESERVATION or not isinstance(ticket, str) or not TICKET.fullmatch(ticket)):
+            or not isinstance(ticket, str) or not TICKET.fullmatch(ticket)):
         deny("تحميل السلة متاح لمستخدمي الاختبار المحددين وإقامة Final الاصطناعية فقط.")
+    guest_id, guest_name, folio_id = _fixture(profile, reservation)
     from pos_next.coexistence import require_profile, require_shift, ledger_mapping
     from kamra.settings import get_setting
     from kamra.erpnext_bridge import gl_posting_on
@@ -67,18 +85,20 @@ def _scope(profile, shift, reservation, ticket, lock=False):
     if not pl or not pl.enabled or not pl.selling or pl.currency!="YER":
         deny("قائمة بيع فعالة بالريال اليمني مطلوبة.")
     res = frappe.db.get_value("Reservation",reservation,["name","property","guest","guest_name","status","room","room_charges_allowed","company","group_booking"],as_dict=True,for_update=lock)
-    if (not res or res.property!=PROPERTY or res.guest!=GUEST or res.guest_name!=GUEST_NAME
+    if (not res or res.name!=reservation or res.property!=PROPERTY or res.guest!=guest_id or res.guest_name!=guest_name
             or res.status!="Checked In" or not res.room or res.company or res.group_booking
             or not res.room_charges_allowed or cutover_excludes_reservation(PROPERTY,reservation)
             or frappe.db.get_value("Room",res.room,"property")!=PROPERTY):
         deny("النزيل الاصطناعي غير متاح للتحميل.")
-    guest=frappe.db.get_value("Guest",GUEST,["full_name","phone","email"],as_dict=True)
-    if not guest or guest.full_name!=GUEST_NAME or guest.phone or guest.email:
+    guest=frappe.db.get_value("Guest",guest_id,["full_name","phone","email"],as_dict=True)
+    if not guest or guest.full_name!=guest_name or guest.phone or guest.email:
         deny("النزيل الاصطناعي يجب ألا يحتوي على بيانات تواصل.")
     if lock:
-        frappe.db.get_value("Folio",FOLIO,"name",for_update=True)
-    folio=frappe.get_doc("Folio",FOLIO)
-    if (folio.reservation!=reservation or folio.property!=PROPERTY or folio.guest!=GUEST
+        frappe.db.get_value("Folio",folio_id,"name",for_update=True)
+    folio=frappe.get_doc("Folio",folio_id)
+    if (frappe.get_all("Folio", filters={"reservation":reservation,"property":PROPERTY,"folio_type":"Guest","status":"Open"}, pluck="name",limit_page_length=2)!=[folio_id]):
+        deny("يلزم حساب نزيل اصطناعي مفتوح وفريد.")
+    if (folio.reservation!=reservation or folio.property!=PROPERTY or folio.guest!=guest_id
             or folio.folio_type!="Guest" or folio.status!="Open" or folio.get("company")
             or folio.get("group_booking") or folio.get("bill_to_name")):
         deny("حساب النزيل الاصطناعي غير مطابق.")
@@ -86,7 +106,7 @@ def _scope(profile, shift, reservation, ticket, lock=False):
     if not binding or binding.get("company")!=COMPANY or binding.get("property")!=PROPERTY or not binding.get("customer"):
         deny("عميل الذمة المعتمد غير متوفر.")
     ctx=dict(site=SITE,property=PROPERTY,company=COMPANY,user=cfg[0],profile=profile,shift=shift,
-             reservation=reservation,folio=FOLIO,business_date=str(get_business_date(PROPERTY)),ticket=ticket)
+             reservation=reservation,folio=folio_id,business_date=str(get_business_date(PROPERTY)),ticket=ticket)
     return p,res,folio,binding,income,center,cfg,ctx
 
 
@@ -145,7 +165,7 @@ def _existing(scope,key,items):
     fingerprint=sha256(json.dumps(canonical,ensure_ascii=False,sort_keys=True,separators=(",", ":")).encode()).hexdigest()
     from kamra.sarawat_posnext_room_contract import clean_request
     if (rec.posted_by!=ctx["user"] or rec.outlet_name!=p.name or rec.ticket_id!=ctx["ticket"]
-            or rec.folio!=FOLIO or rec.reservation!=RESERVATION or rec.posnext_shift!=ctx["shift"]
+            or rec.folio!=ctx["folio"] or rec.reservation!=ctx["reservation"] or rec.posnext_shift!=ctx["shift"]
             or rec.posnext_cart_hash!=stored.get("fingerprint") or fingerprint!=stored.get("fingerprint")
             or _money(rec.amount)!=_money(stored["amount"])
             or {k:v for k,v in stored["context"].items() if k!="business_date"}!={k:v for k,v in ctx.items() if k!="business_date"}
@@ -172,14 +192,18 @@ def posting_payload(folio,charge,company,binding):
     ctx=q["context"]
     from kamra.pos_interface import _charge_name
     key=_charge_name(PROPERTY,ctx["ticket"])
-    if (frappe.local.site!=SITE or company.name!=COMPANY or folio.name!=FOLIO or folio.property!=PROPERTY
-            or folio.reservation!=RESERVATION or binding.get("company")!=COMPANY or not binding.get("customer")
+    _, _, allowed_folio = _fixture(ctx["profile"], ctx["reservation"])
+    if (frappe.local.site!=SITE or ctx["site"]!=SITE or ctx["company"]!=COMPANY or ctx["property"]!=PROPERTY
+            or PROFILES[ctx["profile"]]!=(ctx["user"],q["account_code"],q["center_code"])
+            or (ctx["reservation"]==CASH_RESERVATION and q["stock"]) or company.name!=COMPANY
+            or ctx["folio"]!=allowed_folio or folio.name!=allowed_folio or folio.property!=PROPERTY
+            or folio.reservation!=ctx["reservation"] or binding.get("company")!=COMPANY or not binding.get("customer")
             or charge.get("idempotency_key")!=key or not _same(charge.posting_date,ctx["business_date"])
             or charge.charge_type!=q["charge_type"] or str(charge.transaction_code)!=q["transaction_code"]
             or _money(charge.total)!=_money(q["amount"]) or _money(charge.gst_amount)!=0):
         deny("سطر السلة لا يطابق مرجع الترحيل.")
     rec=frappe.get_doc("External POS Charge",key)
-    if (rec.property!=PROPERTY or rec.reservation!=RESERVATION or rec.folio!=FOLIO
+    if (rec.property!=PROPERTY or rec.reservation!=ctx["reservation"] or rec.folio!=allowed_folio
             or rec.posted_by!=ctx["user"] or rec.outlet_name!=ctx["profile"] or rec.posnext_shift!=ctx["shift"]
             or rec.posnext_cart_hash!=q["fingerprint"] or json.loads(rec.posnext_cart_json)!=q
             or _money(rec.amount)!=_money(q["amount"])):
@@ -200,9 +224,71 @@ def posting_payload(folio,charge,company,binding):
     return dict(update_stock=int(bool(q["stock"])),selling_price_list=q["selling_price_list"],items=items,taxes=[])
 
 
+def _cash_replay_proof(folio, inv, total, outstanding, binding):
+    """Read-only proof for payments on the separate Final cash witness only.
+
+    The original Jaib fixture remains untouched. A settled marker by itself
+    never proves that an earlier room cart can be replayed safely.
+    """
+    from kamra_erpnext_integration.pos_posting_review import source_key
+    if folio.name != CASH_FOLIO or folio.reservation != CASH_RESERVATION:
+        deny("إعادة إثبات قبض السلة متاحة لشاهد النقد الاصطناعي المنفصل فقط.")
+    links = frappe.get_all("Payment Entry Reference", filters={
+        "reference_doctype":"Sales Invoice", "reference_name":inv.name,
+        "parenttype":"Payment Entry", "parentfield":"references", "docstatus":1,
+    }, fields=["parent","allocated_amount"], limit_page_length=101)
+    if not links or len(links)>100 or len({r.parent for r in links})!=len(links):
+        deny("مراجع تسوية السلة غير منفردة أو غير متاحة.")
+    allocated=Decimal(0)
+    for link in links:
+        applied=_money(link.allocated_amount)
+        pe=frappe.get_doc("Payment Entry",link.parent)
+        if (applied<=0 or pe.docstatus!=1 or pe.company!=COMPANY or pe.payment_type!="Receive"
+                or pe.party_type!="Customer" or pe.party!=binding["customer"] or pe.paid_from!=inv.debit_to
+                or _money(pe.paid_amount)!=_money(pe.received_amount) or _money(pe.unallocated_amount)!=0):
+            deny("سند القبض لا يطابق ذمة السلة.")
+        refs=[r for r in pe.references if r.reference_doctype=="Sales Invoice" and r.reference_name==inv.name]
+        if len(refs)!=1 or _money(refs[0].allocated_amount)!=applied:
+            deny("تخصيص السند للفاتورة غير مطابق.")
+        markers=frappe.get_all("Kamra Posting Record",filters={"company":COMPANY,"source_property":PROPERTY,"payment_entry":pe.name,"status":"Posted"},fields=["source_key","review_reason"],limit_page_length=2)
+        if len(markers)!=1 or not (markers[0].review_reason or "").startswith("Folio receipt: "):
+            deny("لم يثبت مرجع قبض واحد مرتبط بحساب النزيل.")
+        txn=frappe.get_doc("Cashier Transaction",markers[0].review_reason.removeprefix("Folio receipt: "))
+        till=frappe.get_doc("Cashier Session",txn.session)
+        accounts=(frappe.conf.get("kamra_native_room_receipt_accounts") or {}).get("cashiers") or {}
+        if (markers[0].source_key!=source_key(COMPANY,PROPERTY,"folio-receipt:"+txn.name)
+                or txn.folio!=folio.name or txn.property!=PROPERTY or txn.kind!="Payment" or txn.mode!="Cash"
+                or txn.get("pos_order") or txn.get("outlet") or _money(txn.amount)!=_money(pe.paid_amount)
+                or not _same(txn.business_date,pe.posting_date) or till.property!=PROPERTY or till.user!=txn.posted_by
+                or till.get("outlet") or accounts.get(till.cashier)!=pe.paid_to):
+            deny("حركة الصندوق لا تطابق سند قبض حساب النزيل.")
+        gl=frappe.get_all("GL Entry",filters={"company":COMPANY,"voucher_type":"Payment Entry","voucher_no":pe.name,"is_cancelled":0},fields=["account","debit","credit","posting_date"],limit_page_length=101)
+        dr=cr=Decimal(0)
+        for row in gl:
+            d,c=_money(row.debit),_money(row.credit)
+            if not _same(row.posting_date,pe.posting_date) or min(d,c)<0 or (d and c):
+                deny("قيد القبض غير مطابق.")
+            if row.account==pe.paid_to and not c: dr+=d
+            elif row.account==inv.debit_to and not d: cr+=c
+            else: deny("قيد القبض يحتوي حسابًا غير الصندوق والذمة.")
+        if len(gl)>100 or dr!=_money(pe.paid_amount) or cr!=dr:
+            deny("لم يتوازن قيد الصندوق والذمة.")
+        if frappe.db.exists("Stock Ledger Entry",{"voucher_type":"Payment Entry","voucher_no":pe.name,"is_cancelled":0}):
+            deny("لا يجوز أن يغير قبض السلة المخزون.")
+        allocated+=applied
+    if allocated!=total-outstanding:
+        deny("مجموع تخصيصات القبض لا يطابق رصيد الفاتورة.")
+
+
 def _proof(folio,key,q,binding,replay=False):
     from kamra_erpnext_integration.pos_posting_review import source_key
     ctx=q["context"]
+    _, _, allowed_folio = _fixture(ctx["profile"],ctx["reservation"])
+    if (ctx["site"]!=SITE or ctx["property"]!=PROPERTY or ctx["company"]!=COMPANY
+            or PROFILES[ctx["profile"]]!=(ctx["user"],q["account_code"],q["center_code"])
+            or (ctx["reservation"]==CASH_RESERVATION and q["stock"])
+            or ctx["folio"]!=allowed_folio or folio.name!=allowed_folio or folio.reservation!=ctx["reservation"]):
+        deny("إثبات السلة لا يطابق حساب التجربة المعتمد.")
     charge=[r for r in folio.charges if r.get("idempotency_key")==key]
     if len(charge)!=1:
         deny("مرجع السلة ليس سطر تحميل واحدًا.")
@@ -216,7 +302,7 @@ def _proof(folio,key,q,binding,replay=False):
             or _money(entries[0].credit)!=0 or str(entries[0].transaction_code)!=q["transaction_code"] or not _same(entries[0].business_date,ctx["business_date"])):
         deny("دفتر النزيل لا يطابق السلة.")
     markers=frappe.get_all("Kamra Posting Record",filters={"company":COMPANY,"source_property":PROPERTY,"source_key":source_key(COMPANY,PROPERTY,"folio-charge:"+row.name)},fields=["name","sales_invoice","status","payment_entry"],limit_page_length=2)
-    if len(markers)!=1 or markers[0].status!="Invoiced" or not markers[0].sales_invoice or markers[0].payment_entry:
+    if len(markers)!=1 or markers[0].status not in (("Invoiced","Posted") if replay else ("Invoiced",)) or not markers[0].sales_invoice or markers[0].payment_entry:
         deny("لم يثبت ترحيل فاتورة واحدة دون قبض.")
     inv=frappe.get_doc("Sales Invoice",markers[0].sales_invoice)
     if frappe.get_all("Sales Invoice",filters={"company":COMPANY,"remarks":"Kamra folio charge: "+row.name,"docstatus":1},pluck="name",limit_page_length=2)!=[inv.name]:
@@ -226,6 +312,11 @@ def _proof(folio,key,q,binding,replay=False):
             or _money(inv.grand_total)!=total or _money(inv.total_taxes_and_charges)!=0
             or (not replay and _money(inv.outstanding_amount)!=total) or not _same(inv.posting_date,ctx["business_date"])):
         deny("فاتورة الذمة غير مطابقة للسلة.")
+    outstanding=_money(inv.outstanding_amount)
+    if outstanding<0 or outstanding>total or (markers[0].status=="Posted")!=(outstanding==0):
+        deny("حالة ترحيل الذمة لا تطابق رصيدها.")
+    if replay and outstanding!=total:
+        _cash_replay_proof(folio,inv,total,outstanding,binding)
     wanted=Counter((r["item_code"],r["uom"],exact(r["qty"],QTY),exact(r["conversion_factor"],QTY),_money(r["rate"]),_money(r["amount"])) for r in q["items"])
     actual=Counter((r.item_code,r.uom,exact(r.qty,QTY),exact(r.conversion_factor,QTY),_money(r.rate),_money(r.amount)) for r in inv.items)
     if wanted!=actual or any(r.income_account!=q["income_account"] or r.cost_center!=q["cost_center"] for r in inv.items):
@@ -255,7 +346,7 @@ def _proof(folio,key,q,binding,replay=False):
     expected=Counter({"1310":total,q["account_code"]:-total})
     if q["stock"]: expected.update({"5111":cost,"1410":-cost})
     if dict(net)!=dict(expected) or not all(counts.values()): deny("قيد الإيراد والذمة والتكلفة غير متوازن.")
-    return dict(invoice=inv.name,folio=folio.name,reservation=RESERVATION,amount=q["amount"],folio_balance=str(folio.balance),business_date=ctx["business_date"],ticket_id=ctx["ticket"],fingerprint=q["fingerprint"],stock_cost=str(cost),charge_row=row.name,duplicate=replay)
+    return dict(invoice=inv.name,folio=folio.name,reservation=ctx["reservation"],amount=q["amount"],folio_balance=str(folio.balance),business_date=ctx["business_date"],ticket_id=ctx["ticket"],fingerprint=q["fingerprint"],stock_cost=str(cost),charge_row=row.name,duplicate=replay)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -267,7 +358,7 @@ def preview(profile,shift,reservation,ticket,items):
     if existing:
         return {**_proof(scope[2],key,existing,scope[3],replay=True),"already_posted":True}
     q=_quote(scope,items)
-    return {"folio":FOLIO,"reservation":RESERVATION,"guest":GUEST_NAME,"room":frappe.db.get_value("Room",scope[1].room,"room_number"),"balance_before":str(scope[2].balance),"amount":q["amount"],"fingerprint":q["fingerprint"],"ticket_id":ticket,"business_date":q["context"]["business_date"],"items":q["items"]}
+    return {"folio":scope[2].name,"reservation":scope[1].name,"guest":scope[1].guest_name,"room":frappe.db.get_value("Room",scope[1].room,"room_number"),"balance_before":str(scope[2].balance),"amount":q["amount"],"fingerprint":q["fingerprint"],"ticket_id":ticket,"business_date":q["context"]["business_date"],"items":q["items"]}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -288,7 +379,7 @@ def post(profile,shift,reservation,ticket,items,confirmed_fingerprint):
     old_flag=frappe.flags.get(FLAG)
     if old_flag is not None: deny("سلة أخرى قيد الترحيل.")
     try:
-        rec=frappe.get_doc(dict(doctype="External POS Charge",name=key,property=PROPERTY,ticket_id=ticket,outlet_name=profile,posted_by=q["context"]["user"],reservation=RESERVATION,room=scope[1].room,folio=FOLIO,charge_type=q["charge_type"],description=_description(q),amount=q["amount"],is_alcohol=0,posnext_shift=shift,posnext_cart_hash=q["fingerprint"],posnext_cart_json=json.dumps(q,ensure_ascii=False,sort_keys=True)))
+        rec=frappe.get_doc(dict(doctype="External POS Charge",name=key,property=PROPERTY,ticket_id=ticket,outlet_name=profile,posted_by=q["context"]["user"],reservation=scope[1].name,room=scope[1].room,folio=scope[2].name,charge_type=q["charge_type"],description=_description(q),amount=q["amount"],is_alcohol=0,posnext_shift=shift,posnext_cart_hash=q["fingerprint"],posnext_cart_json=json.dumps(q,ensure_ascii=False,sort_keys=True)))
         rec.insert(ignore_permissions=True)
         frappe.flags.kamra_mute_webhooks=True
         frappe.flags[FLAG]=q
@@ -297,8 +388,8 @@ def post(profile,shift,reservation,ticket,items,confirmed_fingerprint):
         from kamra.install import AGENT_EMAIL
         _check_charge_amount_and_tax(PROPERTY,float(q["amount"]),0)
         with act_as(AGENT_EMAIL):
-            _post_folio_charge(FOLIO,q["charge_type"],_description(q),float(q["amount"]),gst_rate=0,posting_date=q["context"]["business_date"],reservation=RESERVATION,levy=0,rate_is_final=True,key=key)
-        updated=frappe.get_doc("Folio",FOLIO)
+            _post_folio_charge(scope[2].name,q["charge_type"],_description(q),float(q["amount"]),gst_rate=0,posting_date=q["context"]["business_date"],reservation=scope[1].name,levy=0,rate_is_final=True,key=key)
+        updated=frappe.get_doc("Folio",scope[2].name)
         proof=_proof(updated,key,q,scope[3])
         if len(updated.payments)!=len(scope[2].payments) or _money(updated.balance)-_money(scope[2].balance)!=_money(q["amount"]): deny("رصيد النزيل أو القبض تغير بشكل غير مطابق.")
         rec.db_set("balance_after",updated.balance,update_modified=False)

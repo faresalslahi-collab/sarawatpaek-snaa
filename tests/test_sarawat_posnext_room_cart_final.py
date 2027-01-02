@@ -88,12 +88,74 @@ class CartTests(unittest.TestCase):
     def test_duplicate_marker_denied(self):
         self.markers.append(self.markers[0])
         with self.assertRaises(Denied):self.proof()
-    def test_payment_disallowed_post_but_replay_after_settlement(self):
+    def test_payment_disallowed_post_and_unproven_replay(self):
         self.inv.outstanding_amount=0
         with self.assertRaises(Denied):self.proof()
+        with self.assertRaises(Denied):self.proof(replay=True)
+        self.markers[0].status="Posted"
+        with self.assertRaises(Denied):self.proof(replay=True) # protected Jaib fixture
+        self.inv.outstanding_amount=250
+        self.markers[0].status="Invoiced"
         self.assertTrue(self.proof(replay=True)['duplicate'])
         self.inv.payments=[Row(amount=250)]
         with self.assertRaises(Denied):self.proof(replay=True)
+
+    def test_second_fixture_scope_exact(self):
+        self.assertEqual(self.m._fixture("POSNEXT-TEST-SHISHA-20270102", self.m.CASH_RESERVATION),
+                         (self.m.CASH_GUEST,self.m.CASH_GUEST_NAME,self.m.CASH_FOLIO))
+        self.assertEqual(self.m._fixture(self.ctx['profile'],self.m.RESERVATION),(self.m.GUEST,self.m.GUEST_NAME,self.m.FOLIO))
+        for profile,res in [(self.ctx['profile'],self.m.CASH_RESERVATION),("POSNEXT-TEST-SHISHA-20270102","RES-2027-00002"),("Administrator",self.m.CASH_RESERVATION)]:
+            with self.assertRaises(Denied):self.m._fixture(profile,res)
+
+    def test_payload_second_fixture_requires_bound_context(self):
+        profile="POSNEXT-TEST-SHISHA-20270102"
+        self.ctx.update(profile=profile,user=self.m.PROFILES[profile][0],reservation=self.m.CASH_RESERVATION,folio=self.m.CASH_FOLIO)
+        self.folio.name=self.m.CASH_FOLIO;self.folio.reservation=self.m.CASH_RESERVATION
+        self.rec.folio=self.m.CASH_FOLIO;self.rec.reservation=self.m.CASH_RESERVATION
+        self.q["stock"]=[];self.q["items"]=[self.q["items"][1]];self.q["account_code"]="4115-01";self.q["center_code"]="SP-04";self.rec.outlet_name=profile;self.rec.posted_by=self.ctx['user'];self.rec.posnext_cart_json=json.dumps(self.q)
+        self.assertEqual(self.payload()['update_stock'],0)
+        self.folio.name=self.m.FOLIO
+        with self.assertRaises(Denied):self.payload()
+
+    def cash_fixture(self):
+        self.folio.name=self.m.CASH_FOLIO; self.folio.reservation=self.m.CASH_RESERVATION
+        self.inv.outstanding_amount=0
+        self.txn=Row(name='TXN',folio=self.m.CASH_FOLIO,property=PROPERTY,kind='Payment',mode='Cash',amount=300,business_date='2026-12-13',session='TILL',posted_by='synthetic@example.com')
+        self.till=Row(name='TILL',property=PROPERTY,cashier='TEST-CASH',user='synthetic@example.com',outlet=None)
+        self.pe=types.SimpleNamespace(name='PE',docstatus=1,company='sarawatpark',payment_type='Receive',party_type='Customer',party='Guest AR',paid_from='AR',paid_to='TEST-CASH-ACCOUNT',paid_amount=300,received_amount=300,unallocated_amount=0,posting_date='2026-12-13',references=[Row(reference_doctype='Sales Invoice',reference_name='INV',allocated_amount=250),Row(reference_doctype='Sales Invoice',reference_name='OTHER',allocated_amount=50)])
+        self.links=[Row(parent='PE',allocated_amount=250)]
+        self.receipt_markers=[Row(source_key='MARKER',review_reason='Folio receipt: TXN')]
+        self.receipt_gl=[Row(account='TEST-CASH-ACCOUNT',debit=300,credit=0,posting_date='2026-12-13'),Row(account='AR',debit=0,credit=250,posting_date='2026-12-13'),Row(account='AR',debit=0,credit=50,posting_date='2026-12-13')]
+        self.f.conf['kamra_native_room_receipt_accounts']={'cashiers':{'TEST-CASH':'TEST-CASH-ACCOUNT'}}
+        self.f.get_all=lambda dt,**kw:{'Payment Entry Reference':self.links,'Kamra Posting Record':self.receipt_markers,'GL Entry':self.receipt_gl}[dt]
+        self.f.get_doc=lambda dt,name=None:{'Payment Entry':self.pe,'Cashier Transaction':self.txn,'Cashier Session':self.till}[dt]
+        self.f.db.exists=lambda *a:False
+
+    def cash_proof(self):self.m._cash_replay_proof(self.folio,self.inv,Decimal(250),Decimal(0),self.binding)
+    def test_settled_replay_precise_native_cash_allocation(self):
+        self.cash_fixture();self.cash_proof()
+    def test_settled_replay_rejects_wrong_folio_operator_and_account(self):
+        self.cash_fixture()
+        for row,k,v in [(self.txn,'folio',self.m.FOLIO),(self.txn,'posted_by','actual_staff@example.com'),(self.till,'cashier','OTHER-TILL')]:
+            old=row[k];row[k]=v
+            with self.assertRaises(Denied):self.cash_proof()
+            row[k]=old
+    def test_settled_replay_rejects_missing_duplicate_or_wrong_receipt(self):
+        self.cash_fixture()
+        self.receipt_markers=[]
+        with self.assertRaises(Denied):self.cash_proof()
+        self.receipt_markers=[Row(source_key='MARKER',review_reason='Folio receipt: TXN')]*2
+        with self.assertRaises(Denied):self.cash_proof()
+        self.receipt_markers=[Row(source_key='WRONG',review_reason='Folio receipt: TXN')]
+        with self.assertRaises(Denied):self.cash_proof()
+    def test_settled_replay_rejects_wrong_allocations_and_income(self):
+        self.cash_fixture();self.links[0].allocated_amount=200
+        with self.assertRaises(Denied):self.cash_proof()
+        self.links[0].allocated_amount=250;self.receipt_gl[2].account='Revenue'
+        with self.assertRaises(Denied):self.cash_proof()
+    def test_settled_replay_rejects_stock_post(self):
+        self.cash_fixture();self.f.db.exists=lambda *a:True
+        with self.assertRaises(Denied):self.cash_proof()
     def test_existing_immutable_request(self):
         scope=(Row(name=self.ctx['profile']),None,self.folio,self.binding,None,None,None,self.ctx)
         req=[{k:r[k] for k in ('item_code','uom','qty')} for r in self.q['items']]
