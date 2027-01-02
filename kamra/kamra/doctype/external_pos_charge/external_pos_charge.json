@@ -21,7 +21,10 @@
   "cb_b",
   "amount",
   "is_alcohol",
-  "balance_after"
+  "balance_after",
+  "posnext_shift",
+  "posnext_cart_hash",
+  "posnext_cart_json"
  ],
  "fields": [
   {
@@ -122,6 +125,24 @@
    "fieldname": "balance_after",
    "fieldtype": "Currency",
    "label": "Folio balance after",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posnext_shift",
+   "fieldtype": "Data",
+   "label": "POSNext original opening shift",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posnext_cart_hash",
+   "fieldtype": "Data",
+   "label": "POSNext cart fingerprint",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posnext_cart_json",
+   "fieldtype": "Long Text",
+   "label": "POSNext exact priced cart (Final)",
    "read_only": 1
   }
  ],
