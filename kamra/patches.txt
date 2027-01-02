@@ -45,3 +45,5 @@ kamra.patches.v48.fill_paid_amounts
 kamra.patches.v48.take_tax_out_of_meal_nights #2026-11-28
 
 kamra.patches.v48.sarawat_posnext_shisha_catalog_final
+
+kamra.patches.v48.sarawat_posnext_grocery_reference_final
