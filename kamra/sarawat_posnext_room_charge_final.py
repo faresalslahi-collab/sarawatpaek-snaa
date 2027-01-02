@@ -141,11 +141,19 @@ def _proof(folio, key, income, center, binding, rate):
             or any(r.income_account!=income or r.cost_center!=center for r in inv.items)):
         deny("فاتورة ERPNext الناتجة ليست ذمة نزيل صافية مطابقة.")
     gl=frappe.get_all("GL Entry",filters={"company":COMPANY,"voucher_type":"Sales Invoice","voucher_no":inv.name,"is_cancelled":0},
-        fields=["account","debit","credit","cost_center"],limit_page_length=10)
+        fields=["account","debit","credit","cost_center","party_type","party","against_voucher_type","against_voucher","posting_date"],limit_page_length=10)
     ar=inv.debit_to
+    # Native reference ACC-SINV-2026-00093 (same folio, transaction 3000):
+    # ERPNext records receivables on balance sheet with no cost center and
+    # the income row with SP-07. Never accept an unrelated cost center or
+    # absent customer/invoice link on the receivable.
     if (not ar or frappe.db.get_value("Account",ar,"account_number")!="1310"
             or len(gl)!=2
-            or any(row.cost_center!=center or row.account not in (ar,income) for row in gl)
+            or any(row.account not in (ar,income) or str(row.posting_date)!=str(line.posting_date) for row in gl)
+            or any(row.cost_center!=center for row in gl if row.account==income)
+            or any((row.cost_center not in (None,"",center) or row.party_type!="Customer"
+                    or row.party!=binding["customer"] or row.against_voucher_type!="Sales Invoice"
+                    or row.against_voucher!=inv.name) for row in gl if row.account==ar)
             or sum(amount(row.debit or 0) for row in gl if row.account==ar)!=rate
             or sum(amount(row.credit or 0) for row in gl if row.account==income)!=rate
             or sum(amount(row.credit or 0) for row in gl if row.account==ar)!=0

@@ -46,8 +46,9 @@ class Fake(types.ModuleType):
         self.invoice.get=lambda k: getattr(self.invoice,k,None)
         self.ledger=[Row(debit=300,credit=0,ledger="Guest",transaction_code="3000",business_date="2026-12-13")]
         self.markers=[Row(name="M",sales_invoice="INV",status="Invoiced")]
-        self.gl=[Row(account="AR",debit=300,credit=0,cost_center="Laundry CC"),
-                 Row(account="Laundry",debit=0,credit=300,cost_center="Laundry CC")]
+        self.gl=[Row(account="AR",debit=300,credit=0,cost_center=None,party_type="Customer",
+                     party="Guest AR",against_voucher_type="Sales Invoice",against_voucher="INV",posting_date="2026-12-13"),
+                 Row(account="Laundry",debit=0,credit=300,cost_center="Laundry CC",posting_date="2026-12-13")]
         self.rec=None
         self.posted=0
         self.rolled_back=0
@@ -192,6 +193,23 @@ class TestRoomCharge(unittest.TestCase):
         with self.assertRaises(Denied):self.m.post(*self.args,confirmed_amount=300)
         self.assertEqual(self.f.rolled_back,1)
         self.assertEqual(self.f.folio.balance,700)
+    def test_ar_explicit_matching_center_is_valid(self):
+        self.f.gl[0].cost_center="Laundry CC"
+        self.assertEqual(self.m.post(*self.args,confirmed_amount=300)["folio_balance"],"1000.0")
+    def test_ar_wrong_center_party_reference_and_date_denied(self):
+        original=self.f.gl[0].copy()
+        for field,bad in [("cost_center","Other CC"),("party_type","Supplier"),("party","Wrong AR"),
+                          ("against_voucher_type","Journal Entry"),("against_voucher","WRONG"),("posting_date","2027-01-02")]:
+            self.f.gl[0].update(original)
+            self.f.gl[0][field]=bad
+            with self.assertRaises(Denied):self.m.post(*self.args,confirmed_amount=300)
+            self.assertIsNone(self.f.rec)
+            self.assertEqual(self.f.folio.balance,700)
+    def test_missing_or_wrong_income_center_denied(self):
+        for center in (None,"Other CC"):
+            self.f.gl[1].cost_center=center
+            with self.assertRaises(Denied):self.m.post(*self.args,confirmed_amount=300)
+            self.assertEqual(self.f.folio.balance,700)
     def test_competing_financial_routes_deny(self):
         self.f.conf.kamra_finance_draft_api_enabled=1
         with self.assertRaises(Denied):self.m.preview(*self.args)
