@@ -33,6 +33,15 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}.ledger+.ledger{mar
 <section class="band" aria-labelledby="operations-heading"><div class="section-heading"><h2 id="operations-heading">التشغيل اليومي</h2></div>
 <table class="ledger" aria-label="إشغال الأجنحة والغرف والمجالس"><thead><tr><th scope="col">الإشغال</th><th scope="col">الإجمالي</th><th scope="col">مؤجّرة</th><th scope="col">فارغة</th><th scope="col">خارج الخدمة</th></tr></thead><tbody>{% for label,counts in statement.occupancy.items() %}<tr><th>{{ label }}</th>{% for n in counts %}<td>{{ statement.fmt(n) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
 <table class="ledger sales" aria-label="مبيعات التذاكر والشيش والمغسلة والبقالة"><thead><tr><th scope="col">المبيعات</th><th scope="col">العدد</th><th scope="col">القيمة بالريال</th></tr></thead><tbody>{% for label,values in statement.sales.items() %}<tr><th>{{ "التذاكر" if loop.first else label }}</th>{% for n in values %}<td>{{ statement.fmt(n) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+{% if statement.posnext.state != "not_installed" %}
+<div class="room-posting">
+<strong>نقاط البيع POSNext · مطابقات ERPNext فقط</strong>
+{% if statement.posnext.state == "unavailable" %}<p>تعذّر التحقق من ربط النقاط؛ إجمالي التقرير لا يشمل مبيعاتها.</p>
+{% else %}<p>صافي الإيراد المثبت المشمول بالفعل في المبيعات أعلاه: <bdi>{{ statement.posnext.verified_revenue }}</bdi> ريال، لا يضاف مرة أخرى.</p>
+{% if statement.posnext.issues %}<p>تحذير: {{ statement.posnext.issues|length }} فاتورة تحتاج مراجعة ولم تدخل إجمالي المبيعات والتحصيل في هذا الكشف؛ الإجمالي غير مكتمل.</p>
+{% for issue in statement.posnext.issues %}<p><bdi>{{ issue.invoice|e }}</bdi> · {{ issue.reason|e }}</p>{% endfor %}{% endif %}{% endif %}
+</div>
+{% endif %}
 <p class="room-posting"><strong>من المبيعات المرحّلة إلى الغرف</strong><span>المغسلة {{ statement.fmt(statement.posts.get("المغسلة",0)) }} ريال، البقالة {{ statement.fmt(statement.posts.get("البقالة",0)) }} ريال.</span></p></section>
 <section class="band" aria-labelledby="collections-heading"><div class="section-heading"><h2 id="collections-heading">التحصيل والخصومات</h2></div>
 <div class="payment-band"><div class="receipts"><h3>إجمالي التحصيل</h3><p><bdi>{{ statement.fmt(statement.gross) }}</bdi> <span>ريال</span></p></div><dl class="payment-methods" aria-label="التحصيل حسب طريقة الدفع">{% for mode,n in statement.tenders.items() %}{{ entry(mode,n) }}{% endfor %}</dl></div>

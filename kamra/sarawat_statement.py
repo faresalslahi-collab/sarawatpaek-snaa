@@ -111,7 +111,22 @@ def build(day=None):
     laundry = frappe.conf.get("kamra_laundry_counter_scope") or {}
     if laundry.get("company") == company and laundry.get("profile"):
         profiles[laundry["profile"]] = "المغسلة"
-    retail_receipts(args, profiles, tenders, boxes, outflows, sales)
+    from kamra.sarawat_posnext_retail import collect
+    retail = collect(args)
+    retail_receipts(args, profiles, tenders, boxes, outflows, sales, retail["claimed"])
+    for row in retail["rows"]:
+        label = row["sector"]
+        counter = sales[label]
+        counter[0] += row["count"]
+        counter[1] += row["revenue"]
+        for payment in row["payment"]:
+            paid = payment["amount"]
+            if paid < 0:
+                outflows["Refund"] -= paid
+            elif paid:
+                tenders[payment["mode"]] += paid
+                boxes[payment["account"]][0] += 1
+                boxes[payment["account"]][1] += paid
     vouchers = frappe.get_all("Petty Cash Voucher", filters={"property": PROPERTY, "voucher_date": day,
         "status": "Posted"}, fields=["name","session","category","payee","reason","amount"], order_by="creation")
     discounts = frappe.db.sql("""
@@ -130,7 +145,7 @@ def build(day=None):
         if attendance_count:
             names = frappe.get_all("Attendance", filters={**filters, "status":"Absent"},
                 pluck="employee_name", order_by="employee_name")
-    return dict(day=str(day), occupancy=occupancy(day), sales=sales, posts=room_posts,
+    return dict(day=str(day), occupancy=occupancy(day), sales=sales, posts=room_posts, posnext=retail,
         tenders=tenders, boxes=dict(boxes), gross=gross, advance=kinds.get("Advance",0),
         settlement=kinds.get("Payment",0), deposit=kinds.get("Security Deposit",0),
         reconciliation=reconcile_cash(args, txns, conf), discounts=sum(discounts), expenses=expenses, refunds=outflows["Refund"],
@@ -190,7 +205,7 @@ def outlet_sales(args):
     return sales, posts
 
 
-def retail_receipts(args, profiles, tenders, boxes, outflows, sales):
+def retail_receipts(args, profiles, tenders, boxes, outflows, sales, claimed=()):
     for dt in ("Sales Invoice", "POS Invoice"):
         if not frappe.db.exists("DocType", dt):
             continue
@@ -198,9 +213,15 @@ def retail_receipts(args, profiles, tenders, boxes, outflows, sales):
                    "pos_profile":["in",list(profiles)],"docstatus":1}
         if dt == "Sales Invoice":
             filters.update({"is_pos":1,"is_consolidated":0})
+            # Shifted POSNext invoices are never native counter receipts, even
+            # if the optional retail ledger adapter is currently unavailable.
+            if frappe.db.has_column("Sales Invoice", "posa_pos_opening_shift"):
+                filters["posa_pos_opening_shift"] = ["is", "not set"]
         invoices = frappe.get_all(dt, filters=filters, fields=["name","pos_profile","base_grand_total",
             "is_return","base_change_amount","account_for_change_amount"],limit_page_length=0)
         for invoice in invoices:
+            if dt == "Sales Invoice" and invoice.name in claimed:
+                continue
             label = profiles[invoice.pos_profile]
             counter = sales[label]
             counter[0] += -1 if invoice.is_return else 1
